@@ -13,11 +13,22 @@
 
 #include "usb/keyboard/hal_kbd.h"
 
+#include "tx_api.h"
+#include "tx_config.h"
+
+#include <stdio.h>
 #include <string.h>
+
+#define TAG "hid: "
 
 /* 等待 IN 传输完成的时间：主机按端点间隔轮询，正常情况下远小于该值。 */
 #define KEYHID_TX_TIMEOUT_MS    (5U)
 #define KEYHID_NO_FN            (0xFFU)
+
+/* HID 发送线程：keycore 只负责组包入队，USB 等待全部在这里完成。 */
+#define KEYHID_TXQ_LEN          (16U)
+#define KEYHID_RPT_MAX          (sizeof(keyrpt_nkro_t))
+#define KEYHID_EVT_TX           (0x1UL)
 
 typedef struct {
     uint32_t out;       /* 按下期间上报的键码，0 表示不上报（Fn 等） */
@@ -33,6 +44,20 @@ typedef struct {
 } keyhid_t;
 
 static keyhid_t keyhid;
+
+typedef struct {
+    uint8_t len;
+    uint8_t buf[KEYHID_RPT_MAX];
+} __attribute__((packed)) keyhid_txq_item_t;
+
+static keyhid_txq_item_t s_txq[KEYHID_TXQ_LEN];
+static uint8_t s_txq_head;
+static uint8_t s_txq_tail;
+static uint8_t s_txq_count;
+static TX_THREAD s_hid_thread;
+static uint8_t s_hid_thread_stack[HID_THREAD_STACK] __attribute__((aligned(8U)));
+static TX_EVENT_FLAGS_GROUP s_hid_events;
+static TX_MUTEX s_hid_lock;
 
 /* KC_FN1..KC_FN7（0xF1..0xF7）与上位机下发的 1..7 都表示层号。 */
 static inline uint8_t _fn_layer(uint16_t co)
@@ -67,43 +92,146 @@ static inline uint8_t _active_layer(void)
     return keymap_get_active_layer();
 }
 
-static inline void _report_send_id(uint8_t id)
+static inline int16_t _clamp_i16(int32_t v)
+{
+    if (v > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (v < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (int16_t)v;
+}
+
+/*
+ * 报告入队：keycore 只做一次拷贝和置事件，USB 等待由 HID 线程完成。
+ * 队列满时丢弃最旧一包；鼠标报告与队尾未发送的鼠标报告合并位移，
+ * 避免 8kHz 移动时把队列挤满。
+ */
+static bool _hid_enqueue(const uint8_t *buf, uint16_t len)
+{
+    bool queued = false;
+
+    if ((buf == NULL) || (len == 0U) || (len > KEYHID_RPT_MAX)) {
+        return false;
+    }
+
+    (void)tx_mutex_get(&s_hid_lock, TX_WAIT_FOREVER);
+
+    if ((buf[0] == KRPT_ID_MS) && (s_txq_count != 0U) &&
+        (len == sizeof(keyrpt_ms_t))) {
+        uint8_t last = (uint8_t)((s_txq_head + KEYHID_TXQ_LEN - 1U) % KEYHID_TXQ_LEN);
+
+        if ((s_txq[last].buf[0] == KRPT_ID_MS) && (s_txq[last].len == len)) {
+            keyrpt_ms_t *p_dst = (keyrpt_ms_t *)s_txq[last].buf;
+            const keyrpt_ms_t *p_src = (const keyrpt_ms_t *)buf;
+
+            p_dst->btn = p_src->btn;
+            p_dst->x   = _clamp_i16((int32_t)p_dst->x + p_src->x);
+            p_dst->y   = _clamp_i16((int32_t)p_dst->y + p_src->y);
+            p_dst->w   = _clamp_i16((int32_t)p_dst->w + p_src->w);
+            p_dst->pan = _clamp_i16((int32_t)p_dst->pan + p_src->pan);
+            queued = true;
+        }
+    }
+
+    if (!queued) {
+        if (s_txq_count >= KEYHID_TXQ_LEN) {
+            s_txq_tail = (uint8_t)((s_txq_tail + 1U) % KEYHID_TXQ_LEN);
+            s_txq_count--;
+        }
+        s_txq[s_txq_head].len = (uint8_t)len;
+        memcpy(s_txq[s_txq_head].buf, buf, len);
+        s_txq_head = (uint8_t)((s_txq_head + 1U) % KEYHID_TXQ_LEN);
+        s_txq_count++;
+        queued = true;
+    }
+
+    (void)tx_mutex_put(&s_hid_lock);
+
+    if (queued) {
+        (void)tx_event_flags_set(&s_hid_events, KEYHID_EVT_TX, TX_OR);
+    }
+    return queued;
+}
+
+static bool _hid_dequeue(keyhid_txq_item_t *item)
+{
+    bool ok = false;
+
+    (void)tx_mutex_get(&s_hid_lock, TX_WAIT_FOREVER);
+    if (s_txq_count != 0U) {
+        *item = s_txq[s_txq_tail];
+        s_txq_tail = (uint8_t)((s_txq_tail + 1U) % KEYHID_TXQ_LEN);
+        s_txq_count--;
+        ok = true;
+    }
+    (void)tx_mutex_put(&s_hid_lock);
+    return ok;
+}
+
+static void _hid_queue_clear(void)
+{
+    (void)tx_mutex_get(&s_hid_lock, TX_WAIT_FOREVER);
+    s_txq_head = 0U;
+    s_txq_tail = 0U;
+    s_txq_count = 0U;
+    (void)tx_mutex_put(&s_hid_lock);
+}
+
+static void keyhid_thread_entry(ULONG id)
+{
+    (void)id;
+
+    for (;;) {
+        ULONG events = 0U;
+        keyhid_txq_item_t item;
+
+        if (tx_event_flags_get(&s_hid_events, KEYHID_EVT_TX, TX_OR_CLEAR, &events,
+                               TX_WAIT_FOREVER) != TX_SUCCESS) {
+            continue;
+        }
+        while (_hid_dequeue(&item)) {
+            (void)hal_kbd_send(item.buf, item.len, KEYHID_TX_TIMEOUT_MS);
+        }
+    }
+}
+
+static inline void _report_enqueue_id(uint8_t id)
 {
     const uint8_t *buf = NULL;
     uint16_t len = keyrpt_get_raw(id, &buf);
 
     if ((buf != NULL) && (len != 0U)) {
-        (void)hal_kbd_send(buf, len, KEYHID_TX_TIMEOUT_MS);
+        (void)_hid_enqueue(buf, len);
     }
 }
 
-static inline void _report_send(void)
+static inline void _report_enqueue(void)
 {
-    _report_send_id((g_obi.fs.nkro != 0U) ? KRPT_ID_NKRO : KRPT_ID_6KRO);
+    _report_enqueue_id((g_obi.fs.nkro != 0U) ? KRPT_ID_NKRO : KRPT_ID_6KRO);
 }
 
-/* 鼠标报告经同一 IN 端点发送，失败结果交由 keymouse 决定重发。 */
-static inline void _ms_report_send(void)
+/* 鼠标报告入队即返回；真正的发送结果由 HID 线程处理。 */
+static inline void _ms_report_enqueue(void)
 {
     const uint8_t *buf = NULL;
     uint16_t len = keyrpt_get_raw(KRPT_ID_MS, &buf);
-    int result;
 
     if ((buf == NULL) || (len == 0U)) {
         return;
     }
-    result = hal_kbd_send(buf, len, KEYHID_TX_TIMEOUT_MS);
-    keymouse_tx_result(result);
+    keymouse_tx_result(_hid_enqueue(buf, len) ? 0 : -1);
 }
 
-/* 尽力发送一份全零鼠标报告，用于复位/挂起后清掉主机侧残留按键。 */
-static inline void _ms_zero_report_send(void)
+/* 尽力排队一份全零鼠标报告，用于复位/挂起后清掉主机侧残留按键。 */
+static inline void _ms_zero_report_enqueue(void)
 {
     const uint8_t *buf = NULL;
     uint16_t len = keyrpt_get_raw(KRPT_ID_MS, &buf);
 
     if ((buf != NULL) && (len != 0U)) {
-        (void)hal_kbd_send(buf, len, KEYHID_TX_TIMEOUT_MS);
+        (void)_hid_enqueue(buf, len);
     }
 }
 
@@ -276,6 +404,22 @@ void keyhid_init(void)
 
     keymouse_init();
     p_hid->usb_gen = hal_kbd_usb_generation();
+
+    if (tx_mutex_create(&s_hid_lock, "hid_lock", TX_INHERIT) != TX_SUCCESS) {
+        printf(TAG "mutex create failed\r\n");
+        return;
+    }
+    _hid_queue_clear();
+    if (tx_event_flags_create(&s_hid_events, "hid_evt") != TX_SUCCESS) {
+        printf(TAG "event group create failed\r\n");
+        return;
+    }
+    if (tx_thread_create(&s_hid_thread, "hid_thread", keyhid_thread_entry, 0U,
+                         s_hid_thread_stack, sizeof(s_hid_thread_stack),
+                         HID_THREAD_PRIORITY, HID_THREAD_PRIORITY,
+                         TX_NO_TIME_SLICE, TX_AUTO_START) != TX_SUCCESS) {
+        printf(TAG "thread create failed\r\n");
+    }
 }
 
 void keyhid_process(void)
@@ -288,7 +432,8 @@ void keyhid_process(void)
     if (usb_gen != p_hid->usb_gen) {
         p_hid->usb_gen = usb_gen;
         _ms_state_clear();
-        _ms_zero_report_send();
+        _hid_queue_clear();
+        _ms_zero_report_enqueue();
     }
 
     layer = _active_layer();
@@ -305,21 +450,21 @@ void keyhid_process(void)
     /* 键盘报告先行，保证打字延迟不受鼠标周期上报影响。 */
     if (p_hid->dirty_kbd) {
         p_hid->dirty_kbd = false;
-        _report_send();
+        _report_enqueue();
     }
 
     if (p_hid->dirty_csm) {
         p_hid->dirty_csm = false;
-        _report_send_id(KRPT_ID_CSM);
+        _report_enqueue_id(KRPT_ID_CSM);
     }
 
     if (p_hid->dirty_sys) {
         p_hid->dirty_sys = false;
-        _report_send_id(KRPT_ID_SYS);
+        _report_enqueue_id(KRPT_ID_SYS);
     }
 
     if (keymouse_process()) {
-        _ms_report_send();
+        _ms_report_enqueue();
     }
 }
 
@@ -337,21 +482,21 @@ void keyhid_suspend(void)
 
     if (p_hid->dirty_kbd) {
         p_hid->dirty_kbd = false;
-        _report_send();
+        _report_enqueue();
     }
 
     if (p_hid->dirty_csm) {
         p_hid->dirty_csm = false;
-        _report_send_id(KRPT_ID_CSM);
+        _report_enqueue_id(KRPT_ID_CSM);
     }
 
     if (p_hid->dirty_sys) {
         p_hid->dirty_sys = false;
-        _report_send_id(KRPT_ID_SYS);
+        _report_enqueue_id(KRPT_ID_SYS);
     }
 
     /* 校准挂起期间本函数每帧被调用，仅首次（存在鼠标状态时）补发全零报告。 */
     if (active) {
-        _ms_zero_report_send();
+        _ms_zero_report_enqueue();
     }
 }

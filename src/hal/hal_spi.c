@@ -111,7 +111,7 @@ hpm_stat_t hal_spi_init(void)
     dmamux_config(HAL_SPI_DMAMUX_CONTROLLER, HAL_SPI_DMA_MUX_CHANNEL, HAL_SPI_TX_DMA, true);
 
 #if HAL_SPI_TX_IRQ_ENABLE
-    intc_m_enable_irq_with_priority(BOARD_APP_SPI_IRQ, 1);
+    intc_m_enable_irq_with_priority(BOARD_APP_SPI_IRQ, SPI_IRQ_PRIORITY);
     s_busy = false;
 #endif
 

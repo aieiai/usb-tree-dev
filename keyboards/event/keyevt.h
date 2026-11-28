@@ -64,13 +64,13 @@ typedef enum {
 
 // key status
 typedef struct {
+    uint32_t cnt;
+    kevt_act_ty sta;
     kevt_trg_ty trg;
     kevt_md_ty  md;
     kevt_pos_ty pos;
     kevt_act_ty act;
 
-    kevt_act_ty sta;
-    uint32_t cnt;
 
     const void *axis_para;
     uint16_t act_tk;

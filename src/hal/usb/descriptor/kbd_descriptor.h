@@ -326,8 +326,8 @@
         HID_REPORT_ID  ( REPORT_ID_SYSTEM                      )            \
         HID_USAGE_MIN    ( 0x81                                ),           \
         HID_USAGE_MAX    ( 0xCA                                ),           \
-        HID_LOGICAL_MIN( 0x81                                  ),           \
-        HID_LOGICAL_MAX( 0xCA                                  ),           \
+        HID_LOGICAL_MIN  ( 0x81                                ),           \
+        HID_LOGICAL_MAX  ( 0xCA                                ),           \
         HID_REPORT_SIZE  ( 8                                   ),           \
         HID_REPORT_COUNT ( 1                                   ),           \
         HID_INPUT        ( HID_DATA | HID_ARRAY | HID_ABSOLUTE ),           \

@@ -1,11 +1,18 @@
 #include "hal_kbd.h"
 #include "../../hal_usb.h"
 #include "../descriptor/hid_descriptor.h"
+#include "../diagnostic_tracking/hal_dt.h"
 
 #include "usbd_core.h"
 #include "usbd_hid.h"
 
 #include "tx_api.h"
+#include "hpm_csr_drv.h"
+
+#define TAG "kbd: "
+
+/* 由 keycore.c 定义（hpm_core_clock / 1000000） */
+extern uint32_t core_freq_mhz;
 
 
 static struct usbd_interface s_intf;
@@ -18,6 +25,55 @@ static uint8_t s_tx_buf[HAL_KBD_REPORT_MAX] __attribute__((aligned(4)));
 static uint8_t s_out_buf[HAL_KBD_LED_OUT_MAX] __attribute__((aligned(4)));
 static volatile uint8_t s_leds;
 static volatile uint32_t s_usb_generation;
+
+/* IN 发送等待统计（hal_kbd_send 只由 HID 线程调用，无需加锁）。
+ * 只累加 cycle，打印时再换算成 us，避免每个数据包都做除法。 */
+typedef struct {
+    uint64_t last_cyc;
+    uint64_t max_cyc;
+    uint64_t total_cyc;
+    uint64_t tick;
+    uint32_t count;
+    uint32_t timeout;
+} kbd_tx_stat_t;
+
+#define KBD_TX_STAT_PERIOD_US (5000000U) /* 每5秒汇总一次 */
+
+static kbd_tx_stat_t s_tx_stat;
+
+/* 周期把上一窗口的等待统计写到 DT，无发送时保持静默 */
+static void _tx_stat_report(void)
+{
+    kbd_tx_stat_t *p = &s_tx_stat;
+    uint32_t mhz = core_freq_mhz;
+    uint64_t now;
+    uint64_t period;
+
+    if (mhz == 0U) {
+        return;
+    }
+
+    now    = hpm_csr_get_core_cycle();
+    period = (uint64_t)mhz * KBD_TX_STAT_PERIOD_US;
+    if ((now - p->tick) < period) {
+        return;
+    }
+
+    if (p->count != 0U) {
+        hal_dt_printf(TAG "tx wait: last=%uus max=%uus avg=%uus n=%u timeout=%u\r\n",
+                      (unsigned)(p->last_cyc / mhz),
+                      (unsigned)(p->max_cyc / mhz),
+                      (unsigned)(p->total_cyc / ((uint64_t)p->count * mhz)),
+                      (unsigned)p->count,
+                      (unsigned)p->timeout);
+        p->last_cyc  = 0U;
+        p->max_cyc   = 0U;
+        p->total_cyc = 0U;
+        p->count     = 0U;
+        p->timeout   = 0U;
+    }
+    p->tick = now;
+}
 
 
 static void ep_in_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
@@ -82,6 +138,10 @@ const hal_usb_fn_t hal_kbd_function = {
 
 int hal_kbd_send(const uint8_t *report, uint16_t len, uint32_t timeout_ms)
 {
+    UINT     st;
+    uint64_t t0;
+    uint64_t wait_cyc;
+
     if ((report == NULL) || (len == 0U) || (len > sizeof(s_tx_buf))) {
         return -1;
     }
@@ -100,7 +160,23 @@ int hal_kbd_send(const uint8_t *report, uint16_t len, uint32_t timeout_ms)
         return -3;
     }
 
-    return (tx_semaphore_get(&s_tx_sem, timeout_ms) == TX_SUCCESS) ? 0 : -4;
+    /* 只统计真正阻塞的等待：从发起传输到端点完成回调给出信号量 */
+    t0       = hpm_csr_get_core_cycle();
+    st       = tx_semaphore_get(&s_tx_sem, timeout_ms);
+    wait_cyc = hpm_csr_get_core_cycle() - t0;
+
+    s_tx_stat.last_cyc  = wait_cyc;
+    s_tx_stat.total_cyc += wait_cyc;
+    if (wait_cyc > s_tx_stat.max_cyc) {
+        s_tx_stat.max_cyc = wait_cyc;
+    }
+    s_tx_stat.count++;
+    if (st != TX_SUCCESS) {
+        s_tx_stat.timeout++;
+    }
+    _tx_stat_report();
+
+    return (st == TX_SUCCESS) ? 0 : -4;
 }
 
 uint8_t hal_kbd_get_leds(void)
