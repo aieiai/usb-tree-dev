@@ -154,7 +154,7 @@ static void _sensor_report(void)
         }
 
         sensor_pack_buf[offset + 0U] = ki;
-        sensor_pack_buf[offset + 1U] = EVT_IS_D(g_keyevt[ki].trg) ? 1U : 0U;
+        sensor_pack_buf[offset + 1U] = EVT_IS_HD(g_keyevt[ki].trg) ? 1U : 0U;
         rotutil_put_le16(&sensor_pack_buf[offset + 2U], g_keyevt[ki].val);
         rotutil_put_le16(&sensor_pack_buf[offset + 4U], _sensor_dist_um(ki));
         offset = (uint16_t)(offset + ROTCC_SENSOR_DATA_LEN);

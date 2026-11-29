@@ -42,8 +42,7 @@ extern keymap_t g_keymap;
 rotsta_t obm_db_register(void);
 rotsta_t keymap_init(void);
 rotsta_t keymap_reset(void);
-uint32_t keymap_get_key(uint8_t layer, uint8_t key);
-rotsta_t keymap_set_key(uint8_t layer, uint8_t key, uint32_t code);
+rotsta_t keymap_set_kc(uint8_t layer, uint8_t key, uint32_t code);
 uint8_t keymap_get_active_layer(void);
 rotsta_t keymap_set_active_layer(uint8_t layer);
 uint8_t keymap_get_active_sys(void);
@@ -51,4 +50,12 @@ rotsta_t keymap_set_active_sys(uint8_t sys);
 
 const uint32_t *keymap_get_default(uint8_t sys, uint8_t map);
 uint8_t keymap_get_ki(uint8_t si);
+
+
+#define _keymap_get_slkc(p_obm, sys, layer, ki) ((p_obm)->keymap[(sys)][(layer)][(ki)])
+#define _keymap_get_lkc(p_obm, layer, ki)       ((p_obm)->keymap[(p_obm)->sys_cur][(layer)][(ki)])
+#define _keymap_get_kc(p_obm, ki)               ((p_obm)->keymap[(p_obm)->sys_cur][(p_obm)->map_cur][(ki)])
+
+
+
 #endif

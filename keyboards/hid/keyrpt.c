@@ -6,18 +6,18 @@
 #include <string.h>
 
 keyrpt_ctx_t g_keyrpt_ctx = {
+    .dirty_mask = 0U,
+
     .kro.id  = KRPT_ID_6KRO,
     .nkro.id = KRPT_ID_NKRO,
     .csm.id  = KRPT_ID_CSM,
     .sys.id  = KRPT_ID_SYS,
     .ms.id   = KRPT_ID_MS,
-    .dirty_mask = 0U,
 };
 
 
 /** ---------------- Report ID 4: 6KRO ---------------- */
-
-void keyrpt_6kro_add(uint8_t kc)
+static void keyrpt_6kro_add(uint8_t kc)
 {
     keyrpt_6kro_t *p_6kro = &g_keyrpt_ctx.kro;
     if (kc >= KC_LCTL && kc <= KC_RGUI) {
@@ -33,7 +33,7 @@ void keyrpt_6kro_add(uint8_t kc)
     }
 }
 
-void keyrpt_6kro_del(uint8_t kc)
+static void keyrpt_6kro_del(uint8_t kc)
 {
     keyrpt_6kro_t *p_6kro = &g_keyrpt_ctx.kro;
     if (kc >= KC_LCTL && kc <= KC_RGUI) {
@@ -49,7 +49,7 @@ void keyrpt_6kro_del(uint8_t kc)
     }
 }
 
-bool keyrpt_6kro_get(uint8_t kc)
+static bool keyrpt_6kro_get(uint8_t kc)
 {
     keyrpt_6kro_t *p_6kro = &g_keyrpt_ctx.kro;
     if (kc >= KC_LCTL && kc <= KC_RGUI) {
@@ -66,8 +66,7 @@ bool keyrpt_6kro_get(uint8_t kc)
 }
 
 /** ---------------- Report ID 1: NKRO ---------------- */
-
-void keyrpt_nkro_add(uint8_t kc)
+static void keyrpt_nkro_add(uint8_t kc)
 {
     keyrpt_nkro_t *p_nkro = &g_keyrpt_ctx.nkro;
     if (kc >= KC_LCTL && kc <= KC_RGUI) {
@@ -79,7 +78,7 @@ void keyrpt_nkro_add(uint8_t kc)
     }
 }
 
-void keyrpt_nkro_del(uint8_t kc)
+static void keyrpt_nkro_del(uint8_t kc)
 {
     keyrpt_nkro_t *p_nkro = &g_keyrpt_ctx.nkro;
     if (kc >= KC_LCTL && kc <= KC_RGUI) {
@@ -90,7 +89,7 @@ void keyrpt_nkro_del(uint8_t kc)
     }
 }
 
-bool keyrpt_nkro_get(uint8_t kc)
+static bool keyrpt_nkro_get(uint8_t kc)
 {
     keyrpt_nkro_t *p_nkro = &g_keyrpt_ctx.nkro;
     if (kc >= KC_LCTL && kc <= KC_RGUI) {
@@ -102,8 +101,37 @@ bool keyrpt_nkro_get(uint8_t kc)
     return false;
 }
 
-/** ---------------- Report ID 2: Consumer Control ---------------- */
+/** ---------------- 键盘报告模式分发 ---------------- */
 
+static void (*s_kbd_add)(uint8_t kc) = keyrpt_6kro_add;
+static void (*s_kbd_del)(uint8_t kc) = keyrpt_6kro_del;
+static bool (*s_kbd_get)(uint8_t kc) = keyrpt_6kro_get;
+
+void keyrpt_kbd_mode_set(bool nkro)
+{
+    s_kbd_add = nkro ? keyrpt_nkro_add : keyrpt_6kro_add;
+    s_kbd_del = nkro ? keyrpt_nkro_del : keyrpt_6kro_del;
+    s_kbd_get = nkro ? keyrpt_nkro_get : keyrpt_6kro_get;
+}
+
+
+void keyrpt_kbd_add(uint8_t kc)
+{
+    s_kbd_add(kc);
+}
+
+void keyrpt_kbd_del(uint8_t kc)
+{
+    s_kbd_del(kc);
+}
+
+bool keyrpt_kbd_get(uint8_t kc)
+{
+    return s_kbd_get(kc);
+}
+
+
+/** ---------------- Report ID 2: Consumer Control ---------------- */
 void keyrpt_csm_add(uint16_t cc)
 {
     if (cc != 0U) {
@@ -125,20 +153,17 @@ bool keyrpt_csm_get(uint16_t cc)
 }
 
 /** ---------------- Report ID 3: System Control ---------------- */
-
 void keyrpt_sys_add(uint8_t sc)
 {
     if (!_SYS_VALID(sc)) {
         return;
     }
-    
     g_keyrpt_ctx.sys.co = sc;
 }
 
 void keyrpt_sys_del(uint8_t sc)
 {
     keyrpt_sys_t *p_sys = &g_keyrpt_ctx.sys;
-
     if (p_sys->co == sc) {
         p_sys->co = 0U;
     }
@@ -198,15 +223,15 @@ uint16_t keyrpt_get_raw(uint8_t id, const uint8_t **buf)
         case KRPT_ID_NKRO:
             *buf = (const uint8_t *)&g_keyrpt_ctx.nkro;
             return (uint16_t)sizeof(g_keyrpt_ctx.nkro);
+        case KRPT_ID_6KRO:
+            *buf = (const uint8_t *)&g_keyrpt_ctx.kro;
+            return (uint16_t)sizeof(g_keyrpt_ctx.kro);
         case KRPT_ID_CSM:
             *buf = (const uint8_t *)&g_keyrpt_ctx.csm;
             return (uint16_t)sizeof(g_keyrpt_ctx.csm);
         case KRPT_ID_SYS:
             *buf = (const uint8_t *)&g_keyrpt_ctx.sys;
             return (uint16_t)sizeof(g_keyrpt_ctx.sys);
-        case KRPT_ID_6KRO:
-            *buf = (const uint8_t *)&g_keyrpt_ctx.kro;
-            return (uint16_t)sizeof(g_keyrpt_ctx.kro);
         case KRPT_ID_MS:
             *buf = (const uint8_t *)&g_keyrpt_ctx.ms;
             return (uint16_t)sizeof(g_keyrpt_ctx.ms);

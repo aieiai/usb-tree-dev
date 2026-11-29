@@ -67,7 +67,7 @@
 #endif
 
 /* Enable USB SOF */
-#define CONFIG_USBDEV_SOF_ENABLE
+// #define CONFIG_USBDEV_SOF_ENABLE
 
 #if defined(CONFIG_USB_HS)
 #   define ROT_CC_SIZE  (512)

@@ -570,7 +570,7 @@ enum {
 };
 
 // key code type
-enum { 
+enum {
     KCT_KBD = 0x00, 
     KCT_SYS, 
     KCT_CSM, 

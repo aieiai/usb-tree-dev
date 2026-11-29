@@ -12,10 +12,8 @@
 
 #define TAG "rotcc: "
 
-/* Receive ring: byte stream fed by the USB OUT callback and drained by the CC
- * thread. Must be a power of two and hold at least two full-size packets. */
+/* Receive ring: each USB OUT callback is queued as one complete record. */
 #define ROTCC_RX_BUF_SIZE       (INTF_CC_EP_SIZE * 2U)
-#define ROTCC_RX_CHUNK_SIZE     (64U)
 #define ROTCC_TX_TIMEOUT_MS     (1000U)
 #define ROTCC_TX_TIMEOUT_TICKS  ((ROTCC_TX_TIMEOUT_MS * TX_TIMER_TICKS_PER_SECOND + 999U) / 1000U)
 
@@ -51,22 +49,21 @@ static rotcc_msg_t cc_msg;
 static rotgen_frame_fn_t frame_cb = NULL;
 
 _Static_assert((ROTCC_RX_BUF_SIZE & (ROTCC_RX_BUF_SIZE - 1U)) == 0U, "RX ring size must be a power of two");
-_Static_assert(ROTCC_RX_BUF_SIZE >= (2U * INTF_CC_EP_SIZE), "RX ring must hold at least two CC packets");
-_Static_assert(sizeof(cc_msg.frame_buf) <= ROTGEN_MAX_FRAME_SIZE, "Rot-Gen frame buffer limit is too small");
+_Static_assert(ROTCC_RX_BUF_SIZE >= ((INTF_CC_EP_SIZE + ROTRB_HDR_SIZE)),
+               "RX ring must hold at least two complete records");
 _Static_assert(INTF_CC_EP_SIZE <= ROTGEN_MAX_FRAME_SIZE, "CC endpoint is larger than one Rot-Gen frame");
+_Static_assert(INTF_CC_EP_SIZE <= UINT16_MAX, "CC endpoint size exceeds rotgen_feed length type");
 
 static void _rx_callback(const uint8_t *data, uint16_t len, void *ctx)
 {
-    uint32_t written;
-
     (void)ctx;
     if ((data == NULL) || (len == 0U) || (len > INTF_CC_EP_SIZE)) {
         return;
     }
 
-    written = rotrb_in(&cc_msg.rx_rb, (void *)data, len);
-    if (written < len) {
-        cc_msg.rx_dropped += (uint32_t)len - written;
+    /* A USB callback is one storage record, not necessarily one Rot-Gen frame. */
+    if (!rotrb_put(&cc_msg.rx_rb, data, (rotrb_siz_t)len)) {
+        cc_msg.rx_dropped += len;
     }
 
     (void)tx_event_flags_set(&rx_events, ROTCC_EVT_RX, TX_OR);
@@ -157,7 +154,7 @@ static rotsta_t rotcc_send(const uint8_t *data, uint16_t len, void *ctx)
 
 static void rotcc_thread_entry(ULONG id)
 {
-    uint8_t chunk[ROTCC_RX_CHUNK_SIZE];
+    uint8_t chunk[INTF_CC_EP_SIZE];
 
     (void)id;
 
@@ -168,13 +165,12 @@ static void rotcc_thread_entry(ULONG id)
         }
 
         for (;;) {
-            uint32_t len = rotrb_peek(&cc_msg.rx_rb, chunk, sizeof(chunk));
+            rotrb_siz_t len = 0U;
 
-            if (len == 0U) {
+            if (!rotrb_get(&cc_msg.rx_rb, chunk, sizeof(chunk), &len)) {
                 break;
             }
             rotgen_feed(&cc_msg.proto, chunk, (uint16_t)len);
-            (void)rotrb_drop(&cc_msg.rx_rb, len);
         }
 
         if (cc_msg.proto.dropped != 0U) {
@@ -199,7 +195,10 @@ rotsta_t rotcc_init(void)
 
     cc_msg.rx_dropped = 0U;
     cc_msg.tx_dropped = 0U;
-    (void)rotrb_init(&cc_msg.rx_rb, cc_msg.rx_buf, sizeof(cc_msg.rx_buf));
+    if (!rotrb_init(&cc_msg.rx_rb, cc_msg.rx_buf, sizeof(cc_msg.rx_buf))) {
+        printf(TAG "RX ring init failed\r\n");
+        return rotsta_fail;
+    }
     if (!rotgen_init(&cc_msg.proto, cc_msg.frame_buf, sizeof(cc_msg.frame_buf), ROTGEN_ADDR_KEYBOARD, rotcc_send, _frame_callback, NULL)) {
         printf(TAG "protocol init failed\r\n");
         return rotsta_fail;

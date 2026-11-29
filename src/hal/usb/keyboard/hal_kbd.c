@@ -35,6 +35,7 @@ typedef struct {
     uint64_t tick;
     uint32_t count;
     uint32_t timeout;
+    uint32_t fail;
 } kbd_tx_stat_t;
 
 #define KBD_TX_STAT_PERIOD_US (5000000U) /* 每5秒汇总一次 */
@@ -60,17 +61,19 @@ static void _tx_stat_report(void)
     }
 
     if (p->count != 0U) {
-        hal_dt_printf(TAG "tx wait: last=%uus max=%uus avg=%uus n=%u timeout=%u\r\n",
+        hal_dt_printf(TAG "tx wait: last=%uus max=%uus avg=%uus n=%u timeout=%u fail=%u\r\n",
                       (unsigned)(p->last_cyc / mhz),
                       (unsigned)(p->max_cyc / mhz),
                       (unsigned)(p->total_cyc / ((uint64_t)p->count * mhz)),
                       (unsigned)p->count,
-                      (unsigned)p->timeout);
+                      (unsigned)p->timeout,
+                      (unsigned)p->fail);
         p->last_cyc  = 0U;
         p->max_cyc   = 0U;
         p->total_cyc = 0U;
         p->count     = 0U;
         p->timeout   = 0U;
+        p->fail      = 0U;
     }
     p->tick = now;
 }
@@ -157,6 +160,7 @@ int hal_kbd_send(const uint8_t *report, uint16_t len, uint32_t timeout_ms)
     memcpy(s_tx_buf, report, len);
 
     if (usbd_ep_start_write(CONFIG_USBD_BUSID, INTF_KBD_EPI, s_tx_buf, len) < 0) {
+        s_tx_stat.fail++;
         return -3;
     }
 

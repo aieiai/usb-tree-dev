@@ -164,6 +164,7 @@ rotsta_t obi_db_register(void);
 rotsta_t obkp_db_register(void);
 rotsta_t keyprop_init(void);
 
+bool keyprop_is_6kro(void);
 bool keyprop_cc_popup_enabled(void);
 
 

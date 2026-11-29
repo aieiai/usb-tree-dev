@@ -62,24 +62,21 @@ typedef struct {
 
 
 typedef struct {
+    uint8_t  dirty_mask; /* 按 KRPT_BIT(id) 标记待发送的报告 */
+    
     keyrpt_6kro_t kro;
     keyrpt_nkro_t nkro;
     keyrpt_csm_t  csm;
     keyrpt_sys_t  sys;
     keyrpt_ms_t   ms;
-    
-    uint8_t  dirty_mask; /* 按 KRPT_BIT(id) 标记待发送的报告 */
 } keyrpt_ctx_t;
 
 extern keyrpt_ctx_t g_keyrpt_ctx;
 
-void keyrpt_6kro_add(uint8_t kc);
-void keyrpt_6kro_del(uint8_t kc);
-bool keyrpt_6kro_get(uint8_t kc);
-
-void keyrpt_nkro_add(uint8_t kc);
-void keyrpt_nkro_del(uint8_t kc);
-bool keyrpt_nkro_get(uint8_t kc);
+void keyrpt_kbd_mode_set(bool nkro);
+void keyrpt_kbd_add(uint8_t kc);
+void keyrpt_kbd_del(uint8_t kc);
+bool keyrpt_kbd_get(uint8_t kc);
 
 void keyrpt_csm_add(uint16_t cc);
 void keyrpt_csm_del(uint16_t cc);

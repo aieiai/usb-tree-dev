@@ -38,8 +38,8 @@ static bool _keymap_codes_valid(const obm_t *p_obm)
 {
     for (uint32_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
         for (uint32_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
-            for (uint32_t key = 0U; key < KBD_KEY_MAX; key++) {
-                rotkc_t *pkc = (rotkc_t *)&p_obm->keymap[sys][layer][key];
+            for (uint32_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+                rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(p_obm, sys, layer, ki);
                 if (!_KC_VALID(pkc)) {
                     return false;
                 }
@@ -95,15 +95,7 @@ rotsta_t keymap_reset(void)
     return rotsta_success;
 }
 
-
-uint32_t keymap_get_key(uint8_t layer, uint8_t key)
-{
-    obm_t *p_obm = &g_obm;
-    return p_obm->keymap[p_obm->sys_cur][layer][key];
-}
-
-
-rotsta_t keymap_set_key(uint8_t layer, uint8_t key, uint32_t code)
+rotsta_t keymap_set_kc(uint8_t layer, uint8_t key, uint32_t code)
 {
     obm_t *p_obm = &g_obm;
     rotkc_t *pkc = (rotkc_t *)&code;
@@ -144,7 +136,6 @@ rotsta_t keymap_set_key(uint8_t layer, uint8_t key, uint32_t code)
     p_obm->keymap[p_obm->sys_cur][layer][key] = code;
     return rotsta_success;
 }
-
 
 uint8_t keymap_get_active_layer(void)
 {

@@ -184,6 +184,11 @@ rotsta_t obkp_db_register(void)
     return result;
 }
 
+bool keyprop_is_6kro(void)
+{
+    return (g_obi.magic == MAGIC_OBI) && (g_obi.version == OBI_VER) && _obi_valid() && (g_obi.fs.nkro == 0U);
+}
+
 bool keyprop_cc_popup_enabled(void)
 {
     return (g_obi.magic == MAGIC_OBI) && (g_obi.version == OBI_VER) && _obi_valid() && (g_obi.fs.cc_popup != 0U);

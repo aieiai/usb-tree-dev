@@ -1,13 +1,19 @@
+/**
+ * @author: rot
+ * @brief:  Key reference count.
+ * @note:   Used for tracking key press and release events.
+ * @date:   2024/07/02
+ */
 #include "keyref.h"
 #include <string.h>
 
 #define KEY_REF_MAX (256U)
 
 typedef struct {
-    uint8_t  cnt;                   /* 活动键码数量 */
+    uint32_t cnt  :8;               /* 活动键码数量 */
+    uint32_t edge :24;              /* 边沿跳变次数 */
     uint8_t  ref[KEY_REF_MAX];      /* 每个键码的引用计数 */
     uint8_t  act[KEY_REF_MAX];      /* 活动键码表，cnt 为有效长度 */
-    uint32_t edge;                   /* 0 <-> 1 边沿跳变次数 */
 } __attribute__((aligned(4))) keyref_t;
 
 static keyref_t keyref = { 0 };
@@ -71,6 +77,14 @@ bool keyref_dec(uint8_t code)
     }
 
     return ret;
+}
+
+void keyref_init(void)
+{
+    keyref.cnt  = 0;
+    keyref.edge = 0;
+    memset(keyref.ref, 0, sizeof(keyref.ref));
+    memset(keyref.act, 0, sizeof(keyref.act));
 }
 
 uint8_t keyref_get_cnt(void)

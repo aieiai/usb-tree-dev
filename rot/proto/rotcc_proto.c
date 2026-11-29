@@ -497,8 +497,9 @@ static void _handle_kc_get(const rotcc_msg_t *msg)
         return;
     }
 
+    obm_t *p_obm = &g_obm;
     for (uint32_t i = 0U; i < count; i++) {
-        rotutil_put_le32(&s_key_payload[offset], keymap_get_key(layer, (uint8_t)(start + i)));
+        rotutil_put_le32(&s_key_payload[offset], _keymap_get_lkc(p_obm, layer, (uint8_t)(start + i)));
         offset += ROTCC_KC_CODE_LEN;
     }
     (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)offset);
@@ -520,7 +521,7 @@ static void _handle_kc_set(const rotcc_msg_t *msg)
 
     code = rotutil_get_le32(&msg->payload[ROTCC_KC_RANGE_HEADER_LEN]);
     for (uint32_t i = 0U; i < count; i++) {
-        state = keymap_set_key(layer, (uint8_t)(start + i), code);
+        state = keymap_set_kc(layer, (uint8_t)(start + i), code);
         if (state != rotsta_success) {
             break;
         }
