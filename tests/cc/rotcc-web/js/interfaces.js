@@ -153,6 +153,7 @@ function destroyLinks() {
   links = [];
   kcValues.clear();
   kcSelected.clear();
+  clearKeyboards();
   renderInterfaces();
   updateCcPacketInfo();
 }
@@ -209,6 +210,7 @@ async function connect() {
       if (auto || $chkAll.checked) await claimLink(link);
     }
     /* 连接后依次查询设备信息、握手、按键数量，再读取当前层键码 */
+    clearKeyboards('正在读取设备按键数量…');
     (async () => {
       try {
         await queryCcDeviceInfo({ silent: true });
@@ -220,10 +222,14 @@ async function connect() {
       } catch (error) {
         /* 旧固件可能不支持新协议 */
       }
+      let keyCount = null;
       try {
-        await queryKeyCount({ silent: true });
+        keyCount = await queryKeyCount({ silent: true });
       } catch (error) {
         /* 按键数量仅用于展示/校验 */
+      }
+      if (keyCount === null) {
+        clearKeyboards('未获取到设备按键数量');
       }
       try {
         await queryCalibStatus({ silent: true });

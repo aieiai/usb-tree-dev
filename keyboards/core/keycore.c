@@ -21,6 +21,7 @@
 #include "keyrpt.h"
 #include "keymouse.h"
 #include "keyhid.h"
+#include "lpf.h"
 #include "usb/keyboard/hal_kbd.h"
 
 #include "board.h"
@@ -413,11 +414,6 @@ static void core_thread_entry(ULONG id)
             p_axis = p_evt->axis_para;
             cur_v  = GET_ADC_VALUE(p_core->frame, p_map->ks_list[ki]);
 
-            //keymonitor_lmt(ki, cur_v, p_buf[ki]);
-            //p_buf[ki] = p_core->is_filter ? keyfilter_update(ki, cur_v) : cur_v;
-
-            p_buf[ki] = cur_v;
-
             #if KI_EN
                 keycore_find_ki(i, p_buf[ki]);
             #elif KS_EN
@@ -426,7 +422,12 @@ static void core_thread_entry(ULONG id)
 
             p_evt->valp  = p_evt->val;
             p_evt->valdp = p_evt->vald;
-            p_evt->val   = cur_v;
+
+
+            keymonitor_lmt(ki, cur_v, p_evt->val);
+            p_evt->val= p_buf[ki] = p_core->is_filter ? lpf_dynamic_update(ki, cur_v, p_evt->val) : cur_v;
+
+
             p_evt->vald  = p_evt->val - p_evt->valp;
 
             _keymag_pt2du_lmt(p_evt, p_mag, p_axis);
@@ -437,8 +438,6 @@ static void core_thread_entry(ULONG id)
 
             //if (keyrt_is_en(ki)) {
             //    keyrt_process(ki);
-            //}
-            //else {
             //}
         }
 
@@ -465,16 +464,16 @@ static void core_thread_entry(ULONG id)
         t_end = hpm_csr_get_core_cycle();
 
         p_core->run_time = (t_end - now) / core_freq_mhz;
-        _core_diag_frame(now, t_keys, t_cal, t_end);
+        //_core_diag_frame(now, t_keys, t_cal, t_end);
     }
 }
 
 static void keycore_recv_cb(uint32_t *p_buf)
 {
     keycore_t *p_core = &g_keycore;
-    p_core->ntf_tick = hpm_csr_get_core_cycle();
     p_core->frame    = p_buf;
     p_core->frame_ntf_cnt++;
+    p_core->ntf_tick = hpm_csr_get_core_cycle();
     (void)tx_event_flags_set(&core_events, KEYCORE_EVT_FRAME, TX_OR);
 }
 

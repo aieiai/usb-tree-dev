@@ -414,6 +414,12 @@
     grid-template-rows: repeat(4, var(--u));
     margin: 0 auto;
   }
+  .keyboard[hidden], .keyboard-empty[hidden] { display: none; }
+  .keyboard-empty {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+  }
   .keycap {
     display: flex;
     flex-direction: column;

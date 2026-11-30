@@ -6,10 +6,34 @@ function kcCacheKey(layer, index) {
 }
 
 
+let keyboardEmptyText = '连接设备后显示按键布局';
+const keyboardEmptyEls = new Map();
+
+function keyboardEmptyElement(container) {
+  let el = keyboardEmptyEls.get(container);
+  if (!el) {
+    el = container.parentElement?.querySelector('.keyboard-empty') || null;
+    if (el) keyboardEmptyEls.set(container, el);
+  }
+  return el;
+}
+
 /* 按当前配列渲染键盘，返回 key index -> { root, value }。 */
 function buildKeyboard(container, onKeyClick) {
   const layout = activeKeyboardLayout;
   container.textContent = '';
+  const empty = keyboardEmptyElement(container);
+  if (!layout) {
+    container.hidden = true;
+    if (empty) {
+      empty.textContent = keyboardEmptyText;
+      empty.hidden = false;
+    }
+    return new Map();
+  }
+  container.hidden = false;
+  if (empty) empty.hidden = true;
+
   container.style.gridTemplateColumns =
     `repeat(${layout.units * 4}, calc(var(--u) / 4))`;
   container.style.gridTemplateRows =
@@ -73,6 +97,7 @@ function fitKeyboardSize(container) {
   if (width <= 0 || height <= 0) return;
 
   const layout = activeKeyboardLayout;
+  if (!layout || layout.rows.length === 0) return;
   const unit = Math.min(55, Math.max(20,
     Math.floor(Math.min(width / layout.units, height / layout.rows.length))));
   if (keyboardUnits.get(container) === unit) return;
@@ -80,14 +105,26 @@ function fitKeyboardSize(container) {
   container.style.setProperty('--u', `${unit}px`);
 }
 
+/* 未连接或无法确定配列时不显示键盘，只保留占位提示。 */
+function clearKeyboards(message = '连接设备后显示按键布局') {
+  keyboardEmptyText = message;
+  activeKeyboardLayout = null;
+  kcValues.clear();
+  kcSelected.clear();
+  paramSelected.clear();
+  axisSelected.clear();
+  renderKeyboard();
+  renderParamKeyboard();
+  renderAxisKeyboard();
+  renderCalibKeyboard();
+}
+
 /* 按设备上报的按键数量切换 40%/68%/80% 配列。 */
 function applyKeyboardLayout(keyCount) {
   const layout = KEYBOARD_LAYOUTS[keyCount];
   if (!layout) {
-    appendLine(
-      `[KC] 未定义 ${keyCount} 键配列，保持 ${activeKeyboardLayout.name}`,
-      'warn'
-    );
+    appendLine(`[KC] 未定义 ${keyCount} 键配列，不显示键盘`, 'warn');
+    clearKeyboards(`未定义 ${keyCount} 键配列`);
     return false;
   }
   if (layout === activeKeyboardLayout) return false;
@@ -124,6 +161,7 @@ const KC_QUICK_GROUPS = [
 
 function labelIndices(label) {
   const indices = [];
+  if (!activeKeyboardLayout) return indices;
   for (const row of activeKeyboardLayout.rows) {
     for (const [name, index] of row) {
       if ((index !== null) && (name === label)) indices.push(index);
@@ -148,6 +186,7 @@ function renderQuickSelect() {
 /* 再次点击同一快捷组可整组取消选择；索引按当前配列实时计算。 */
 function applyQuickGroup(group) {
   if (kcBusy || sysBusy || isFirmwareActive()) return;
+  if (!activeKeyboardLayout) return;
 
   if (group.clear) {
     kcSelected.clear();

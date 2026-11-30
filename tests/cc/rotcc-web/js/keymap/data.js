@@ -62,7 +62,7 @@ const KEYBOARD_LAYOUTS = {
   80: { name: '80%', units: 16, rows: KEY_ROWS_80 },
 };
 
-let activeKeyboardLayout = KEYBOARD_LAYOUTS[42];
+let activeKeyboardLayout = null;
 
 const KC_USAGE_NAMES = {
   0x04: 'A', 0x05: 'B', 0x06: 'C', 0x07: 'D', 0x08: 'E', 0x09: 'F', 0x0a: 'G',

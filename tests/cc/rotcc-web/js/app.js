@@ -1,15 +1,12 @@
 'use strict';
 
 renderLayers();
-renderKeyboard();
+clearKeyboards();
 renderQuickSelect();
 renderPicker();
-renderParamKeyboard();
 renderParamTabs();
 renderParamForm(null);
-renderAxisKeyboard();
 renderAxisTabs();
-renderCalibKeyboard();
 ccSetNotificationHandler(handleCcNotification);
 if (globalThis.ResizeObserver) {
   const keyboardObserver = new ResizeObserver(syncKeycapSize);

@@ -1,10 +1,8 @@
 #include "rotcc.h"
 
 #include <stddef.h>
-#include <string.h>
-
 #include "hal_usb.h"
-#include "rotrb.h"
+#include "rotpkg.h"
 
 #include "tx_api.h"
 #include "tx_config.h"
@@ -12,8 +10,9 @@
 
 #define TAG "rotcc: "
 
-/* Receive ring: each USB OUT callback is queued as one complete record. */
-#define ROTCC_RX_BUF_SIZE       (INTF_CC_EP_SIZE * 2U)
+/* Reserve room for four maximum-size USB OUT callback packets, including LEN. */
+#define ROTCC_RX_PKT_DEPTH      (2U)
+#define ROTCC_RX_BUF_SIZE       ((INTF_CC_EP_SIZE + ROTPKG_HDR_SIZE) * ROTCC_RX_PKT_DEPTH)
 #define ROTCC_TX_TIMEOUT_MS     (1000U)
 #define ROTCC_TX_TIMEOUT_TICKS  ((ROTCC_TX_TIMEOUT_MS * TX_TIMER_TICKS_PER_SECOND + 999U) / 1000U)
 
@@ -48,11 +47,10 @@ static uint8_t rotcc_thread_stack[ROTCC_THREAD_STACK] __attribute__((aligned(8U)
 static rotcc_msg_t cc_msg;
 static rotgen_frame_fn_t frame_cb = NULL;
 
-_Static_assert((ROTCC_RX_BUF_SIZE & (ROTCC_RX_BUF_SIZE - 1U)) == 0U, "RX ring size must be a power of two");
-_Static_assert(ROTCC_RX_BUF_SIZE >= ((INTF_CC_EP_SIZE + ROTRB_HDR_SIZE)),
-               "RX ring must hold at least two complete records");
+_Static_assert(ROTCC_RX_BUF_SIZE >= (ROTCC_RX_PKT_DEPTH * (INTF_CC_EP_SIZE + ROTPKG_HDR_SIZE)), "RX ring must hold the configured number of complete packets");
 _Static_assert(INTF_CC_EP_SIZE <= ROTGEN_MAX_FRAME_SIZE, "CC endpoint is larger than one Rot-Gen frame");
-_Static_assert(INTF_CC_EP_SIZE <= UINT16_MAX, "CC endpoint size exceeds rotgen_feed length type");
+_Static_assert(INTF_CC_EP_SIZE <= ROTPKG_MAX_LEN, "CC endpoint size exceeds packet length field");
+_Static_assert(INTF_CC_EP_SIZE <= UINT16_MAX, "CC endpoint length does not fit rotgen_feed");
 
 static void _rx_callback(const uint8_t *data, uint16_t len, void *ctx)
 {
@@ -61,9 +59,10 @@ static void _rx_callback(const uint8_t *data, uint16_t len, void *ctx)
         return;
     }
 
-    /* A USB callback is one storage record, not necessarily one Rot-Gen frame. */
-    if (!rotrb_put(&cc_msg.rx_rb, data, (rotrb_siz_t)len)) {
+    /* Each callback is one complete USB data block; rotpkg preserves its boundary. */
+    if (!rotpkg_put(&cc_msg.rx_rb, data, len)) {
         cc_msg.rx_dropped += len;
+        return;
     }
 
     (void)tx_event_flags_set(&rx_events, ROTCC_EVT_RX, TX_OR);
@@ -154,8 +153,6 @@ static rotsta_t rotcc_send(const uint8_t *data, uint16_t len, void *ctx)
 
 static void rotcc_thread_entry(ULONG id)
 {
-    uint8_t chunk[INTF_CC_EP_SIZE];
-
     (void)id;
 
     while (1) {
@@ -163,14 +160,20 @@ static void rotcc_thread_entry(ULONG id)
         if (tx_event_flags_get(&rx_events, (ROTCC_EVT_RX | ROTCC_EVT_LINK_READY), TX_OR_CLEAR, &events, TX_WAIT_FOREVER) != TX_SUCCESS) {
             continue;
         }
+        
+        rotpkg_lease_t pkt;
 
-        for (;;) {
-            rotrb_siz_t len = 0U;
-
-            if (!rotrb_get(&cc_msg.rx_rb, chunk, sizeof(chunk), &len)) {
+        while (rotpkg_acquire(&cc_msg.rx_rb, &pkt)) {
+            /* Feed packet spans directly; no intermediate payload copy. */
+            if (pkt.span[0].size != 0U) {
+                rotgen_feed(&cc_msg.proto, pkt.span[0].data, (uint16_t)pkt.span[0].size);
+            }
+            if (pkt.span[1].size != 0U) {
+                rotgen_feed(&cc_msg.proto, pkt.span[1].data, (uint16_t)pkt.span[1].size);
+            }
+            if (!rotpkg_release(&cc_msg.rx_rb, &pkt)) {
                 break;
             }
-            rotgen_feed(&cc_msg.proto, chunk, (uint16_t)len);
         }
 
         if (cc_msg.proto.dropped != 0U) {
@@ -221,7 +224,7 @@ rotsta_t rotcc_init(void)
         return rotsta_fail;
     }
 
-    ret = tx_thread_create(&rotcc_thread, "rotcc_thread", rotcc_thread_entry, 0U, rotcc_thread_stack, sizeof(rotcc_thread_stack), ROTCC_THREAD_PRIORITY, ROTCC_THREAD_PRIORITY, TX_NO_TIME_SLICE, TX_AUTO_START);
+    ret = tx_thread_create(&rotcc_thread, "rotcc_thread", rotcc_thread_entry, 0U, rotcc_thread_stack, sizeof(rotcc_thread_stack), ROTCC_THREAD_PRIORITY, HID_THREAD_PRIORITY-1, TX_NO_TIME_SLICE, TX_AUTO_START);
     if (ret != TX_SUCCESS) {
         (void)hal_cc_register_callbacks(NULL, NULL, NULL, NULL);
         printf(TAG "thread create failed, ret=%u\r\n", (unsigned)ret);

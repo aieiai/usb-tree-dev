@@ -21,12 +21,6 @@
 
 #define SENSOR_MATRIX_TMR_INST GPTMR1
 
-//#define SENSOR_MATRIX_MUX_EN A31
-//#define SENSOR_MATRIX_PWRL_PIN Y0
-//#define SENSOR_MATRIX_PWRR_PIN Y1
-
-
-
 
 /* MCHTMR 24MHz 换算：ns = ticks * 1e9 / 24e6 = ticks * 125 / 3；us = ticks / 24 */
 #define SENSOR_MATRIX_MCHTMR_TICKS_TO_NS(t) ((uint32_t)(((uint64_t)(t)) * 125ULL / 3ULL))

@@ -4,7 +4,7 @@
  */
 #include "keyhid.h"
 #include "keyrpt.h"
-#include "rotrb.h"
+#include "rotpkg.h"
 
 #include "usb/keyboard/hal_kbd.h"
 
@@ -26,10 +26,9 @@
 #define KEYHID_RPT_MAX          (sizeof(keyrpt_nkro_t))
 #define KEYHID_EVT_TX           (0x1UL)
 
-_Static_assert((KEYHID_TXQ_BUF_SIZE & (KEYHID_TXQ_BUF_SIZE - 1U)) == 0U, "TX queue size must be a power of two");
-_Static_assert(KEYHID_TXQ_BUF_SIZE >= (KEYHID_RPT_MAX + ROTRB_HDR_SIZE), "TX queue buffer is too small");
+_Static_assert(KEYHID_TXQ_BUF_SIZE >= (ROTPKG_HDR_SIZE + KEYHID_RPT_MAX), "TX queue buffer is too small for one packet");
 _Static_assert(KEYHID_TXQ_LEN >= 2U, "TX queue must allow at least two reports");
-_Static_assert(KEYHID_RPT_MAX <= UINT16_MAX, "HID report exceeds queue item length type");
+_Static_assert(KEYHID_RPT_MAX <= ROTPKG_MAX_LEN, "HID report exceeds packet length field");
 
 /* 队列积压过半才合并鼠标报告：正常跟得上时保持一帧一包，
  * 否则合并会把 8kHz 回报率直接压成 6.8k/4k。 */
@@ -76,32 +75,32 @@ bool keyhid_send(const uint8_t *buf, uint16_t len)
         return false;
     }
 
-    if ((buf[0] == KRPT_ID_MS) && (rotrb_get_count(&s_txq) >= KEYHID_MS_MERGE_DEPTH) &&
+    if ((buf[0] == KRPT_ID_MS) && (rotpkg_get_count(&s_txq) >= KEYHID_MS_MERGE_DEPTH) &&
         (len == sizeof(keyrpt_ms_t))) {
         keyrpt_ms_t last;
         keyrpt_ms_t src;
-        rotrb_siz_t last_len = 0U;
+        rotpkg_len_t last_len = 0U;
 
         /* buf may have byte alignment only; copy before accessing struct members. */
         memcpy(&src, buf, sizeof(src));
-        if (rotrb_peek_last(&s_txq, &last, sizeof(last), &last_len) &&
+        if (rotpkg_peek_last(&s_txq, &last, sizeof(last), &last_len) &&
             (last_len == len) && (last.id == KRPT_ID_MS)) {
             last.btn = src.btn;
             last.x   = _clamp_i16((int32_t)last.x + src.x);
             last.y   = _clamp_i16((int32_t)last.y + src.y);
             last.w   = _clamp_i16((int32_t)last.w + src.w);
             last.pan = _clamp_i16((int32_t)last.pan + src.pan);
-            queued = rotrb_rewrite_last(&s_txq, &last, len);
+            queued = rotpkg_rewrite_last(&s_txq, &last, len);
         }
     }
 
     if (!queued) {
-        while (rotrb_get_count(&s_txq) >= KEYHID_TXQ_LEN) {
-            if (!rotrb_drop(&s_txq)) {
+        while (rotpkg_get_count(&s_txq) >= KEYHID_TXQ_LEN) {
+            if (!rotpkg_drop(&s_txq)) {
                 break;
             }
         }
-        queued = rotrb_cover(&s_txq, buf, len);
+        queued = rotpkg_cover(&s_txq, buf, len);
     }
 
     (void)tx_mutex_put(&hid_lock);
@@ -115,12 +114,12 @@ bool keyhid_send(const uint8_t *buf, uint16_t len)
 static bool _hid_dequeue(keyhid_txq_item_t *item)
 {
     bool ok = false;
-    rotrb_siz_t len = 0U;
+    rotpkg_len_t len = 0U;
 
     if (tx_mutex_get(&hid_lock, TX_WAIT_FOREVER) != TX_SUCCESS) {
         return false;
     }
-    if (rotrb_get(&s_txq, item->buf, KEYHID_RPT_MAX, &len)) {
+    if (rotpkg_get(&s_txq, item->buf, KEYHID_RPT_MAX, &len)) {
         item->len = (uint16_t)len;
         ok = true;
     }
@@ -133,7 +132,7 @@ void keyhid_queue_clear(void)
     if (tx_mutex_get(&hid_lock, TX_WAIT_FOREVER) != TX_SUCCESS) {
         return;
     }
-    rotrb_reset(&s_txq);
+    rotpkg_reset(&s_txq);
     (void)tx_mutex_put(&hid_lock);
 }
 

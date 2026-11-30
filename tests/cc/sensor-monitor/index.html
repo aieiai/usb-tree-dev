@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+<title>Sensor Monitor</title>
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+<header>
+  <h1>Sensor Monitor</h1>
+  <button id="btnConnect">连接设备</button>
+  <button id="btnDisconnect" class="secondary" disabled>断开</button>
+  <span class="sep"></span>
+  <label class="check"><input id="chkSensorRpt" type="checkbox" disabled> sensor 上报</label>
+  <label>频率
+    <input id="numSensorFreq" type="number" min="1" max="8000" step="1" value="50" disabled> Hz
+  </label>
+  <button id="btnSensorFreqWrite" class="secondary" disabled>应用频率</button>
+  <span id="sensorState" class="muted">sensor 上报未开启</span>
+</header>
+
+<div id="status">未连接。点击“连接设备”选择调试接口。</div>
+
+<main>
+  <div class="left-column">
+    <section class="panel keyboard-card">
+      <div class="panel-head">
+        <strong class="grow">按键行程</strong>
+        <span id="layoutInfo" class="muted">配列 --</span>
+      </div>
+      <div class="keyboard-wrap">
+        <div id="keyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
+        <div id="keyboard" class="keyboard" hidden></div>
+      </div>
+    </section>
+
+    <section class="panel calib-panel">
+      <div class="panel-head">
+        <strong class="grow">校准</strong>
+        <span id="calibStatus" class="muted">校准 --</span>
+      </div>
+      <div class="calib-body">
+        <div class="calib-row">
+          <button id="btnCalibRead" class="secondary" disabled>读取状态</button>
+          <button id="btnCalibStart" disabled>开始校准</button>
+          <button id="btnCalibFinish" disabled>完成校准</button>
+          <button id="btnCalibStop" class="secondary" disabled>停止校准</button>
+        </div>
+        <div class="calib-row">
+          <label class="check"><input id="chkAutoCalib" type="checkbox" disabled> 自校准</label>
+          <button id="btnCalibAutoRead" class="secondary" disabled>读取自校准</button>
+          <button id="btnCalibAutoWrite" class="secondary" disabled>写入自校准</button>
+        </div>
+        <div id="calibState" class="hint">连接后可读取校准状态。</div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel chart-panel">
+    <div class="panel-head">
+      <strong id="sensorChartTitle" class="grow">sensor 曲线</strong>
+      <span id="sensorChartValue" class="muted">选择按键查看 dist</span>
+    </div>
+    <div class="sensor-toolbar">
+      <button id="btnSensorPause" class="secondary" disabled>暂停</button>
+      <button id="btnSensorZoomOut" class="secondary" disabled>缩小</button>
+      <button id="btnSensorZoomIn" class="secondary" disabled>放大</button>
+      <button id="btnSensorReset" class="secondary" disabled>复位</button>
+      <span id="sensorZoomState" class="muted">滚轮缩放 / 拖动平移</span>
+    </div>
+    <div class="sensor-chart-body">
+      <canvas id="sensorChart"></canvas>
+    </div>
+  </section>
+
+  <section class="panel log-panel">
+    <div class="panel-head">
+      <strong class="grow">日志</strong>
+      <button id="btnClearLog" class="secondary">清空</button>
+    </div>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script src="./js/rotgen.js"></script>
+<script src="./js/rotcc.js"></script>
+<script src="./js/client.js"></script>
+<script src="./js/chart.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>

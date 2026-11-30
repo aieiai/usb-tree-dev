@@ -1,8 +1,7 @@
 /**
  * @author: rot
- * @brief:  Frame-based ring buffer. Each item is stored as [4-byte length][data].
- *          put/get/peek/drop support one producer + one consumer. cover/reset,
- *          count and tail operations require external serialization.
+ * @brief:  ring buffer. put/get/peek/drop support one producer + one consumer. cover/reset,
+ *            count and tail operations require external serialization.
  * @date:   2024/06/13
  */
 #ifndef ROTRB_H
@@ -17,425 +16,320 @@ extern "C" {
 #include <stdint.h>
 #include <string.h>
 
-/* The frame header is always exactly four bytes and is encoded little-endian. */
 typedef uint32_t rotrb_siz_t;
-#define ROTRB_HDR_SIZE (4U)
 
 /*
- * GCC/Clang atomic builtins provide acquire/release ordering for the SPSC
- * producer/consumer use case (e.g. USB callback -> worker thread).
- * Operations that can move both cursors or inspect/rewrite the queue tail
- * still require external serialization, as documented below.
+ * Byte FIFO. No internal synchronization is provided. If producer and consumer
+ * can run concurrently, the caller must protect accesses externally. Capacity
+ * may be any value >= 2; wrap uses one conditional correction, not division or
+ * modulo. cover/reset/poke_at also require external serialization.
  */
-#if defined(__GNUC__) || defined(__clang__)
-#define ROTRB_LOAD_RELAXED(ptr)       __atomic_load_n((ptr), __ATOMIC_RELAXED)
-#define ROTRB_LOAD_ACQUIRE(ptr)       __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
-#define ROTRB_STORE_RELAXED(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELAXED)
-#define ROTRB_STORE_RELEASE(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
-#else
-#error "rotrb requires GCC/Clang __atomic builtins for cursor ordering"
-#endif
-
-#define ROTRB_INIT(name, buffer, size) \
-    rotrb_t rotrb_##name = { .in = 0U, .out = 0U, .mask = (rotrb_siz_t)((size) - 1U), .buf = (uint8_t *)(buffer) }
-
 typedef struct {
+    const uint8_t *data;
+    rotrb_siz_t size;
+} rotrb_span_t;
+
+typedef struct __attribute__((aligned(4))) {
     rotrb_siz_t in;       /* Monotonic producer cursor. */
     rotrb_siz_t out;      /* Monotonic consumer cursor. */
-    rotrb_siz_t mask;     /* Buffer size - 1; buffer size must be a power of two. */
+    rotrb_siz_t in_pos;   /* Producer physical position. */
+    rotrb_siz_t out_pos;  /* Consumer physical position. */
+    rotrb_siz_t size;
     uint8_t *buf;
 } rotrb_t;
 
-static inline rotrb_siz_t rotrb_get_size(const rotrb_t *rb)
-{
-    return (rb == NULL) ? 0U : (rb->mask + 1U);
-}
-
-static inline rotrb_siz_t rotrb_get_used(const rotrb_t *rb)
-{
-    rotrb_siz_t in;
-    rotrb_siz_t out;
-
-    if ((rb == NULL) || (rb->buf == NULL)) {
-        return 0U;
+#define ROTRB_INIT(name_, buffer_, size_) rotrb_t rotrb_##name_ = { \
+        .in = 0U, .out = 0U, .in_pos = 0U, .out_pos = 0U, .size = (rotrb_siz_t)(size_), .buf = (uint8_t *)(buffer_) \
     }
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    out = ROTRB_LOAD_ACQUIRE(&rb->out);
-    return in - out;
+
+#define ROTRB_IS_VALID(prb) (((prb) != NULL) && ((prb)->buf != NULL))
+
+/* Advance a physical position without division or modulo. n must be <= size. */
+static inline rotrb_siz_t rotrb_advance_(rotrb_siz_t pos, rotrb_siz_t n, rotrb_siz_t size) {
+    rotrb_siz_t left = size - pos;
+    return n >= left ? n - left : pos + n;
 }
 
-static inline rotrb_siz_t rotrb_get_free(const rotrb_t *rb)
-{
-    rotrb_siz_t capacity;
-    rotrb_siz_t used;
+static inline void rotrb_copy_in_(rotrb_t *rb, rotrb_siz_t pos, const void *src, rotrb_siz_t len) {
+    rotrb_siz_t first = rb->size - pos;
 
-    if ((rb == NULL) || (rb->buf == NULL)) {
-        return 0U;
-    }
-    capacity = rb->mask + 1U;
-    used = rotrb_get_used(rb);
-    return (used > capacity) ? 0U : (capacity - used);
+    if (first > len) first = len;
+    if (first != 0U) memcpy(rb->buf + pos, src, first);
+    if (len > first) memcpy(rb->buf, (const uint8_t *)src + first, len - first);
 }
 
-static inline bool rotrb_is_empty(const rotrb_t *rb)
-{
-    if ((rb == NULL) || (rb->buf == NULL)) {
-        return true;
-    }
-    return ROTRB_LOAD_ACQUIRE(&rb->in) == ROTRB_LOAD_ACQUIRE(&rb->out);
+static inline void rotrb_copy_out_(const rotrb_t *rb, rotrb_siz_t pos, void *dst, rotrb_siz_t len) {
+    rotrb_siz_t first = rb->size - pos;
+
+    if (first > len) first = len;
+    if (first != 0U) memcpy(dst, rb->buf + pos, first);
+    if (len > first) memcpy((uint8_t *)dst + first, rb->buf, len - first);
 }
 
-/* True when even the smallest non-empty frame (4-byte header + 1 data byte) cannot fit. */
-static inline bool rotrb_is_full(const rotrb_t *rb)
-{
-    return rotrb_get_free(rb) < (ROTRB_HDR_SIZE + 1U);
-}
-
-static inline bool rotrb_init(rotrb_t *rb, void *buf, rotrb_siz_t size)
-{
-    if ((rb == NULL) || (buf == NULL) ||
-        (size < (ROTRB_HDR_SIZE + 1U)) ||
-        ((size & (size - 1U)) != 0U) ||
-        (size > ((UINT32_MAX / 2U) + 1U))) {
+static inline bool rotrb_init(rotrb_t *rb, void *buf, rotrb_siz_t size) {
+    if ((rb == NULL) || (buf == NULL) || size < 2U || size > (UINT32_MAX / 2U)) {
         return false;
     }
 
+    rb->in = 0U;
+    rb->out = 0U;
+    rb->in_pos = 0U;
+    rb->out_pos = 0U;
+    rb->size = size;
     rb->buf = (uint8_t *)buf;
-    rb->mask = size - 1U;
-    ROTRB_STORE_RELAXED(&rb->in, 0U);
-    ROTRB_STORE_RELAXED(&rb->out, 0U);
     return true;
 }
 
-/* Reset only while the queue is quiescent or externally locked. */
-static inline void rotrb_reset(rotrb_t *rb)
-{
-    if ((rb == NULL) || (rb->buf == NULL)) {
+/* Reset requires external serialization against every producer/consumer. */
+static inline void rotrb_reset(rotrb_t *rb) {
+    if (!ROTRB_IS_VALID(rb)) {
         return;
     }
-    ROTRB_STORE_RELAXED(&rb->in, 0U);
-    ROTRB_STORE_RELAXED(&rb->out, 0U);
+
+    rb->in_pos = 0U;
+    rb->out_pos = 0U;
+    rb->in = 0U;
+    rb->out = 0U;
 }
 
-static inline void rotrb_read_bytes(const rotrb_t *rb, rotrb_siz_t offset,
-                                    void *buf, rotrb_siz_t size)
-{
-    rotrb_siz_t pos = offset & rb->mask;
-    rotrb_siz_t remain = (rb->mask + 1U) - pos;
+static inline rotrb_siz_t rotrb_get_size(const rotrb_t *rb) {
+    return ROTRB_IS_VALID(rb) ? rb->size : 0U;
+}
 
-    if (size <= remain) {
-        memcpy(buf, rb->buf + pos, size);
-    } else {
-        memcpy(buf, rb->buf + pos, remain);
-        memcpy((uint8_t *)buf + remain, rb->buf, size - remain);
+static inline rotrb_siz_t rotrb_get_used(const rotrb_t *rb) {
+    if (!ROTRB_IS_VALID(rb)) {
+        return 0U;
     }
-}
 
-static inline void rotrb_write_bytes(rotrb_t *rb, rotrb_siz_t offset,
-                                     const void *buf, rotrb_siz_t size)
-{
-    rotrb_siz_t pos = offset & rb->mask;
-    rotrb_siz_t remain = (rb->mask + 1U) - pos;
-
-    if (size <= remain) {
-        memcpy(rb->buf + pos, buf, size);
-    } else {
-        memcpy(rb->buf + pos, buf, remain);
-        memcpy(rb->buf, (const uint8_t *)buf + remain, size - remain);
-    }
-}
-
-static inline void rotrb_encode_length(uint8_t hdr[ROTRB_HDR_SIZE], rotrb_siz_t len)
-{
-    hdr[0] = (uint8_t)(len & 0xFFU);
-    hdr[1] = (uint8_t)((len >> 8U) & 0xFFU);
-    hdr[2] = (uint8_t)((len >> 16U) & 0xFFU);
-    hdr[3] = (uint8_t)((len >> 24U) & 0xFFU);
-}
-
-static inline rotrb_siz_t rotrb_decode_length(const uint8_t hdr[ROTRB_HDR_SIZE])
-{
-    return ((rotrb_siz_t)hdr[0]) |
-           ((rotrb_siz_t)hdr[1] << 8U) |
-           ((rotrb_siz_t)hdr[2] << 16U) |
-           ((rotrb_siz_t)hdr[3] << 24U);
-}
-
-/* Parse the oldest frame from a stable cursor snapshot. */
-static inline bool rotrb_read_oldest_header(const rotrb_t *rb,
-                                            rotrb_siz_t out,
-                                            rotrb_siz_t in,
-                                            rotrb_siz_t *len,
-                                            rotrb_siz_t *need)
-{
-    uint8_t hdr[ROTRB_HDR_SIZE];
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t out = rb->out;
     rotrb_siz_t used = in - out;
-    rotrb_siz_t capacity = rb->mask + 1U;
-    rotrb_siz_t frame_len;
-    rotrb_siz_t frame_size;
-
-    if ((used < ROTRB_HDR_SIZE) || (used > capacity)) {
-        return false;
-    }
-    rotrb_read_bytes(rb, out, hdr, ROTRB_HDR_SIZE);
-    frame_len = rotrb_decode_length(hdr);
-    if ((frame_len == 0U) || (frame_len > (capacity - ROTRB_HDR_SIZE))) {
-        return false;
-    }
-    frame_size = ROTRB_HDR_SIZE + frame_len;
-    if (frame_size > used) {
-        return false;
-    }
-
-    *len = frame_len;
-    *need = frame_size;
-    return true;
+    return used <= rb->size ? used : 0U;
 }
 
-/* Enqueue one complete frame. Returns false without changing the queue if it does not fit. */
-static inline bool rotrb_put(rotrb_t *rb, const void *buf, rotrb_siz_t size)
-{
-    rotrb_siz_t in;
-    rotrb_siz_t out;
-    rotrb_siz_t capacity;
+static inline rotrb_siz_t rotrb_get_free(const rotrb_t *rb) {
     rotrb_siz_t used;
-    rotrb_siz_t need;
-    uint8_t hdr[ROTRB_HDR_SIZE];
 
-    if ((rb == NULL) || (rb->buf == NULL) || (buf == NULL) || (size == 0U)) {
+    if (!ROTRB_IS_VALID(rb)) {
+        return 0U;
+    }
+    used = rotrb_get_used(rb);
+    return rb->size - used;
+}
+
+static inline bool rotrb_is_empty(const rotrb_t *rb) {
+    if (!ROTRB_IS_VALID(rb)) {
+        return true;
+    }
+    return rb->in == rb->out;
+}
+
+static inline bool rotrb_is_full(const rotrb_t *rb) {
+    return ROTRB_IS_VALID(rb) && rotrb_get_used(rb) == rb->size;
+}
+
+/* Producer API: writes as many bytes as currently fit. */
+static inline rotrb_siz_t rotrb_in(rotrb_t *rb, const void *buf, rotrb_siz_t size) {
+    if (!ROTRB_IS_VALID(rb) || (buf == NULL && size != 0U) || size == 0U) {
+        return 0U;
+    }
+
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t out = rb->out;
+    rotrb_siz_t used = in - out;
+    if (used > rb->size) {
+        return 0U;
+    }
+    
+    rotrb_siz_t free = rb->size - used;
+    rotrb_siz_t n = size < free ? size : free;
+    if (n == 0U) {
+        return 0U;
+    }
+
+    rotrb_copy_in_(rb, rb->in_pos, buf, n);
+    rb->in_pos = rotrb_advance_(rb->in_pos, n, rb->size);
+    rb->in = in + n;
+    return n;
+}
+
+/* Two-part producer write, used to enqueue LEN + DATA with one cursor update. */
+static inline bool rotrb_in_pkg(rotrb_t *rb, const void *src0, rotrb_siz_t len0, const void *src1, rotrb_siz_t len1) {
+    if (!ROTRB_IS_VALID(rb) || (src0 == NULL && len0 != 0U) || (src1 == NULL && len1 != 0U) || len0 > UINT32_MAX - len1) {
         return false;
     }
-    capacity = rb->mask + 1U;
-    if ((capacity < (ROTRB_HDR_SIZE + 1U)) || (size > (capacity - ROTRB_HDR_SIZE))) {
+
+    rotrb_siz_t total = len0 + len1;
+    if (total == 0U || total > rb->size) {
         return false;
     }
-    need = ROTRB_HDR_SIZE + size;
-    in = ROTRB_LOAD_RELAXED(&rb->in);
-    out = ROTRB_LOAD_ACQUIRE(&rb->out);
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t out = rb->out;
+    rotrb_siz_t used = in - out;
+    if (used > rb->size || total > rb->size - used) {
+        return false;
+    }
+    rotrb_siz_t pos = rb->in_pos;
+    if (len0 != 0U) {
+        rotrb_copy_in_(rb, pos, src0, len0);
+        pos = rotrb_advance_(pos, len0, rb->size);
+    }
+    if (len1 != 0U) {
+        rotrb_copy_in_(rb, pos, src1, len1);
+    }
+    rb->in_pos = rotrb_advance_(rb->in_pos, total, rb->size);
+    rb->in = in + total;
+    return true;
+}
+
+/* Consumer API: reads up to size bytes and consumes what was read. */
+static inline rotrb_siz_t rotrb_out(rotrb_t *rb, void *buf, rotrb_siz_t size) {
+    if (!ROTRB_IS_VALID(rb) || (buf == NULL && size != 0U) || size == 0U) {
+        return 0U;
+    }
+    rotrb_siz_t out = rb->out;
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t used = in - out;
+    if (used > rb->size) return 0U;
+    rotrb_siz_t n = size < used ? size : used;
+    if (n == 0U) return 0U;
+
+    rotrb_copy_out_(rb, rb->out_pos, buf, n);
+    rb->out_pos = rotrb_advance_(rb->out_pos, n, rb->size);
+    rb->out = out + n;
+    return n;
+}
+
+/* Non-consuming read at an offset from the current consumer cursor. */
+static inline bool rotrb_peek_at(const rotrb_t *rb, rotrb_siz_t offset, void *buf, rotrb_siz_t size) {
+    rotrb_siz_t out, in, used, pos;
+
+    if (!ROTRB_IS_VALID(rb) || (buf == NULL && size != 0U)) {
+        return false;
+    }
+    out = rb->out;
+    in = rb->in;
     used = in - out;
-    if ((used > capacity) || (need > (capacity - used))) {
-        return false;
+    if (used > rb->size || offset > used || size > used - offset) return false;
+    if (size != 0U) {
+        pos = rotrb_advance_(rb->out_pos, offset, rb->size);
+        rotrb_copy_out_(rb, pos, buf, size);
     }
-
-    rotrb_encode_length(hdr, size);
-    rotrb_write_bytes(rb, in, hdr, ROTRB_HDR_SIZE);
-    rotrb_write_bytes(rb, in + ROTRB_HDR_SIZE, buf, size);
-
-    /* Publish the complete header + payload in one release operation. */
-    ROTRB_STORE_RELEASE(&rb->in, in + need);
     return true;
 }
 
-/* Read and consume one complete frame; a too-small destination does not consume it. */
-static inline bool rotrb_get(rotrb_t *rb, void *buf, rotrb_siz_t cap, rotrb_siz_t *size)
-{
-    rotrb_siz_t out;
-    rotrb_siz_t in;
-    rotrb_siz_t len;
-    rotrb_siz_t need;
-
-    if ((rb == NULL) || (rb->buf == NULL) || (buf == NULL) || (size == NULL)) {
+/* Return direct read-only spans. Keep the consumer cursor unchanged until done. */
+static inline bool rotrb_peek_spans(const rotrb_t *rb, rotrb_siz_t offset, rotrb_siz_t size, rotrb_span_t span[2]) {
+    if (!ROTRB_IS_VALID(rb) || span == NULL) {
         return false;
     }
-    out = ROTRB_LOAD_RELAXED(&rb->out);
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    if (!rotrb_read_oldest_header(rb, out, in, &len, &need) || (len > cap)) {
+    rotrb_siz_t out = rb->out;
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t used = in - out;
+    if (used > rb->size || offset > used || size > used - offset) {
         return false;
     }
 
-    rotrb_read_bytes(rb, out + ROTRB_HDR_SIZE, buf, len);
-    *size = len;
-    ROTRB_STORE_RELEASE(&rb->out, out + need);
+    rotrb_siz_t pos = rotrb_advance_(rb->out_pos, offset, rb->size);
+    rotrb_siz_t first = rb->size - pos;
+    if (first > size) {
+        first = size;
+    }
+    span[0].data = rb->buf + pos;
+    span[0].size = first;
+    span[1].data = first < size ? rb->buf : NULL;
+    span[1].size = size - first;
     return true;
 }
 
-/* Copy the oldest frame without consuming it. */
-static inline bool rotrb_peek(rotrb_t *rb, void *buf, rotrb_siz_t cap, rotrb_siz_t *size)
-{
-    rotrb_siz_t out;
-    rotrb_siz_t in;
-    rotrb_siz_t len;
-    rotrb_siz_t need;
+static inline rotrb_siz_t rotrb_peek(rotrb_t *rb, void *buf, rotrb_siz_t size) {
+    rotrb_siz_t used;
 
-    if ((rb == NULL) || (rb->buf == NULL) || (buf == NULL) || (size == NULL)) {
-        return false;
+    if (!ROTRB_IS_VALID(rb) || (buf == NULL && size != 0U)) {
+        return 0U;
     }
-    out = ROTRB_LOAD_RELAXED(&rb->out);
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    if (!rotrb_read_oldest_header(rb, out, in, &len, &need) || (len > cap)) {
-        return false;
+    used = rotrb_get_used(rb);
+    if (size > used) {
+        size = used;
     }
-
-    (void)need;
-    rotrb_read_bytes(rb, out + ROTRB_HDR_SIZE, buf, len);
-    *size = len;
-    return true;
+    if (size != 0U && !rotrb_peek_at(rb, 0U, buf, size)) {
+        return 0U;
+    }
+    return size;
 }
 
-/* Drop the oldest complete frame. */
-static inline bool rotrb_drop(rotrb_t *rb)
-{
-    rotrb_siz_t out;
-    rotrb_siz_t in;
-    rotrb_siz_t len;
-    rotrb_siz_t need;
+static inline rotrb_siz_t rotrb_drop(rotrb_t *rb, rotrb_siz_t size) {
+    rotrb_siz_t out, in, used, n;
 
-    if ((rb == NULL) || (rb->buf == NULL)) {
-        return false;
+    if (!ROTRB_IS_VALID(rb) || size == 0U) {
+        return 0U;
     }
-    out = ROTRB_LOAD_RELAXED(&rb->out);
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    if (!rotrb_read_oldest_header(rb, out, in, &len, &need)) {
-        return false;
+    out = rb->out;
+    in = rb->in;
+    used = in - out;
+    if (used > rb->size) {
+        return 0U;
     }
-    (void)len;
-    ROTRB_STORE_RELEASE(&rb->out, out + need);
-    return true;
+    n = size < used ? size : used;
+    if (n != 0U) {
+        rb->out_pos = rotrb_advance_(rb->out_pos, n, rb->size);
+        rb->out = out + n;
+    }
+    return n;
 }
 
 /*
- * Enqueue one frame, dropping oldest complete frames until enough space exists.
- * This operation changes the consumer cursor and therefore requires external
- * serialization against rotrb_get()/rotrb_drop().
+ * Overwrite-oldest byte operation. This changes the consumer cursor and MUST
+ * be externally serialized against all readers/writers. If input exceeds the
+ * ring capacity, only its last capacity bytes are retained.
  */
-static inline bool rotrb_cover(rotrb_t *rb, const void *buf, rotrb_siz_t size)
-{
-    rotrb_siz_t capacity;
-    rotrb_siz_t need;
-
-    if ((rb == NULL) || (rb->buf == NULL) || (buf == NULL) || (size == 0U)) {
-        return false;
-    }
-    capacity = rb->mask + 1U;
-    if ((capacity < (ROTRB_HDR_SIZE + 1U)) || (size > (capacity - ROTRB_HDR_SIZE))) {
-        return false;
-    }
-    need = ROTRB_HDR_SIZE + size;
-
-    while (rotrb_get_free(rb) < need) {
-        if (!rotrb_drop(rb)) {
-            return false;
-        }
-    }
-    return rotrb_put(rb, buf, size);
-}
-
-/* Count frames by walking their headers. Use under external serialization. */
-static inline rotrb_siz_t rotrb_get_count(const rotrb_t *rb)
-{
-    rotrb_siz_t pos;
-    rotrb_siz_t in;
-    rotrb_siz_t remaining;
-    rotrb_siz_t count = 0U;
-    rotrb_siz_t capacity;
-
-    if ((rb == NULL) || (rb->buf == NULL)) {
+/* Overwrite-oldest byte operation; external serialization is required. */
+static inline rotrb_siz_t rotrb_cover(rotrb_t *rb, const void *buf, rotrb_siz_t size) {
+    if (!ROTRB_IS_VALID(rb) || (buf == NULL && size != 0U) || size == 0U) {
         return 0U;
     }
-    pos = ROTRB_LOAD_ACQUIRE(&rb->out);
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    remaining = in - pos;
-    capacity = rb->mask + 1U;
-    if (remaining > capacity) {
+    rotrb_siz_t cap = rb->size;
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t out = rb->out;
+
+    if (size >= cap) {
+        const uint8_t *src = (const uint8_t *)buf + (size - cap);
+        rotrb_copy_in_(rb, rb->in_pos, src, cap);
+        rb->out_pos = rb->in_pos;
+        rb->in_pos = rotrb_advance_(rb->in_pos, cap, cap);
+        rb->out = in;
+        rb->in = in + cap;
+        return cap;
+    }
+
+    rotrb_siz_t used = in - out;
+    if (used > cap) {
         return 0U;
     }
-
-    while (remaining != 0U) {
-        rotrb_siz_t len;
-        rotrb_siz_t need;
-        if (!rotrb_read_oldest_header(rb, pos, pos + remaining, &len, &need)) {
-            return 0U;
-        }
-        pos += need;
-        remaining -= need;
-        count++;
+    rotrb_siz_t free = cap - used;
+    rotrb_siz_t drop = size > free ? size - free : 0U;
+    if (drop != 0U) {
+        rb->out_pos = rotrb_advance_(rb->out_pos, drop, cap);
+        rb->out = out + drop;
     }
-    return count;
+    return rotrb_in(rb, buf, size);
 }
 
-/* Copy the newest queued frame. Use under external serialization. */
-static inline bool rotrb_peek_last(rotrb_t *rb, void *buf, rotrb_siz_t cap,
-                                   rotrb_siz_t *size)
-{
-    rotrb_siz_t pos;
-    rotrb_siz_t in;
-    rotrb_siz_t remaining;
-    rotrb_siz_t last_pos = 0U;
-    rotrb_siz_t last_len = 0U;
-    rotrb_siz_t capacity;
-    bool found = false;
-
-    if ((rb == NULL) || (rb->buf == NULL) || (buf == NULL) || (size == NULL)) {
+/* Rewrite existing bytes at an offset; caller must serialize all queue access. */
+static inline bool rotrb_poke_at(rotrb_t *rb, rotrb_siz_t offset, const void *buf, rotrb_siz_t size) {
+    if (!ROTRB_IS_VALID(rb) || (buf == NULL && size != 0U)) {
         return false;
     }
-    pos = ROTRB_LOAD_ACQUIRE(&rb->out);
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    remaining = in - pos;
-    capacity = rb->mask + 1U;
-    if (remaining > capacity) {
+    rotrb_siz_t out = rb->out;
+    rotrb_siz_t in = rb->in;
+    rotrb_siz_t used = in - out;
+    if (used > rb->size || offset > used || size > used - offset) {
         return false;
     }
-
-    while (remaining != 0U) {
-        rotrb_siz_t len;
-        rotrb_siz_t need;
-        if (!rotrb_read_oldest_header(rb, pos, pos + remaining, &len, &need)) {
-            return false;
-        }
-        last_pos = pos;
-        last_len = len;
-        found = true;
-        pos += need;
-        remaining -= need;
+    if (size != 0U) {
+        rotrb_siz_t pos = rotrb_advance_(rb->out_pos, offset, rb->size);
+        rotrb_copy_in_(rb, pos, buf, size);
     }
-    if (!found || (last_len > cap)) {
-        return false;
-    }
-
-    rotrb_read_bytes(rb, last_pos + ROTRB_HDR_SIZE, buf, last_len);
-    *size = last_len;
-    return true;
-}
-
-/* Rewrite the newest frame payload in place; its length must remain unchanged. */
-static inline bool rotrb_rewrite_last(rotrb_t *rb, const void *buf, rotrb_siz_t size)
-{
-    rotrb_siz_t pos;
-    rotrb_siz_t in;
-    rotrb_siz_t remaining;
-    rotrb_siz_t last_pos = 0U;
-    rotrb_siz_t last_len = 0U;
-    rotrb_siz_t capacity;
-    bool found = false;
-
-    if ((rb == NULL) || (rb->buf == NULL) || (buf == NULL) || (size == 0U)) {
-        return false;
-    }
-    pos = ROTRB_LOAD_ACQUIRE(&rb->out);
-    in = ROTRB_LOAD_ACQUIRE(&rb->in);
-    remaining = in - pos;
-    capacity = rb->mask + 1U;
-    if (remaining > capacity) {
-        return false;
-    }
-
-    while (remaining != 0U) {
-        rotrb_siz_t len;
-        rotrb_siz_t need;
-        if (!rotrb_read_oldest_header(rb, pos, pos + remaining, &len, &need)) {
-            return false;
-        }
-        last_pos = pos;
-        last_len = len;
-        found = true;
-        pos += need;
-        remaining -= need;
-    }
-    if (!found || (last_len != size)) {
-        return false;
-    }
-
-    rotrb_write_bytes(rb, last_pos + ROTRB_HDR_SIZE, buf, size);
     return true;
 }
 

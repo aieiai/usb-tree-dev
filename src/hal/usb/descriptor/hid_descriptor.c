@@ -337,16 +337,16 @@ static const uint8_t *other_speed_descriptor_callback(uint8_t speed) {
 // String
 static char const *string_descriptors[] = {
     (const char[]){ 0x09, 0x04 },           // 0: English (0x0409)
-    "Ray",                                  // 1: Manufacturer
-    "Trace40",                              // 2: Product
-    "TRACE40-0001",                         // 3: Serial (usb_get_serial() generate)
+    "test",                                  // 1: Manufacturer
+    "75",                              // 2: Product
+    "1",                         // 3: Serial (usb_get_serial() generate)
 
-    "Ray Keyboard/Mouse/Consumer/System",   // 4: ITF KBD (Keyboard+Mouse+Consumer+System)
-    "Ray Control Center",                   // 5: ITF Custom (Control Center)
-    "Ray Dynamic Lighting",                 // 6: ITF Lighting (Dynamic Lighting)
-    "Ray Diagnostic Tracking",              // 7: ITF Diagnostic (Diagnostic Tracking)
-    "Ray Gamepad HID",                      // 8: ITF Gamepad (Standard HID)
-    "Ray Xbox 360 Controller for Windows",  // 9: ITF Gamepad (Xbox)
+    "test KMCS",   // 4: ITF KBD (Keyboard+Mouse+Consumer+System)
+    "test Control Center",                   // 5: ITF Custom (Control Center)
+    "test Dynamic Lighting",                 // 6: ITF Lighting (Dynamic Lighting)
+    "test Diagnostic Tracking",              // 7: ITF Diagnostic (Diagnostic Tracking)
+    "test Gamepad HID",                      // 8: ITF Gamepad (Standard HID)
+    "test Xbox 360 Controller for Windows",  // 9: ITF Gamepad (Xbox)
 };
 static const char *string_descriptor_callback(uint8_t speed, uint8_t index) {
     (void)speed;
