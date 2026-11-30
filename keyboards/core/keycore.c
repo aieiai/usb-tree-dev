@@ -27,6 +27,10 @@
 #include "board.h"
 #include <string.h>
 
+#if defined(__GNUC__) && !defined(__OPTIMIZE__)
+#pragma GCC optimize("O2")
+#endif
+
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
@@ -388,7 +392,8 @@ static void core_thread_entry(ULONG id)
         }
 
         now = hpm_csr_get_core_cycle();
-        p_core->ntf_time = (now - g_keycore.ntf_tick) / core_freq_mhz;
+        // 帧间隔远小于 2^32 cycle，用 32 位除法，避免软件实现的 __udivdi3
+        p_core->ntf_time = (uint32_t)(now - g_keycore.ntf_tick) / core_freq_mhz;
 
         /* 与 ISR 竞争，取出上一次处理之后累积的帧数 */
         {
@@ -463,8 +468,8 @@ static void core_thread_entry(ULONG id)
 
         t_end = hpm_csr_get_core_cycle();
 
-        p_core->run_time = (t_end - now) / core_freq_mhz;
-        //_core_diag_frame(now, t_keys, t_cal, t_end);
+        p_core->run_time = (uint32_t)(t_end - now) / core_freq_mhz;
+        // _core_diag_frame(now, t_keys, t_cal, t_end);
     }
 }
 

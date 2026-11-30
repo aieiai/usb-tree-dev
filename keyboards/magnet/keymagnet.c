@@ -1,12 +1,13 @@
 #include "keymagnet.h"
 #include "keyaxis.h"
 #include "keyprop.h"
+#include "kbd_config.h"
 #include "db.h"
 
 #define TAG "keymagnet: "
-#define KEYMAG_TOP_DFT  ((0x01 << KBD_ADC_BIT) >> 1) /* 50% of the ADC range */
-#define KEYMAG_BOT_DFT  (KBD_ADC_MVEF / (float)((0x01 << KBD_ADC_BIT) - 1.0f) * 100) /* 100mV */
-#define KEYMAG_DIF_DFT  (KBD_ADC_MVEF / (float)((0x01 << KBD_ADC_BIT) - 1.0f) * 300) /* 300mV */
+#define KEYMAG_TOP_DFT  (KBD_MVOL2ADC(1000))  /* 33% of the ADC range */
+#define KEYMAG_BOT_DFT  (KBD_MVOL2ADC(100)) /* 100mV */
+#define KEYMAG_DIF_DFT  ((uint16_t)KBD_MVOL2ADC(300)) /* 300mV */
 
 obmag_t g_obmag;
 keymag_t g_keymag[KBD_KEY_MAX];

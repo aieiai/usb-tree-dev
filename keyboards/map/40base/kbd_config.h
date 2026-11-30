@@ -17,7 +17,8 @@
 
 #define KBD_ADC_BIT             (16)
 #define KBD_ADC_MVEF            (2500)
-#define KBD_ADC2MVOL(val)       ((KBD_ADC_MVEF / (float)(0x01 << KBD_ADC_BIT)) * val)
+#define KBD_ADC2MVOL(val)       ((KBD_ADC_MVEF / (float)(0x01 << KBD_ADC_BIT)) * (val))
+#define KBD_MVOL2ADC(val)       (((float)(0x01 << KBD_ADC_BIT)) / KBD_ADC_MVEF * (val))
 
 #define KBD_PCB_THICKNESS       (1600)
 #define KBD_PCB_TO_HALL_DIST    (510)
