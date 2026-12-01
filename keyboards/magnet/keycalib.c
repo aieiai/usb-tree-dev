@@ -21,18 +21,71 @@ static uint8_t sensor_pack_buf[ROTCC_SENSOR_DATA_LEN * KBD_KEY_MAX] __attribute_
 
 keycal_sta_t g_keycal_sta = {0};
 
+/*
+ * A pressed key spans a large part of the ADC range; resting keys only show
+ * sensor noise, orders of magnitude below this threshold, and keep their limits.
+ */
+#define KCALIB_MIN_SPAN         ((uint32_t)((0x01UL << KBD_ADC_BIT) / 8U))
+
+/*
+ * 顶部值必须在按键第一次动作之前取到：松开按键时可能同时把按键拿走，之后
+ * 不会再出现稳定的松开平台。开始校准后的前 100ms 是顶部观察窗口，窗口内
+ * 读数波动不超过噪声带就用窗口平均值锁定顶部值；窗口内发生动作的按键保持
+ * 未锁定状态，提交时保留原校准值，避免把底部值或拿掉按键后的无磁基线当成
+ * 顶部值。
+ */
+#define KCALIB_TOP_BAND          ((uint16_t)KBD_MVOL2ADC(10))
+#define KCALIB_TOP_WINDOW_MS     (100U)
+#define KCALIB_TOP_WINDOW_FRAMES ((uint16_t)((KCALIB_TOP_WINDOW_MS * KCALIB_SENSOR_FRAME_HZ) / 1000U))
+
+static inline bool _calib_get_top_lock(const keycal_sta_t *p_cal, uint8_t ki)
+{
+    return (p_cal->top_lck[ki >> 3] & (uint8_t)(0x01U << (ki & 0x07U))) != 0U;
+}
+
+static inline void _calib_set_top_lock(keycal_sta_t *p_cal, uint8_t ki)
+{
+    p_cal->top_lck[ki >> 3] |= (uint8_t)(0x01U << (ki & 0x07U));
+}
+
 static void _calib_accumulate(const uint16_t *p_buf)
 {
     keycal_sta_t *p_cal = &g_keycal_sta;
+    uint8_t window_open = (p_cal->cal_frames < KCALIB_TOP_WINDOW_FRAMES) ? 1U : 0U;
+    uint8_t window_done = 0U;
+
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         uint16_t point = p_buf[ki];
         keymag_lmt_t *p_acc = &p_cal->acc[ki];
 
-        if (point > p_acc->max) {
-            p_acc->max = point;
-        }
         if (point < p_acc->min) {
             p_acc->min = point;
+        }
+        /* 顶部锁定后不再接受更高的读数（拿掉按键后的读数只会越界偏高）。 */
+        if (!_calib_get_top_lock(p_cal, ki) && (point > p_acc->max)) {
+            p_acc->max = point;
+        }
+        if (window_open != 0U) {
+            p_cal->top_sum[ki] += point;
+        }
+    }
+
+    if (window_open != 0U) {
+        p_cal->cal_frames++;
+        window_done = (p_cal->cal_frames == KCALIB_TOP_WINDOW_FRAMES) ? 1U : 0U;
+    }
+
+    /*
+     * 观察窗口结束：窗口内极差不超过噪声带的按键视为静止，取窗口平均值作为
+     * 顶部值（避免瞬时噪声高点把顶部带高）。窗口内被按动或拿走的按键不锁定，
+     * 提交时跳过。
+     */
+    if (window_done != 0U) {
+        for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+            if ((uint32_t)p_cal->acc[ki].max - p_cal->acc[ki].min <= KCALIB_TOP_BAND) {
+                p_cal->acc[ki].max = (uint16_t)((p_cal->top_sum[ki] + (KCALIB_TOP_WINDOW_FRAMES / 2U)) / KCALIB_TOP_WINDOW_FRAMES);
+                _calib_set_top_lock(p_cal, ki);
+            }
         }
     }
 }
@@ -43,18 +96,13 @@ static uint32_t _calib_span(uint8_t ki)
     return (p_cal->acc[ki].max > p_cal->acc[ki].min) ? (uint32_t)(p_cal->acc[ki].max - p_cal->acc[ki].min) : 0U;
 }
 
-/*
- * A pressed key spans a large part of the ADC range; resting keys only show
- * sensor noise, orders of magnitude below this threshold, and keep their limits.
- */
-#define KCALIB_MIN_SPAN         ((uint32_t)((0x01UL << KBD_ADC_BIT) / 8U))
-
 /* Keep the stored limits of keys that never moved during calibration. */
 static rotsta_t _calib_commit(void)
 {
     rotsta_t state;
     uint32_t updated = 0U;
     uint32_t skipped = 0U;
+    uint32_t unsettled = 0U;
     uint32_t max_span = 0U;
     keycal_sta_t *p_cal = &g_keycal_sta;
 
@@ -68,6 +116,12 @@ static rotsta_t _calib_commit(void)
             skipped++;
             continue;
         }
+        /* 顶部值未稳定锁定，采样期间按键可能已被拿走，保留原值。 */
+        if (!_calib_get_top_lock(p_cal, ki)) {
+            printf(TAG "K%u top not settled, keep stored limits\r\n", (unsigned)ki);
+            unsettled++;
+            continue;
+        }
         printf(TAG "K%u top=%u bot=%u dif=%u\r\n", (unsigned)ki, (unsigned)p_cal->acc[ki].top, (unsigned)p_cal->acc[ki].bot, (unsigned)span);
         g_obmag.cal.lmt[ki] = p_cal->acc[ki];
         keymag_update_factor(ki);
@@ -76,11 +130,12 @@ static rotsta_t _calib_commit(void)
     }
 
     if (updated == 0U) {
-        printf(TAG "no key moved, max span=%u (need %u), keep stored limits\r\n", (unsigned)max_span, (unsigned)KCALIB_MIN_SPAN);
+        printf(TAG "no key updated, max span=%u (need %u), keep stored limits\r\n", (unsigned)max_span, (unsigned)KCALIB_MIN_SPAN);
         return rotsta_fail;
     }
     state = db_update(DB_ITEM_OBMAG, DB_SAVE_TY_NOW);
-    printf(TAG "saved %u keys, skipped %u, result=0x%08x\r\n", (unsigned)updated, (unsigned)skipped, (unsigned)state);
+    printf(TAG "saved %u keys, skipped %u, unsettled %u, result=0x%08x\r\n",
+           (unsigned)updated, (unsigned)skipped, (unsigned)unsettled, (unsigned)state);
     return state;
 }
 
@@ -119,17 +174,22 @@ static uint16_t _sensor_div(uint16_t freq)
     return (uint16_t)((div == 0U) ? 1U : div);
 }
 
-static uint16_t _sensor_dist_um(uint8_t ki)
+static int16_t _sensor_dist_um(uint8_t ki)
 {
     float dist = g_keyevt[ki].dst;
 
-    if (!(dist > 0.0f)) {
-        return 0U;
+    /* 校准参数异常时分母可能为 0，避免把 NaN 转成整型。 */
+    if (dist != dist) {
+        return 0;
     }
-    if (dist >= 65535.0f) {
-        return 65535U;
+    if (dist >= (float)INT16_MAX) {
+        return INT16_MAX;
     }
-    return (uint16_t)(dist + 0.5f);
+    if (dist <= (float)INT16_MIN) {
+        return INT16_MIN;
+    }
+    /* 距离按 um 四舍五入，负值向远离 0 的方向取整。 */
+    return (int16_t)((dist >= 0.0f) ? (dist + 0.5f) : (dist - 0.5f));
 }
 
 /*
@@ -156,7 +216,7 @@ static void _sensor_report(void)
         sensor_pack_buf[offset + 0U] = ki;
         sensor_pack_buf[offset + 1U] = EVT_IS_HD(g_keyevt[ki].trg) ? 1U : 0U;
         rotutil_put_le16(&sensor_pack_buf[offset + 2U], g_keyevt[ki].val);
-        rotutil_put_le16(&sensor_pack_buf[offset + 4U], _sensor_dist_um(ki));
+        rotutil_put_le16(&sensor_pack_buf[offset + 4U], (uint16_t)_sensor_dist_um(ki));
         offset = (uint16_t)(offset + ROTCC_SENSOR_DATA_LEN);
     }
 
@@ -216,7 +276,10 @@ rotsta_t keycal_set_status(uint8_t sta)
         for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
             p_cal->acc[ki].max = 0U;
             p_cal->acc[ki].min = UINT16_MAX;
+            p_cal->top_sum[ki] = 0U;
         }
+        memset(p_cal->top_lck, 0, sizeof(p_cal->top_lck));
+        p_cal->cal_frames = 0U;
         (void)tx_event_flags_set(&calib_events, 0U, TX_AND);
         p_cal->busy = 1U;
         p_cal->sta = KCAL_STA_START;
@@ -316,7 +379,10 @@ rotsta_t keycal_init(void)
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         p_cal->acc[ki].max = 0U;
         p_cal->acc[ki].min = UINT16_MAX;
+        p_cal->top_sum[ki] = 0U;
     }
+    memset(p_cal->top_lck, 0, sizeof(p_cal->top_lck));
+    p_cal->cal_frames = 0U;
     
     result = keymag_init();
     if (result != rotsta_success) {

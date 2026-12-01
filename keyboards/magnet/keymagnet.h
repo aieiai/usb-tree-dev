@@ -86,6 +86,6 @@ uint16_t keymag_du2pt(uint8_t ki, float dist_um);
 
 #define  _keymag_pt2du(p_evt, p_mag, p_axis)        ((p_evt)->dst = ((p_axis)->t2h_dst - ((p_mag)->k / ((float)((p_evt)->val) - (p_mag)->b))))
 #define  _keymag_pt2du_lmt(p_evt, p_mag, p_axis)    (_keymag_pt2du(p_evt, p_mag, p_axis), \
-                                                        (p_evt)->dst = ((p_evt)->dst > (KAXIS_STROKE_MAX * 1.1f)) ? (KAXIS_STROKE_MAX * 1.1f) : (p_evt)->dst)
+                                                        (p_evt)->dst = ((p_evt)->dst > (KAXIS_STROKE_MAX * 1.1f)) ? (-0.2f) : (p_evt)->dst)
 
 #endif  /* KEY_MAGNET_H */

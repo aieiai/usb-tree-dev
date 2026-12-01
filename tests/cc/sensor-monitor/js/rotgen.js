@@ -31,6 +31,12 @@ function readLe16(data, offset) {
   return data[offset] | (data[offset + 1] << 8);
 }
 
+/* 有符号 16 位小端，用于 sensor 距离等可能为负的字段。 */
+function readLe16Signed(data, offset) {
+  const v = readLe16(data, offset);
+  return (v & 0x8000) ? (v - 0x10000) : v;
+}
+
 function readLe32(data, offset) {
   return (data[offset] |
           (data[offset + 1] << 8) |

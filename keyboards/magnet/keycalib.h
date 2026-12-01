@@ -22,6 +22,9 @@ enum {
 
 typedef struct {
     keymag_lmt_t acc[KBD_KEY_MAX];
+    uint32_t top_sum[KBD_KEY_MAX]; /* 顶部观察窗口内的读数累加，用于求平均 */
+    uint8_t  top_lck[(KBD_KEY_MAX + 7U) / 8U]; /* 每 bit 表示对应按键的顶部值是否已锁定 */
+    uint16_t cal_frames;           /* 校准开始后累计帧数，用于顶部观察窗口 */
     uint16_t *frame;
     uint8_t sta;
     volatile uint8_t  busy;     /* 1: 校准或 sensor 上报至少有一个开启 */

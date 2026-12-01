@@ -308,7 +308,7 @@
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x05|0x01|0x0000|0\-MAX byte<br>|typedef struct \{<br>uint8\_t ki; // id<br>uint8\_t  trg\_sta; //触发状态，1：按下，0：释放<br>    uint16\_t val;<br>    uint16\_t dist; // um<br>\} sensor\_data\_t;<br>//每周期会上传 : pack\_num = payload MAX byte / sizeof\(sensor\_data\_t\) 包输出，一包装不下的话，下一包会继续上传剩余的数据，直到传完<br>sensor\_data\_t data\[pack\_num\];|
+|0x05|0x01|0x0000|0\-MAX byte<br>|typedef struct \{<br>uint8\_t ki; // id<br>uint8\_t  trg\_sta; //触发状态，1：按下，0：释放<br>    uint16\_t val;<br>    int16\_t dist; // um<br>\} sensor\_data\_t;<br>//每周期会上传 : pack\_num = payload MAX byte / sizeof\(sensor\_data\_t\) 包输出，一包装不下的话，下一包会继续上传剩余的数据，直到传完<br>sensor\_data\_t data\[pack\_num\];|
 
 
 

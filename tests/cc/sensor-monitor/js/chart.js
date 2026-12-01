@@ -152,7 +152,7 @@ function sensorIngestPayload(payload) {
     const ki = payload[offset];
     const trg = payload[offset + 1] !== 0;
     const val = readLe16(payload, offset + 2);
-    const dist = readLe16(payload, offset + 4);
+    const dist = readLe16Signed(payload, offset + 4);
     sensorValues.set(ki, { val, dist, trg });
     if (ki === sensorSelectedKey) pushSensorSample(dist, trg, val);
     if (sensorRecording && (ki === sensorRecordKey)) {
@@ -501,44 +501,47 @@ function niceSensorStep(range, targetTicks) {
   return step * mag;
 }
 
-/* 当前曲线指标的纵轴范围：dist 固定 0~4mm，val 按可见采样自动缩放。 */
+/* 当前曲线指标的纵轴范围：按可见采样动态缩放。
+ * 上下各留一段余量并取整到刻度，保证最大值/最小值横线不会贴在
+ * 绘图区边界上与坐标轴重合。 */
 function sensorYDomain(startIdx, endIdx) {
-  if (sensorMetric !== 'val') {
-    return {
-      min: 0,
-      max: SENSOR_Y_MAX_UM,
-      step: 500,
-      unit: 'mm',
-      label: (v) => (v / 1000).toFixed(1)
-    };
-  }
+  const isVal = (sensorMetric === 'val');
+  const sampleValue = (sample) => (isVal ? sample.val : sample.dist);
+  const fmtInt = (v) => String(Math.round(v));
 
   let min = Infinity;
   let max = -Infinity;
   for (let i = startIdx; i <= endIdx; i++) {
-    const v = sensorHistory[i].val;
+    const v = sampleValue(sensorHistory[i]);
     if (v < min) min = v;
     if (v > max) max = v;
   }
   if (!Number.isFinite(min)) {
-    /* 还没有采样时给一个稳定的 16 位量程。 */
-    return {
-      min: 0,
-      max: 65536,
-      step: 8192,
-      unit: 'val',
-      label: (v) => String(Math.round(v))
-    };
+    /* 还没有采样时给一个稳定的量程。 */
+    return isVal
+      ? { min: 0, max: 65536, step: 8192, unit: 'val', label: fmtInt }
+      : { min: 0, max: SENSOR_Y_MAX_UM, step: 500, unit: 'mm',
+          label: (v) => (v / 1000).toFixed(1) };
   }
-  if (max === min) max = min + 1;
+  if (max === min) max = min + (isVal ? 1 : 10);
 
-  const step = Math.max(1, niceSensorStep(max - min, SENSOR_Y_TICKS));
+  /* 8% 余量至少保证极值线离边界一个刻度。 */
+  const margin = Math.max((max - min) * 0.08, isVal ? 1 : 5);
+  const step = Math.max(1, niceSensorStep(max - min + margin * 2, SENSOR_Y_TICKS));
+  const yMin = Math.floor((min - margin) / step) * step;
+  const yMax = Math.ceil((max + margin) / step) * step;
+
+  if (isVal) {
+    return { min: yMin, max: yMax, step, unit: 'val', label: fmtInt };
+  }
+  /* dist 单位为 um，刻度小数位随步长变化，避免相邻刻度显示成同一个值。 */
+  const decimals = (step >= 100) ? 1 : ((step >= 10) ? 2 : 3);
   return {
-    min: Math.floor(min / step) * step,
-    max: Math.ceil(max / step) * step,
+    min: yMin,
+    max: yMax,
     step,
-    unit: 'val',
-    label: (v) => String(Math.round(v))
+    unit: 'mm',
+    label: (v) => (v / 1000).toFixed(decimals)
   };
 }
 
@@ -723,10 +726,10 @@ function drawSensorHover(ctx, cache, cssW, cssH) {
 
 /* 极值横线：半透明虚线 + 右侧数值标签，标签优先放线上方/下方并限制在绘图区内。 */
 function drawSensorExtremaLine(ctx, padL, padT, plotW, plotH, y, color, text, above) {
-  ctx.globalAlpha = 0.3;
+  ctx.globalAlpha = 0.8;
   ctx.strokeStyle = color;
-  ctx.lineWidth = 0.2;
-  ctx.setLineDash([4, 200]);
+  ctx.lineWidth = 0.4;
+  ctx.setLineDash([4, 10]);
   ctx.beginPath();
   ctx.moveTo(padL, y);
   ctx.lineTo(padL + plotW, y);
@@ -876,6 +879,13 @@ function drawSensorChart() {
     ctx.fillText(label, px, padT + plotH + 5);
   }
 
+  /* 曲线、事件点与极值线严格裁剪在绘图区内：平移/缩放后窗口外
+   * 的前置采样点不会画到 Y 轴刻度或坐标区外。 */
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padL, padT, plotW, plotH);
+  ctx.clip();
+
   if (endIdx >= startIdx) {
     const xScale = plotW / span;
     const yScale = plotH / (domain.max - domain.min);
@@ -895,6 +905,11 @@ function drawSensorChart() {
        */
       const bucketMs = span / (plotW * 2);
       const transitions = [];
+      /* 每个时间桶额外记录 min/max 并画成竖线。只取桶末采样会丢掉
+       * 桶内尖峰，导致极值横线对不上可见曲线的最高/最低点。 */
+      const envelope = [];
+      let envLo = Infinity;
+      let envHi = -Infinity;
       let bucket = -1;
       let repT = 0;
       let repM = 0;
@@ -950,10 +965,24 @@ function drawSensorChart() {
         const sample = sensorHistory[i];
         const b = Math.floor(sample.t / bucketMs);
         if (b !== bucket) {
+          if (haveRep && (envHi >= envLo) && !hasEdge) {
+            envelope.push({
+              x: padL + (repT - viewStart) * xScale,
+              lo: envLo,
+              hi: envHi,
+              trg: repTrg
+            });
+          }
           flushRep();
           bucket = b;
           hasEdge = false;
+          envLo = Infinity;
+          envHi = -Infinity;
         }
+
+        const m = sampleValue(sample);
+        if (m < envLo) envLo = m;
+        if (m > envHi) envHi = m;
 
         if (sample.trg !== prevTrg) {
           edgeT = (prevT + sample.t) / 2;
@@ -986,13 +1015,35 @@ function drawSensorChart() {
           repTrg = edgeTrg;
         } else {
           repT = sample.t;
-          repM = sampleValue(sample);
+          repM = m;
           repTrg = sample.trg;
         }
         haveRep = true;
       }
+      if (haveRep && (envHi >= envLo) && !hasEdge) {
+        envelope.push({
+          x: padL + (repT - viewStart) * xScale,
+          lo: envLo,
+          hi: envHi,
+          trg: repTrg
+        });
+      }
       flushRep();
       if (pathOpen) {
+        ctx.stroke();
+      }
+
+      /* 极值包络：每桶 min~max 的竖线，保证抽样后尖峰仍然可见，
+       * 极值横线正好落在包络的最高/最低点上。 */
+      for (const pressed of [true, false]) {
+        ctx.strokeStyle = pressed ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
+        ctx.beginPath();
+        for (const item of envelope) {
+          if ((item.trg === pressed) && (item.hi > item.lo)) {
+            ctx.moveTo(item.x, yOf(item.hi));
+            ctx.lineTo(item.x, yOf(item.lo));
+          }
+        }
         ctx.stroke();
       }
 
@@ -1101,6 +1152,7 @@ function drawSensorChart() {
       }
     }
   }
+  ctx.restore();
 
   if (sensorHover) {
     drawSensorHover(ctx, sensorViewCache, cssW, cssH);

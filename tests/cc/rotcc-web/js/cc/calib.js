@@ -160,6 +160,8 @@ const SENSOR_RELEASED_COLOR = '#ff7ab6';
 const SENSOR_TRANSITION_PRESS_COLOR = '#48bb78';
 const SENSOR_TRANSITION_RELEASE_COLOR = '#e53e3e';
 const SENSOR_ZOOM_MIN_MS = 10;
+/* 纵轴自动缩放时希望保持的网格刻度数量。 */
+const SENSOR_Y_TICKS = 6;
 const SENSOR_PAD_L = 46;
 const SENSOR_PAD_R = 12;
 const SENSOR_PAD_T = 16;
@@ -208,7 +210,7 @@ function handleCcNotification(msg) {
       const ki = msg.payload[offset];
       const trg = msg.payload[offset + 1] !== 0;
       const val = readLe16(msg.payload, offset + 2);
-      const dist = readLe16(msg.payload, offset + 4);
+      const dist = readLe16Signed(msg.payload, offset + 4);
       sensorValues.set(ki, { val, dist, trg });
       if (ki === sensorSelectedKey) pushSensorSample(dist, trg, val);
     }
@@ -401,6 +403,55 @@ function sensorChartLayout() {
   };
 }
 
+/* 取 1/2/5×10^n 的整齐步长，避免自动缩放时刻度数量忽多忽少。 */
+function niceSensorStep(range, targetTicks) {
+  const raw = range / targetTicks;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  let step = 1;
+  if (norm > 5) step = 10;
+  else if (norm > 2) step = 5;
+  else if (norm > 1) step = 2;
+  return step * mag;
+}
+
+/* dist（um）纵轴范围：按可见采样动态缩放。
+ * 上下各留一段余量并取整到刻度，负距离也能正常显示在 0 以下。 */
+function sensorYDomain(startIdx, endIdx) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = startIdx; i <= endIdx; i++) {
+    const v = sensorHistory[i].dist;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (!Number.isFinite(min)) {
+    /* 还没有采样时给一个稳定的量程。 */
+    return {
+      min: 0,
+      max: SENSOR_Y_MAX_UM,
+      step: 500,
+      label: (v) => (v / 1000).toFixed(1)
+    };
+  }
+  if (max === min) max = min + 10;
+
+  /* 8% 余量至少保证曲线与边界隔开一段距离。 */
+  const margin = Math.max((max - min) * 0.08, 5);
+  const step = Math.max(1, niceSensorStep(max - min + margin * 2, SENSOR_Y_TICKS));
+  const yMin = Math.floor((min - margin) / step) * step;
+  const yMax = Math.ceil((max + margin) / step) * step;
+
+  /* 刻度小数位随步长变化，避免相邻刻度显示成同一个值。 */
+  const decimals = (step >= 100) ? 1 : ((step >= 10) ? 2 : 3);
+  return {
+    min: yMin,
+    max: yMax,
+    step,
+    label: (v) => (v / 1000).toFixed(decimals)
+  };
+}
+
 function findSensorHover(x, y) {
   const cache = sensorViewCache;
   if (!cache || (sensorHistory.length === 0) || !sensorPaused) return null;
@@ -451,13 +502,14 @@ function findSensorHover(x, y) {
   }
   const sample = sensorHistory[best];
   const px = cache.padL + ((sample.t - cache.viewStart) / cache.span) * cache.plotW;
+  const ySpan = cache.yMax - cache.yMin;
   return {
     edge: false,
     index: best,
     sample,
     x: px,
     y: cache.padT + cache.plotH -
-      (Math.min(Math.max(sample.dist, 0), SENSOR_Y_MAX_UM) / SENSOR_Y_MAX_UM) * cache.plotH
+      ((Math.min(Math.max(sample.dist, cache.yMin), cache.yMax) - cache.yMin) / ySpan) * cache.plotH
   };
 }
 
@@ -634,22 +686,52 @@ function drawSensorChart() {
   const plotH = layout.plotH;
   const span = sensorViewSpanMs;
   const viewStart = sensorViewEndMs - span;
-  sensorViewCache = { padL, padT, plotW, plotH, span, viewStart };
 
-  const yMax = SENSOR_Y_MAX_UM;
+  /* 先定位可见窗口：纵轴需要按窗口内的采样动态缩放。 */
+  let startIdx = 0;
+  let endIdx = -1;
+  if (sensorHistory.length > 0) {
+    /* 二分定位可见窗口 [startIdx, endIdx]，缩放后只处理可见采样点。 */
+    let lo = 0;
+    let hi = sensorHistory.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sensorHistory[mid].t < viewStart) lo = mid + 1;
+      else hi = mid;
+    }
+    startIdx = Math.max(0, lo - 1);
+
+    let loEnd = lo;
+    let hiEnd = sensorHistory.length;
+    while (loEnd < hiEnd) {
+      const mid = (loEnd + hiEnd) >> 1;
+      if (sensorHistory[mid].t <= sensorViewEndMs) loEnd = mid + 1;
+      else hiEnd = mid;
+    }
+    endIdx = Math.min(sensorHistory.length - 1, Math.max(startIdx, loEnd - 1));
+  }
+
+  const domain = sensorYDomain(startIdx, endIdx);
+  sensorViewCache = {
+    padL, padT, plotW, plotH, span, viewStart,
+    yMin: domain.min,
+    yMax: domain.max
+  };
 
   ctx.lineWidth = 1;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (let y = 0; y <= yMax; y += 500) {
-    const py = padT + plotH - (y / yMax) * plotH;
-    ctx.strokeStyle = (y === 0) ? '#3a4754' : '#1d2630';
+  const yTickCount = Math.round((domain.max - domain.min) / domain.step);
+  for (let i = 0; i <= yTickCount; i++) {
+    const v = domain.min + i * domain.step;
+    const py = padT + plotH - ((v - domain.min) / (domain.max - domain.min)) * plotH;
+    ctx.strokeStyle = (i === 0) ? '#3a4754' : '#1d2630';
     ctx.beginPath();
     ctx.moveTo(padL, py);
     ctx.lineTo(padL + plotW, py);
     ctx.stroke();
     ctx.fillStyle = '#8b98a5';
-    ctx.fillText((y / 1000).toFixed(1), padL - 6, py);
+    ctx.fillText(domain.label(v), padL - 6, py);
   }
 
   ctx.textAlign = 'center';
@@ -671,29 +753,17 @@ function drawSensorChart() {
     ctx.fillText(label, px, padT + plotH + 5);
   }
 
-  if (sensorHistory.length > 0) {
+  /* 曲线与事件点裁剪在绘图区内，平移时窗口外的前置采样点不会盖住坐标轴。 */
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padL, padT, plotW, plotH);
+  ctx.clip();
+
+  if (endIdx >= startIdx) {
     const xScale = plotW / span;
-    const yScale = plotH / SENSOR_Y_MAX_UM;
-    const clampDist = (d) => Math.min(Math.max(d, 0), SENSOR_Y_MAX_UM);
-
-    /* 二分定位可见窗口 [startIdx, endIdx]，缩放后只处理可见采样点。 */
-    let lo = 0;
-    let hi = sensorHistory.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (sensorHistory[mid].t < viewStart) lo = mid + 1;
-      else hi = mid;
-    }
-    const startIdx = Math.max(0, lo - 1);
-
-    let loEnd = lo;
-    let hiEnd = sensorHistory.length;
-    while (loEnd < hiEnd) {
-      const mid = (loEnd + hiEnd) >> 1;
-      if (sensorHistory[mid].t <= sensorViewEndMs) loEnd = mid + 1;
-      else hiEnd = mid;
-    }
-    const endIdx = Math.min(sensorHistory.length - 1, Math.max(startIdx, loEnd - 1));
+    const yScale = plotH / (domain.max - domain.min);
+    const yOf = (d) => padT + plotH -
+      (Math.min(Math.max(d, domain.min), domain.max) - domain.min) * yScale;
     const visibleCount = endIdx - startIdx + 1;
 
     ctx.lineWidth = 1;
@@ -730,7 +800,7 @@ function drawSensorChart() {
           return;
         }
         const x = padL + (repT - viewStart) * xScale;
-        const y = padT + plotH - clampDist(repD) * yScale;
+        const y = yOf(repD);
         if (!pathOpen) {
           ctx.strokeStyle = repTrg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
           ctx.beginPath();
@@ -773,7 +843,7 @@ function drawSensorChart() {
           hasEdge = true;
           transitions.push({
             x: padL + (edgeT - viewStart) * xScale,
-            y: padT + plotH - clampDist(edgeD) * yScale,
+            y: yOf(edgeD),
             t: edgeT,
             dist: edgeD,
             val: edgeVal,
@@ -814,7 +884,7 @@ function drawSensorChart() {
       /* 低密度：每个采样点都画，状态切换在中点分段并打点。 */
       const edges = [];
       let px = padL + (sensorHistory[startIdx].t - viewStart) * xScale;
-      let py = padT + plotH - clampDist(sensorHistory[startIdx].dist) * yScale;
+      let py = yOf(sensorHistory[startIdx].dist);
       let pTrg = sensorHistory[startIdx].trg;
 
       ctx.strokeStyle = pTrg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
@@ -824,7 +894,7 @@ function drawSensorChart() {
       for (let i = startIdx + 1; i <= endIdx; i++) {
         const sample = sensorHistory[i];
         const x = padL + (sample.t - viewStart) * xScale;
-        const y = padT + plotH - clampDist(sample.dist) * yScale;
+        const y = yOf(sample.dist);
 
         if (sample.trg === pTrg) {
           ctx.lineTo(x, y);
@@ -873,7 +943,7 @@ function drawSensorChart() {
           continue;
         }
         lastDotX = x;
-        const y = padT + plotH - clampDist(sample.dist) * yScale;
+        const y = yOf(sample.dist);
         ctx.fillStyle = sample.trg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
         ctx.beginPath();
         ctx.arc(x, y, 1.6, 0, Math.PI * 2);
@@ -882,6 +952,7 @@ function drawSensorChart() {
       sensorChartEdges = edges;
     }
   }
+  ctx.restore();
 
   if (sensorHover) {
     drawSensorHover(ctx, sensorViewCache, cssW, cssH);

@@ -32,6 +32,9 @@
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
+#define KEYHID_EN 0
+
+
 #define KEYCORE_EVT_FRAME 0x1UL
 #define KEYCORE_FRAME_CATCHUP_MAX 4U
 
@@ -305,6 +308,7 @@ static void core_process(uint32_t frames)
         }
     }
 
+#if KEYHID_EN
     /* 键盘报告先行，保证打字延迟不受鼠标周期上报影响。 */
     if (p_core->dirty_kbd) {
         p_core->dirty_kbd = false;
@@ -330,6 +334,7 @@ static void core_process(uint32_t frames)
             _core_ms_report_enqueue();
         }
     }
+#endif
 }
 
 /* 校准等禁止打字的场景：释放所有键并清空鼠标状态。 */
