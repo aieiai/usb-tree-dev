@@ -69,6 +69,19 @@ input {
   outline: none;
 }
 input:focus { border-color: var(--accent); }
+select {
+  padding: 4px 6px;
+  color: var(--text);
+  background: #0a0e12;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+}
+select:focus { border-color: var(--accent); }
+select:disabled {
+  color: #7f8a95;
+  cursor: not-allowed;
+}
 #numSensorFreq { width: 78px; }
 #sensorState { margin-left: auto; }
 #sensorState.ok { color: var(--accent); }
@@ -211,6 +224,9 @@ main {
   padding: 0 10px 8px;
 }
 .sensor-toolbar button { padding: 4px 10px; }
+.sensor-toolbar button[hidden] { display: none; }
+#sensorRecordState { font-size: 12px; }
+#sensorRecordState.rec { color: var(--accent); }
 #sensorZoomState { margin-left: auto; font-size: 12px; }
 .sensor-chart-body {
   flex: 1 1 auto;

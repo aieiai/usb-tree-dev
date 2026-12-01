@@ -4,15 +4,19 @@
 
 const SENSOR_FREQ_DEFAULT = 50;
 const SENSOR_RENDER_MS = 100;
-const SENSOR_HISTORY_MS = 3000;
-/* 8kHz 上报下保留完整 3s 窗口需要 24000 个采样点。 */
-const SENSOR_HISTORY_MAX = 24000;
+const SENSOR_HISTORY_MS = 10000;
+/* 8kHz 上报下保留完整 10s 窗口需要 80000 个采样点。 */
+const SENSOR_HISTORY_MAX = 80000;
+/* 独立录制缓冲上限；8kHz 约 62s、1kHz 约 8min，避免长时间录制耗尽内存。 */
+const SENSOR_RECORD_MAX = 500000;
 const SENSOR_Y_MAX_UM = 4000;
 const SENSOR_PRESSED_COLOR = '#4c9aff';
 const SENSOR_RELEASED_COLOR = '#ff7ab6';
 const SENSOR_TRANSITION_PRESS_COLOR = '#48bb78';
 const SENSOR_TRANSITION_RELEASE_COLOR = '#e53e3e';
 const SENSOR_ZOOM_MIN_MS = 10;
+/* val 轴自动缩放时希望保持的网格刻度数量。 */
+const SENSOR_Y_TICKS = 6;
 const SENSOR_PAD_L = 46;
 const SENSOR_PAD_R = 12;
 const SENSOR_PAD_T = 16;
@@ -21,10 +25,16 @@ const SENSOR_PAD_B = 20;
 const $sensorChart = document.getElementById('sensorChart');
 const $sensorChartTitle = document.getElementById('sensorChartTitle');
 const $sensorChartValue = document.getElementById('sensorChartValue');
+const $selSensorMetric = document.getElementById('selSensorMetric');
+const $chkSensorExtrema = document.getElementById('chkSensorExtrema');
 const $btnSensorPause = document.getElementById('btnSensorPause');
 const $btnSensorZoomIn = document.getElementById('btnSensorZoomIn');
 const $btnSensorZoomOut = document.getElementById('btnSensorZoomOut');
 const $btnSensorReset = document.getElementById('btnSensorReset');
+const $btnSensorRecord = document.getElementById('btnSensorRecord');
+const $btnSensorRecordClear = document.getElementById('btnSensorRecordClear');
+const $sensorRecordState = document.getElementById('sensorRecordState');
+const $btnSensorExport = document.getElementById('btnSensorExport');
 const $sensorZoomState = document.getElementById('sensorZoomState');
 const $sensorState = document.getElementById('sensorState');
 
@@ -37,6 +47,15 @@ let sensorRateCount = 0;
 let sensorRateStamp = 0;
 let sensorRateHz = 0;
 let sensorSelectedKey = null;
+/* 曲线指标：dist（行程，mm）或 val（传感器原始值）。 */
+let sensorMetric = 'dist';
+/* 是否在可见窗口内标注最大值/最小值横线。 */
+let sensorShowExtrema = $chkSensorExtrema.checked;
+/* 独立录制缓冲：不随 10s 曲线窗口裁剪，停止后保留供导出。 */
+let sensorRecording = false;
+let sensorRecordKey = null;
+let sensorRecordLabel = '';
+let sensorRecordSamples = [];
 let sensorHistory = [];
 let sensorChartRaf = 0;
 let sensorPaused = false;
@@ -90,7 +109,8 @@ function sensorRenderKeycaps() {
       el.root.title = `${label} · 索引 ${index}`;
       continue;
     }
-    el.value.textContent = (data.dist / 1000).toFixed(2);
+    /* 键帽按 mm 显示，3 位小数即 1um 精度。 */
+    el.value.textContent = (data.dist / 1000).toFixed(3);
     el.value.classList.add('set');
     el.root.classList.toggle('pressed', data.trg);
     el.root.title = `${label} · 索引 ${index} · ${data.trg ? '按下' : '释放'} · ` +
@@ -114,6 +134,9 @@ function renderSensorValues() {
   sensorRenderKeycaps();
   updateSensorState();
   sensorUpdateChartTitle();
+  sensorUpdateRecordState();
+  /* 曲线/录制有数据后需要及时放开导出按钮。 */
+  sensorUpdateControls();
 }
 
 function sensorIngestPayload(payload) {
@@ -123,6 +146,7 @@ function sensorIngestPayload(payload) {
   sensorNotifyCount++;
 
   const count = Math.floor(payload.length / CC.SENSOR_DATA_LEN);
+  const now = performance.now();
   for (let i = 0; i < count; i++) {
     const offset = i * CC.SENSOR_DATA_LEN;
     const ki = payload[offset];
@@ -131,11 +155,22 @@ function sensorIngestPayload(payload) {
     const dist = readLe16(payload, offset + 4);
     sensorValues.set(ki, { val, dist, trg });
     if (ki === sensorSelectedKey) pushSensorSample(dist, trg, val);
+    if (sensorRecording && (ki === sensorRecordKey)) {
+      if (sensorRecordSamples.length >= SENSOR_RECORD_MAX) {
+        sensorRecording = false;
+        sensorUpdateRecordState();
+        sensorUpdateControls();
+        sensorLog(`[sensor] 录制达到上限 ${SENSOR_RECORD_MAX} 条，已自动停止`, 'warn');
+      } else {
+        sensorRecordSamples.push({ t: now, dist, trg, val });
+      }
+    }
   }
   sensorPacketCount += count;
 }
 
 function sensorSelectKey(index) {
+  if (sensorRecording) sensorRecordStop('切换按键');
   sensorSelectedKey = (sensorSelectedKey === index) ? null : index;
   sensorHistory = [];
   sensorHover = null;
@@ -169,6 +204,7 @@ function sensorSyncSelection() {
 }
 
 function sensorClearSelection() {
+  if (sensorRecording) sensorRecordStop('取消选择');
   sensorSelectedKey = null;
   sensorHistory = [];
   sensorHover = null;
@@ -186,17 +222,139 @@ function sensorUpdateChartTitle() {
     $sensorChartTitle.textContent = 'sensor 曲线';
     $sensorChartValue.textContent = sensorRptEnabled
       ? '点击上方键盘选择按键'
-      : '选择按键查看 dist';
+      : '选择按键查看曲线';
     return;
   }
 
   $sensorChartTitle.textContent =
     `sensor 曲线 · K${sensorSelectedKey} ${el.root.dataset.label}`;
   const data = sensorValues.get(sensorSelectedKey);
-  $sensorChartValue.textContent = data
-    ? `dist ${(data.dist / 1000).toFixed(2)} mm · ` +
-      `${data.trg ? '按下' : '释放'} · val ${data.val}`
-    : '等待数据...';
+  if (!data) {
+    $sensorChartValue.textContent = '等待数据...';
+    return;
+  }
+  const distText = `dist ${(data.dist / 1000).toFixed(3)} mm`;
+  const valText = `val ${data.val}`;
+  $sensorChartValue.textContent =
+    `${data.trg ? '按下' : '释放'} · ` +
+    ((sensorMetric === 'val') ? `${valText} · ${distText}` : `${distText} · ${valText}`);
+}
+
+function sensorLog(text, className = '') {
+  if (typeof log === 'function') log(text, className);
+}
+
+/* 刷新录制状态文案；录制中与已停止展示不同的颜色。 */
+function sensorUpdateRecordState() {
+  const count = sensorRecordSamples.length;
+  if (count === 0) {
+    $sensorRecordState.textContent = '未录制';
+    $sensorRecordState.className = 'muted';
+    return;
+  }
+  const spanS = ((sensorRecordSamples[count - 1].t - sensorRecordSamples[0].t) / 1000).toFixed(2);
+  const keyText = `K${sensorRecordKey}`;
+  if (sensorRecording) {
+    $sensorRecordState.textContent = `录制中 ${keyText} · ${count} 条 · ${spanS} s`;
+    $sensorRecordState.className = 'rec';
+  } else {
+    $sensorRecordState.textContent = `已录制 ${keyText} · ${count} 条 · ${spanS} s`;
+    $sensorRecordState.className = 'muted';
+  }
+}
+
+/* 开始录制当前选中按键，新录制会丢弃上一次的缓冲。 */
+function sensorRecordStart() {
+  if (!sensorRptEnabled || (sensorSelectedKey === null)) return;
+  const keyEl = sensorKeyEls.get(sensorSelectedKey);
+  sensorRecordKey = sensorSelectedKey;
+  sensorRecordLabel = keyEl ? keyEl.root.dataset.label : `K${sensorSelectedKey}`;
+  sensorRecordSamples = [];
+  sensorRecording = true;
+  sensorUpdateRecordState();
+  sensorUpdateControls();
+  sensorLog(`[sensor] 开始录制 K${sensorRecordKey} ${sensorRecordLabel}`);
+}
+
+function sensorRecordStop(reason = '') {
+  if (!sensorRecording) return;
+  sensorRecording = false;
+  sensorUpdateRecordState();
+  sensorUpdateControls();
+  sensorLog(`[sensor] 停止录制 K${sensorRecordKey}，共 ${sensorRecordSamples.length} 条` +
+    (reason ? `（${reason}）` : ''));
+}
+
+function sensorRecordClear() {
+  const had = sensorRecordSamples.length > 0;
+  sensorRecording = false;
+  sensorRecordKey = null;
+  sensorRecordLabel = '';
+  sensorRecordSamples = [];
+  sensorUpdateRecordState();
+  sensorUpdateControls();
+  if (had) sensorLog('[sensor] 已清除录制数据');
+}
+
+function sensorToggleRecord() {
+  if (sensorRecording) {
+    sensorRecordStop('手动停止');
+  } else {
+    sensorRecordStart();
+  }
+}
+
+/* 导出优先使用独立录制缓冲；没有录制数据时导出当前按键最近一个窗口。 */
+function sensorExportExcel() {
+  const useRecord = sensorRecordSamples.length > 0;
+  const source = useRecord ? sensorRecordSamples : sensorHistory;
+  const keyIndex = useRecord ? sensorRecordKey : sensorSelectedKey;
+  if ((source.length === 0) || (keyIndex === null)) {
+    sensorLog('[sensor] 暂无可导出的数据', 'warn');
+    return;
+  }
+
+  let label;
+  if (useRecord) {
+    label = sensorRecordLabel || `K${keyIndex}`;
+  } else {
+    const keyEl = sensorKeyEls.get(keyIndex);
+    label = keyEl ? keyEl.root.dataset.label : `K${keyIndex}`;
+  }
+  const base = source[0].t;
+  const rows = new Array(source.length);
+  for (let i = 0; i < source.length; i++) {
+    const sample = source[i];
+    rows[i] = [
+      Number(((sample.t - base) / 1000).toFixed(6)),
+      sample.val,
+      sample.dist,
+      Number((sample.dist / 1000).toFixed(3)),
+      sample.trg ? 1 : 0
+    ];
+  }
+
+  const blob = xlsxBuild(
+    'sensor',
+    ['时间(s)', 'val', 'dist(um)', 'dist(mm)', '状态(1=按下)'],
+    rows,
+    [14, 12, 12, 14, 14]
+  );
+
+  const now = new Date();
+  const pad2 = (v) => String(v).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}` +
+    `-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+  const safeLabel = label.replace(/[\\/:*?"<>|\s]+/g, '_');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${useRecord ? 'sensor_rec' : 'sensor'}_K${keyIndex}_${safeLabel}_${stamp}.xlsx`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+  sensorLog(`[sensor] 已导出${useRecord ? '录制' : '曲线'}数据 ` +
+    `K${keyIndex} ${label} 共 ${rows.length} 条`);
 }
 
 function pushSensorSample(dist, trg, val) {
@@ -242,6 +400,7 @@ function formatSensorPointOffset(ms) {
 
 function sensorUpdateControls() {
   const ready = sensorRptEnabled && (sensorSelectedKey !== null);
+  const recordCount = sensorRecordSamples.length;
   if ($sensorZoomState) {
     $sensorZoomState.textContent =
       `${sensorPaused ? '已暂停' : '实时'} · 窗口 ${formatSensorSpan(sensorViewSpanMs)}` +
@@ -252,6 +411,15 @@ function sensorUpdateControls() {
   $btnSensorZoomIn.disabled = !ready || (sensorViewSpanMs <= SENSOR_ZOOM_MIN_MS);
   $btnSensorZoomOut.disabled = !ready || (sensorViewSpanMs >= SENSOR_HISTORY_MS);
   $btnSensorReset.disabled = !ready;
+  $btnSensorRecord.disabled = !ready;
+  $btnSensorRecord.textContent = sensorRecording ? '停止录制' : '开始录制';
+  $btnSensorRecordClear.hidden = (recordCount === 0);
+  $btnSensorRecordClear.disabled = sensorRecording;
+  $btnSensorExport.disabled = !(recordCount > 0 || (ready && sensorHistory.length > 0));
+  $btnSensorExport.title = (recordCount > 0)
+    ? `导出录制数据（K${sensorRecordKey} · ${recordCount} 条）为 Excel`
+    : '导出当前按键最近 10s 的曲线数据（Excel）';
+  $selSensorMetric.disabled = !ready;
 }
 
 function resetSensorViewState() {
@@ -321,6 +489,59 @@ function sensorChartLayout() {
   };
 }
 
+/* 取 1/2/5×10^n 的整齐步长，避免自动缩放时刻度数量忽多忽少。 */
+function niceSensorStep(range, targetTicks) {
+  const raw = range / targetTicks;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  let step = 1;
+  if (norm > 5) step = 10;
+  else if (norm > 2) step = 5;
+  else if (norm > 1) step = 2;
+  return step * mag;
+}
+
+/* 当前曲线指标的纵轴范围：dist 固定 0~4mm，val 按可见采样自动缩放。 */
+function sensorYDomain(startIdx, endIdx) {
+  if (sensorMetric !== 'val') {
+    return {
+      min: 0,
+      max: SENSOR_Y_MAX_UM,
+      step: 500,
+      unit: 'mm',
+      label: (v) => (v / 1000).toFixed(1)
+    };
+  }
+
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = startIdx; i <= endIdx; i++) {
+    const v = sensorHistory[i].val;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (!Number.isFinite(min)) {
+    /* 还没有采样时给一个稳定的 16 位量程。 */
+    return {
+      min: 0,
+      max: 65536,
+      step: 8192,
+      unit: 'val',
+      label: (v) => String(Math.round(v))
+    };
+  }
+  if (max === min) max = min + 1;
+
+  const step = Math.max(1, niceSensorStep(max - min, SENSOR_Y_TICKS));
+  return {
+    min: Math.floor(min / step) * step,
+    max: Math.ceil(max / step) * step,
+    step,
+    unit: 'val',
+    label: (v) => String(Math.round(v))
+  };
+}
+
 function findSensorHover(x, y) {
   const cache = sensorViewCache;
   if (!cache || (sensorHistory.length === 0) || !sensorPaused) return null;
@@ -371,13 +592,15 @@ function findSensorHover(x, y) {
   }
   const sample = sensorHistory[best];
   const px = cache.padL + ((sample.t - cache.viewStart) / cache.span) * cache.plotW;
+  const value = (cache.metric === 'val') ? sample.val : sample.dist;
+  const ySpan = cache.yMax - cache.yMin;
   return {
     edge: false,
     index: best,
     sample,
     x: px,
     y: cache.padT + cache.plotH -
-      (Math.min(Math.max(sample.dist, 0), SENSOR_Y_MAX_UM) / SENSOR_Y_MAX_UM) * cache.plotH
+      ((Math.min(Math.max(value, cache.yMin), cache.yMax) - cache.yMin) / ySpan) * cache.plotH
   };
 }
 
@@ -498,6 +721,37 @@ function drawSensorHover(ctx, cache, cssW, cssH) {
   }
 }
 
+/* 极值横线：半透明虚线 + 右侧数值标签，标签优先放线上方/下方并限制在绘图区内。 */
+function drawSensorExtremaLine(ctx, padL, padT, plotW, plotH, y, color, text, above) {
+  ctx.globalAlpha = 0.3;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 0.2;
+  ctx.setLineDash([4, 200]);
+  ctx.beginPath();
+  ctx.moveTo(padL, y);
+  ctx.lineTo(padL + plotW, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  ctx.font = '11px Consolas, monospace';
+  const boxW = Math.ceil(ctx.measureText(text).width) + 10;
+  const boxH = 15;
+  let boxY = above ? (y - boxH - 2) : (y + 2);
+  if (boxY < padT) boxY = y + 2;
+  if (boxY + boxH > padT + plotH) boxY = y - boxH - 2;
+  boxY = Math.min(Math.max(boxY, padT), padT + plotH - boxH);
+  const boxX = padL + plotW - boxW - 2;
+
+  ctx.fillStyle = 'rgba(10, 14, 18, 0.86)';
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+  ctx.fillStyle = color;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, boxX + boxW - 5, boxY + boxH / 2);
+}
+
+
 /* 选中按键后绘制可见窗口内的 dist 曲线；暂停后支持滚轮缩放、拖动平移、悬停查看点位。 */
 function drawSensorChart() {
   const canvas = $sensorChart;
@@ -554,22 +808,53 @@ function drawSensorChart() {
   const plotH = layout.plotH;
   const span = sensorViewSpanMs;
   const viewStart = sensorViewEndMs - span;
-  sensorViewCache = { padL, padT, plotW, plotH, span, viewStart };
 
-  const yMax = SENSOR_Y_MAX_UM;
+  /* 二分定位可见窗口 [startIdx, endIdx]，缩放后只处理可见采样点。
+   * val 轴要按可见数据缩放，所以先定位窗口再画刻度。 */
+  let startIdx = 0;
+  let endIdx = -1;
+  if (sensorHistory.length > 0) {
+    let lo = 0;
+    let hi = sensorHistory.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sensorHistory[mid].t < viewStart) lo = mid + 1;
+      else hi = mid;
+    }
+    startIdx = Math.max(0, lo - 1);
+
+    let loEnd = lo;
+    let hiEnd = sensorHistory.length;
+    while (loEnd < hiEnd) {
+      const mid = (loEnd + hiEnd) >> 1;
+      if (sensorHistory[mid].t <= sensorViewEndMs) loEnd = mid + 1;
+      else hiEnd = mid;
+    }
+    endIdx = Math.min(sensorHistory.length - 1, Math.max(startIdx, loEnd - 1));
+  }
+
+  const domain = sensorYDomain(startIdx, endIdx);
+  sensorViewCache = {
+    padL, padT, plotW, plotH, span, viewStart,
+    metric: sensorMetric,
+    yMin: domain.min,
+    yMax: domain.max
+  };
 
   ctx.lineWidth = 1;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (let y = 0; y <= yMax; y += 500) {
-    const py = padT + plotH - (y / yMax) * plotH;
-    ctx.strokeStyle = (y === 0) ? '#3a4754' : '#1d2630';
+  const yTickCount = Math.round((domain.max - domain.min) / domain.step);
+  for (let i = 0; i <= yTickCount; i++) {
+    const v = domain.min + i * domain.step;
+    const py = padT + plotH - ((v - domain.min) / (domain.max - domain.min)) * plotH;
+    ctx.strokeStyle = (i === 0) ? '#3a4754' : '#1d2630';
     ctx.beginPath();
     ctx.moveTo(padL, py);
     ctx.lineTo(padL + plotW, py);
     ctx.stroke();
     ctx.fillStyle = '#8b98a5';
-    ctx.fillText((y / 1000).toFixed(1), padL - 6, py);
+    ctx.fillText(domain.label(v), padL - 6, py);
   }
 
   ctx.textAlign = 'center';
@@ -591,29 +876,13 @@ function drawSensorChart() {
     ctx.fillText(label, px, padT + plotH + 5);
   }
 
-  if (sensorHistory.length > 0) {
+  if (endIdx >= startIdx) {
     const xScale = plotW / span;
-    const yScale = plotH / SENSOR_Y_MAX_UM;
-    const clampDist = (d) => Math.min(Math.max(d, 0), SENSOR_Y_MAX_UM);
-
-    /* 二分定位可见窗口 [startIdx, endIdx]，缩放后只处理可见采样点。 */
-    let lo = 0;
-    let hi = sensorHistory.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (sensorHistory[mid].t < viewStart) lo = mid + 1;
-      else hi = mid;
-    }
-    const startIdx = Math.max(0, lo - 1);
-
-    let loEnd = lo;
-    let hiEnd = sensorHistory.length;
-    while (loEnd < hiEnd) {
-      const mid = (loEnd + hiEnd) >> 1;
-      if (sensorHistory[mid].t <= sensorViewEndMs) loEnd = mid + 1;
-      else hiEnd = mid;
-    }
-    const endIdx = Math.min(sensorHistory.length - 1, Math.max(startIdx, loEnd - 1));
+    const yScale = plotH / (domain.max - domain.min);
+    /* 当前指标取值与映射：dist 单位 um，val 为原始值。 */
+    const sampleValue = (sample) => ((sensorMetric === 'val') ? sample.val : sample.dist);
+    const yOf = (value) => padT + plotH -
+      (Math.min(Math.max(value, domain.min), domain.max) - domain.min) * yScale;
     const visibleCount = endIdx - startIdx + 1;
 
     ctx.lineWidth = 1;
@@ -628,11 +897,12 @@ function drawSensorChart() {
       const transitions = [];
       let bucket = -1;
       let repT = 0;
-      let repD = 0;
+      let repM = 0;
       let repTrg = false;
       let haveRep = false;
       let prevT = sensorHistory[startIdx].t;
       let prevD = sensorHistory[startIdx].dist;
+      let prevVal = sensorHistory[startIdx].val;
       let prevTrg = sensorHistory[startIdx].trg;
       let px = 0;
       let py = 0;
@@ -640,6 +910,7 @@ function drawSensorChart() {
       let pathOpen = false;
       let edgeT = 0;
       let edgeD = 0;
+      let edgeM = 0;
       let edgeTrg = false;
       let edgeVal = 0;
       let edgeIdx = 0;
@@ -650,7 +921,7 @@ function drawSensorChart() {
           return;
         }
         const x = padL + (repT - viewStart) * xScale;
-        const y = padT + plotH - clampDist(repD) * yScale;
+        const y = yOf(repM);
         if (!pathOpen) {
           ctx.strokeStyle = repTrg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
           ctx.beginPath();
@@ -687,13 +958,16 @@ function drawSensorChart() {
         if (sample.trg !== prevTrg) {
           edgeT = (prevT + sample.t) / 2;
           edgeD = (prevD + sample.dist) / 2;
+          edgeM = (sensorMetric === 'val')
+            ? ((prevVal + sample.val) / 2)
+            : edgeD;
           edgeTrg = sample.trg;
           edgeVal = sample.val;
           edgeIdx = i;
           hasEdge = true;
           transitions.push({
             x: padL + (edgeT - viewStart) * xScale,
-            y: padT + plotH - clampDist(edgeD) * yScale,
+            y: yOf(edgeM),
             t: edgeT,
             dist: edgeD,
             val: edgeVal,
@@ -703,15 +977,16 @@ function drawSensorChart() {
         }
         prevT = sample.t;
         prevD = sample.dist;
+        prevVal = sample.val;
         prevTrg = sample.trg;
 
         if (hasEdge) {
           repT = edgeT;
-          repD = edgeD;
+          repM = edgeM;
           repTrg = edgeTrg;
         } else {
           repT = sample.t;
-          repD = sample.dist;
+          repM = sampleValue(sample);
           repTrg = sample.trg;
         }
         haveRep = true;
@@ -734,7 +1009,7 @@ function drawSensorChart() {
       /* 低密度：每个采样点都画，状态切换在中点分段并打点。 */
       const edges = [];
       let px = padL + (sensorHistory[startIdx].t - viewStart) * xScale;
-      let py = padT + plotH - clampDist(sensorHistory[startIdx].dist) * yScale;
+      let py = yOf(sampleValue(sensorHistory[startIdx]));
       let pTrg = sensorHistory[startIdx].trg;
 
       ctx.strokeStyle = pTrg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
@@ -744,7 +1019,7 @@ function drawSensorChart() {
       for (let i = startIdx + 1; i <= endIdx; i++) {
         const sample = sensorHistory[i];
         const x = padL + (sample.t - viewStart) * xScale;
-        const y = padT + plotH - clampDist(sample.dist) * yScale;
+        const y = yOf(sampleValue(sample));
 
         if (sample.trg === pTrg) {
           ctx.lineTo(x, y);
@@ -793,13 +1068,37 @@ function drawSensorChart() {
           continue;
         }
         lastDotX = x;
-        const y = padT + plotH - clampDist(sample.dist) * yScale;
+        const y = yOf(sampleValue(sample));
         ctx.fillStyle = sample.trg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
         ctx.beginPath();
         ctx.arc(x, y, 1.6, 0, Math.PI * 2);
         ctx.fill();
       }
       sensorChartEdges = edges;
+    }
+
+    if (sensorShowExtrema) {
+      /* 只统计当前可见时间窗口内的真实采样点；startIdx 可能包含窗口左侧
+       * 一个用于连线的前置点，这里排除掉。 */
+      const firstVisible = (sensorHistory[startIdx].t < viewStart) ? (startIdx + 1) : startIdx;
+      let minV = Infinity;
+      let maxV = -Infinity;
+      for (let i = firstVisible; i <= endIdx; i++) {
+        const v = sampleValue(sensorHistory[i]);
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+      if (Number.isFinite(minV)) {
+        const isVal = (sensorMetric === 'val');
+        const fmt = isVal
+          ? (v) => String(Math.round(v))
+          : (v) => (v / 1000).toFixed(3);
+        const unit = isVal ? '' : ' mm';
+        drawSensorExtremaLine(ctx, padL, padT, plotW, plotH, yOf(maxV),
+          '#f6ad55', `max ${fmt(maxV)}${unit}`, true);
+        drawSensorExtremaLine(ctx, padL, padT, plotW, plotH, yOf(minV),
+          '#4fd1c5', `min ${fmt(minV)}${unit}`, false);
+      }
     }
   }
 
@@ -826,12 +1125,13 @@ function drawSensorChart() {
 
   ctx.fillStyle = '#8b98a5';
   ctx.textAlign = 'left';
-  ctx.fillText('mm', 6, 4);
+  ctx.fillText(domain.unit, 6, 4);
 }
 
 function sensorChartLoop() {
   /* 每帧都重绘：按 30fps 节流会让窗口一次跳 5~10px，看起来像闪频。
-     24000 点的全量绘制实测约 1ms，60fps 完全负担得起。 */
+     10s 窗口在 8kHz 下最多 80000 点，分桶后绘制量仍约为 2 点/像素，
+     每帧只多出一次线性扫描，60fps 仍可承受。 */
   drawSensorChart();
   sensorChartRaf = (sensorRptEnabled && !sensorPaused)
     ? requestAnimationFrame(sensorChartLoop)
@@ -871,6 +1171,7 @@ function startSensorMonitor() {
 }
 
 function stopSensorMonitor() {
+  if (sensorRecording) sensorRecordStop('上报停止');
   if (sensorRenderTimer) {
     clearInterval(sensorRenderTimer);
     sensorRenderTimer = 0;
@@ -903,6 +1204,7 @@ function sensorSetEnabled(enabled) {
 
 /* 断开连接时清空本地状态；不向设备发送任何命令。 */
 function sensorReset() {
+  if (sensorRecording) sensorRecordStop('连接断开');
   sensorRptEnabled = false;
   sensorFreqHz = SENSOR_FREQ_DEFAULT;
   sensorSelectedKey = null;
@@ -922,6 +1224,7 @@ function sensorReset() {
   stopSensorChart();
   updateSensorState();
   sensorUpdateChartTitle();
+  sensorUpdateRecordState();
   sensorUpdateControls();
 }
 
@@ -929,6 +1232,19 @@ $btnSensorPause.addEventListener('click', () => setSensorPaused(!sensorPaused));
 $btnSensorZoomIn.addEventListener('click', () => zoomSensorView(0.5));
 $btnSensorZoomOut.addEventListener('click', () => zoomSensorView(2));
 $btnSensorReset.addEventListener('click', resetSensorView);
+$btnSensorRecord.addEventListener('click', sensorToggleRecord);
+$btnSensorRecordClear.addEventListener('click', sensorRecordClear);
+$btnSensorExport.addEventListener('click', sensorExportExcel);
+$selSensorMetric.addEventListener('change', () => {
+  sensorMetric = ($selSensorMetric.value === 'val') ? 'val' : 'dist';
+  sensorHover = null;
+  sensorUpdateChartTitle();
+  drawSensorChart();
+});
+$chkSensorExtrema.addEventListener('change', () => {
+  sensorShowExtrema = $chkSensorExtrema.checked;
+  drawSensorChart();
+});
 $sensorChart.addEventListener('wheel', onSensorChartWheel, { passive: false });
 $sensorChart.addEventListener('pointerdown', onSensorChartPointerDown);
 $sensorChart.addEventListener('pointermove', onSensorChartPointerMove);
@@ -943,5 +1259,6 @@ if (globalThis.ResizeObserver) {
 
 updateSensorState();
 sensorUpdateChartTitle();
+sensorUpdateRecordState();
 sensorUpdateControls();
 drawSensorChart();

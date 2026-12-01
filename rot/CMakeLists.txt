@@ -6,6 +6,5 @@ sdk_app_src(
     ver/rotver.c
     proto/rotgen_proto.c
     proto/rotcc_proto.c
-    filter/lpf.c
-    filter/keyfilter.c
+    filter/lpf_sensor_rec_recommended.c
 )

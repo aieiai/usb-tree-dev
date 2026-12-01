@@ -66,10 +66,22 @@
       <span id="sensorChartValue" class="muted">选择按键查看 dist</span>
     </div>
     <div class="sensor-toolbar">
+      <label for="selSensorMetric">曲线</label>
+      <select id="selSensorMetric" disabled>
+        <option value="dist">行程 dist (mm)</option>
+        <option value="val">原始值 val</option>
+      </select>
+      <label class="check"><input id="chkSensorExtrema" type="checkbox" checked> 极值线</label>
       <button id="btnSensorPause" class="secondary" disabled>暂停</button>
       <button id="btnSensorZoomOut" class="secondary" disabled>缩小</button>
       <button id="btnSensorZoomIn" class="secondary" disabled>放大</button>
       <button id="btnSensorReset" class="secondary" disabled>复位</button>
+      <button id="btnSensorRecord" class="secondary" disabled
+        title="独立录制当前按键的连续数据，不受 10s 窗口限制（上限 50 万条）">开始录制</button>
+      <button id="btnSensorRecordClear" class="secondary" hidden>清除录制</button>
+      <span id="sensorRecordState" class="muted">未录制</span>
+      <button id="btnSensorExport" class="secondary" disabled
+        title="导出当前按键最近 10s 的曲线数据（Excel）">导出 Excel</button>
       <span id="sensorZoomState" class="muted">滚轮缩放 / 拖动平移</span>
     </div>
     <div class="sensor-chart-body">
@@ -89,6 +101,7 @@
 <script src="./js/rotgen.js"></script>
 <script src="./js/rotcc.js"></script>
 <script src="./js/client.js"></script>
+<script src="./js/xlsx.js"></script>
 <script src="./js/chart.js"></script>
 <script src="./js/app.js"></script>
 </body>

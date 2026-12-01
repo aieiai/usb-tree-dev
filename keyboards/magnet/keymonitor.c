@@ -3,7 +3,7 @@
 #include "kbd_config.h"
 #include "keycore.h"
 
-#include "hpm_clock_drv.h"
+#include "hpm_csr_drv.h"
 
 #if defined(__GNUC__) && !defined(__OPTIMIZE__)
 #pragma GCC optimize("O2")
@@ -17,7 +17,7 @@ typedef struct {
     uint16_t max_mval;
     uint32_t wait_tick;
     uint64_t run_us;
-    uint16_t dta[KBD_KEY_MAX];
+    uint16_t dt[KBD_KEY_MAX];
     uint16_t dif[KBD_KEY_MAX];
     uint16_t mvol[KBD_KEY_MAX];
     keymag_lmt_t lmt[KBD_KEY_MAX];
@@ -53,7 +53,7 @@ void keymonitor_lmt(uint8_t ki, uint16_t data, uint16_t data_pre)
         for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
             p_mon->lmt[ki].min = UINT16_MAX;
             p_mon->lmt[ki].max = 0U;
-            p_mon->dta[ki] = 0U;
+            p_mon->dt[ki] = 0U;
         }
         return;
     }
@@ -63,8 +63,8 @@ void keymonitor_lmt(uint8_t ki, uint16_t data, uint16_t data_pre)
         int32_t  d  = (int32_t)data - (int32_t)data_pre;
         uint16_t ad = (uint16_t)((d < 0) ? -d : d);
 
-        if (ad > p_mon->dta[ki]) {
-            p_mon->dta[ki] = ad;
+        if (ad > p_mon->dt[ki]) {
+            p_mon->dt[ki] = ad;
         }
     }
 

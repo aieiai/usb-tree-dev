@@ -15,16 +15,14 @@
 #include "keycalib.h"
 #include "keymagnet.h"
 #include "keymonitor.h"
-#include "keyfilter.h"
+#include "keyaf.h"
 #include "keyref.h"
 #include "keysnap.h"
 #include "keyrpt.h"
 #include "keymouse.h"
 #include "keyhid.h"
-#include "lpf.h"
 #include "usb/keyboard/hal_kbd.h"
 
-#include "board.h"
 #include <string.h>
 
 #if defined(__GNUC__) && !defined(__OPTIMIZE__)
@@ -429,9 +427,9 @@ static void core_thread_entry(ULONG id)
             p_evt->valdp = p_evt->vald;
 
 
-            keymonitor_lmt(ki, cur_v, p_evt->val);
-            p_evt->val= p_buf[ki] = p_core->is_filter ? lpf_dynamic_update(ki, cur_v, p_evt->val) : cur_v;
+            p_evt->val= p_buf[ki] = p_core->is_filter ? kaf_update(ki, cur_v, p_evt->val) : cur_v;
 
+            keymonitor_lmt(ki, p_evt->val, p_evt->valp);
 
             p_evt->vald  = p_evt->val - p_evt->valp;
 
@@ -500,7 +498,6 @@ rotsta_t keycore_init(void)
     }
     
     keyevt_init();
-    keyfilter_init();
 
     keyref_init();
     keysnap_init();
