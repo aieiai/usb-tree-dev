@@ -51,14 +51,7 @@ message(STATUS "Target SoC: ${HPM_SOC} (${HPM_SOC_SERIES}), board: ${BOARD}")
 sdk_compile_definitions("-DCHIP_SOC=${HPM_SOC}")
 sdk_compile_definitions("-DCHIP_SERIES_${HPM_SOC_SERIES}")
 sdk_compile_definitions("-DCHIP_BOARD_${BOARD}")
-
-add_subdirectory(src)
-add_subdirectory(keyboards)
-add_subdirectory(rot)
-add_subdirectory(tu)
-# add_subdirectory(tests/cst)
-
-sdk_inc(config)
+sdk_compile_options("-O2")
 
 sdk_compile_definitions(-DUSE_NONVECTOR_MODE=1)
 sdk_compile_definitions(-DDISABLE_IRQ_PREEMPTIVE=1)
@@ -84,6 +77,14 @@ set_source_files_properties(
 if(TARGET app)
     target_compile_options(app PRIVATE "-Wextra") # "-Wignored-qualifiers"
 endif()
+
+add_subdirectory(src)
+add_subdirectory(keyboards)
+add_subdirectory(rot)
+add_subdirectory(tu)
+# add_subdirectory(tests/cst)
+sdk_inc(config)
+
 
 sdk_ses_opt_debug_connection(J-Link)
 sdk_ses_opt_debug_jlink_speed(50000)

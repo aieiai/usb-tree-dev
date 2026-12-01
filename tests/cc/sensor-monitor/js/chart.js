@@ -32,6 +32,7 @@ let sensorRptEnabled = false;
 let sensorFreqHz = SENSOR_FREQ_DEFAULT;
 let sensorRenderTimer = 0;
 let sensorPacketCount = 0;
+let sensorNotifyCount = 0;
 let sensorRateCount = 0;
 let sensorRateStamp = 0;
 let sensorRateHz = 0;
@@ -104,8 +105,9 @@ function renderSensorValues() {
   const now = performance.now();
   const elapsed = now - sensorRateStamp;
   if (elapsed >= 100) {
-    sensorRateHz = ((sensorPacketCount - sensorRateCount) * 1000) / elapsed;
-    sensorRateCount = sensorPacketCount;
+    /* 实测按收到的通知包数统计，单位即“包/秒”。 */
+    sensorRateHz = ((sensorNotifyCount - sensorRateCount) * 1000) / elapsed;
+    sensorRateCount = sensorNotifyCount;
     sensorRateStamp = now;
   }
 
@@ -117,7 +119,9 @@ function renderSensorValues() {
 function sensorIngestPayload(payload) {
   if (!sensorRptEnabled) return;
 
-  /* 一帧可携带多条 sensor_data_t，按 6 字节连续排布。 */
+  /* 每次调用对应一个 sensor 通知包；一个包可携带多条 sensor_data_t。 */
+  sensorNotifyCount++;
+
   const count = Math.floor(payload.length / CC.SENSOR_DATA_LEN);
   for (let i = 0; i < count; i++) {
     const offset = i * CC.SENSOR_DATA_LEN;
@@ -851,6 +855,7 @@ function stopSensorChart() {
 function startSensorMonitor() {
   sensorValues.clear();
   sensorPacketCount = 0;
+  sensorNotifyCount = 0;
   sensorRateCount = 0;
   sensorRateStamp = performance.now();
   sensorRateHz = 0;
@@ -872,6 +877,7 @@ function stopSensorMonitor() {
   }
   sensorValues.clear();
   sensorHistory = [];
+  sensorNotifyCount = 0;
   sensorRateHz = 0;
   resetSensorViewState();
   sensorRenderKeycaps();
@@ -906,6 +912,7 @@ function sensorReset() {
   }
   sensorValues.clear();
   sensorPacketCount = 0;
+  sensorNotifyCount = 0;
   sensorRateCount = 0;
   sensorRateHz = 0;
   sensorHistory = [];

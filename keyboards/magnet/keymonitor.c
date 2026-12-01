@@ -5,6 +5,10 @@
 
 #include "hpm_clock_drv.h"
 
+#if defined(__GNUC__) && !defined(__OPTIMIZE__)
+#pragma GCC optimize("O2")
+#endif
+
 #define TAG "keymonitor: "
 #define WAIT_TICK MS2TK(2000)
 
@@ -28,15 +32,15 @@ void keymonitor_lmt(uint8_t ki, uint16_t data, uint16_t data_pre)
 {
     keymon_t *p_mon = &g_keymon;
 
-    //if (ki == 0U) {
-        //uint64_t now = hpm_csr_get_core_cycle();
-        //p_mon->run_us = (now - run_tick) / core_freq_mhz;
-        //run_tick = now;
+    if (ki == 0U) {
+        uint64_t now = hpm_csr_get_core_cycle();
+        p_mon->run_us = (uint32_t)(now - run_tick) / core_freq_mhz;
+        run_tick = now;
 
         if (p_mon->wait_tick != 0U) {
             p_mon->wait_tick--;
         }
-    //}
+    }
 
     if (p_mon->wait_tick != 0U) {
         return;
@@ -44,7 +48,7 @@ void keymonitor_lmt(uint8_t ki, uint16_t data, uint16_t data_pre)
 
     if (p_mon->rst) {
         p_mon->rst = 0;
-        p_mon->wait_tick = WAIT_TICK * KBD_KEY_MAX;
+        p_mon->wait_tick = WAIT_TICK;
         p_mon->max_mval = 0;
         for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
             p_mon->lmt[ki].min = UINT16_MAX;

@@ -2,7 +2,11 @@
 #include "kbd_config.h"
 #include "keymagnet.h"
 
-#define LPF_TH  350
+#if defined(__GNUC__) && !defined(__OPTIMIZE__)
+#pragma GCC optimize("O2")
+#endif
+
+#define LPF_TH  35
 #define LPF_DFT  0.15f
 #define LPF_STEP 0.30f
 #define LPF_FOLLOW_TH 0.7f
