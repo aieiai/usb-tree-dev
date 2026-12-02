@@ -454,6 +454,11 @@
     background: #143038;
     border-color: var(--accent);
   }
+  .keycap.calibrated {
+    color: #e6fffb;
+    background: #10301d;
+    border-color: #48bb78;
+  }
   .sensor-freq { width: 84px; }
   #sensorChartValue { font-size: 12px; }
   .sensor-toolbar {

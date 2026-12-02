@@ -199,6 +199,11 @@ async function writeCcFrame(data, label) {
 function handleCcNotification(msg) {
   if (msg.cmd !== CC.CMD_NOTIFY) return;
 
+  if (msg.subcmd === CC.NOTIFY_CALIB_STA) {
+    applyCalibStatusBitmap(msg.payload);
+    return;
+  }
+
   if (msg.subcmd === CC.NOTIFY_SENSOR) {
     sensorIngestPayload(msg.payload);
     return;
@@ -332,6 +337,26 @@ function setCalibHint(text, className = '') {
   $calibState.className = className ? `hint ${className}` : 'hint';
 }
 
+/* 设备上报的校准完成位图，每个按键对应一位；仅在手动校准会话中有效。 */
+function applyCalibStatusBitmap(payload) {
+  if (calibSta !== CC.CALIB_STA_START) return;
+
+  let done = 0;
+  for (const [index, el] of keyEls) {
+    const bit = (index < payload.length * 8) &&
+      ((payload[index >> 3] & (1 << (index & 7))) !== 0);
+    el.root.classList.toggle('calibrated', bit);
+    if (bit) done++;
+  }
+  log(`[CALIB] 按键校准进度：${done}/${keyEls.size}`);
+}
+
+function clearCalibStatusMarks() {
+  for (const el of keyEls.values()) {
+    el.root.classList.remove('calibrated');
+  }
+}
+
 function updateCalibStatus() {
   $calibStatus.textContent = calibSta === null
     ? '校准 --'
@@ -384,6 +409,8 @@ async function writeCalibStatus(sta) {
     setCalibHint(`${label}失败，详见日志。`, 'err');
     return;
   }
+  /* 完成标记只表示本次会话的进度，开始/完成/停止后都清空。 */
+  clearCalibStatusMarks();
   if (sta === CC.CALIB_STA_START) {
     setCalibHint('校准已开始，请把每个按键按压/松开到底，然后点击“完成校准”。');
   } else if (sta === CC.CALIB_STA_DONE) {

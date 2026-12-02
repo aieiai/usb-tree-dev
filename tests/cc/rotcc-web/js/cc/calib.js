@@ -40,6 +40,26 @@ function setCalibState(text, className = '') {
   $calibState.className = className ? `hint ${className}` : 'hint';
 }
 
+/* 设备上报的校准完成位图，每个按键对应一位；仅在手动校准会话中有效。 */
+function applyCalibStatusBitmap(payload) {
+  if (ccCalibSta !== CC.CALIB_STA_START) return;
+
+  let done = 0;
+  for (const [index, el] of calibKeyEls) {
+    const bit = (index < payload.length * 8) &&
+      ((payload[index >> 3] & (1 << (index & 7))) !== 0);
+    el.root.classList.toggle('calibrated', bit);
+    if (bit) done++;
+  }
+  appendLine(`[CALIB] 按键校准进度：${done}/${calibKeyEls.size}`);
+}
+
+function clearCalibStatusMarks() {
+  for (const el of calibKeyEls.values()) {
+    el.root.classList.remove('calibrated');
+  }
+}
+
 async function readCalibStatus(client) {
   const payload = await client.readPayload(CC.CMD_CALIB, CC.CALIB_STATUS_GET, 2, {
     label: '校准状态',
@@ -84,6 +104,8 @@ async function writeCalibStatus(sta) {
 
     ccCalibSta = current;
     $calibStatus.textContent = `校准 ${calibStatusLabel(current)}`;
+    /* 完成标记只表示本次会话的进度，开始/完成/停止后都清空。 */
+    clearCalibStatusMarks();
     if (sta === CC.CALIB_STA_START) {
       setCalibState('校准已开始，请把每个按键按压/松开到底，然后点击“完成校准”。');
     } else if (sta === CC.CALIB_STA_DONE) {
@@ -201,6 +223,11 @@ function updateSensorState(text, className = 'muted') {
 
 function handleCcNotification(msg) {
   if (msg.cmd !== CC.CMD_NOTIFY) return;
+
+  if (msg.subcmd === CC.NOTIFY_CALIB_STA) {
+    applyCalibStatusBitmap(msg.payload);
+    return;
+  }
 
   if (msg.subcmd === CC.NOTIFY_SENSOR) {
     /* 一帧可携带多条 sensor_data_t，按 6 字节连续排布。 */

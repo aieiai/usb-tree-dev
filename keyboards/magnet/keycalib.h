@@ -24,6 +24,7 @@ typedef struct {
     keymag_lmt_t acc[KBD_KEY_MAX];
     uint32_t top_sum[KBD_KEY_MAX]; /* 顶部观察窗口内的读数累加，用于求平均 */
     uint8_t  top_lck[(KBD_KEY_MAX + 7U) / 8U]; /* 每 bit 表示对应按键的顶部值是否已锁定 */
+    uint8_t  finish_bit[(KBD_KEY_MAX + 7U) / 8U]; /* 每 bit 表示对应按键本次采样量程是否已达标 */
     uint16_t cal_frames;           /* 校准开始后累计帧数，用于顶部观察窗口 */
     uint16_t *frame;
     uint8_t sta;

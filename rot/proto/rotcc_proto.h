@@ -98,6 +98,7 @@ enum {
 enum {
     ROTCC_NOTIFY_EXCEPTION = 0x00,
     ROTCC_NOTIFY_SENSOR = 0x01,
+    ROTCC_NOTIFY_CALIB_STA = 0x02,
 };
 
 /* Request types carried by ROTCC_UPGRADE_REQUEST. */
