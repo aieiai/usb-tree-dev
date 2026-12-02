@@ -432,7 +432,7 @@ static void core_thread_entry(ULONG id)
             p_evt->valdp = p_evt->vald;
 
 
-            p_evt->val= p_buf[ki] = p_core->is_filter ? kaf_update(ki, cur_v, p_evt->val) : cur_v;
+            p_evt->val= p_buf[ki] = p_core->is_filter ? keyaf_update(ki, cur_v, p_evt->val) : cur_v;
 
             keymonitor_lmt(ki, p_evt->val, p_evt->valp);
 
