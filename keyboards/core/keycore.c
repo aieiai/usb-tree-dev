@@ -442,9 +442,9 @@ static void core_thread_entry(ULONG id)
             continue;
         }
 
-        now = hpm_csr_get_core_cycle();
+        now = hpm_csr_get_core_mcycle();
         // 帧间隔远小于 2^32 cycle，用 32 位除法，避免软件实现的 __udivdi3
-        p_core->ntf_time = (uint32_t)(now - g_keycore.ntf_tick) / core_freq_mhz;
+        p_core->ntf_time = (now - g_keycore.ntf_tick);// / core_freq_mhz;
 
         /* 与 ISR 竞争，取出上一次处理之后累积的帧数 */
         {
@@ -497,7 +497,7 @@ static void core_thread_entry(ULONG id)
             //}
         }
 
-        t_keys = hpm_csr_get_core_cycle();
+        t_keys = hpm_csr_get_core_mcycle();
 
         if (__builtin_expect(_keycal_busy(), 0)) {
             keycal_post_data(p_buf);
@@ -513,11 +513,11 @@ static void core_thread_entry(ULONG id)
 
         p_core->cal_susp = 0;
         
-        t_cal = hpm_csr_get_core_cycle();
+        t_cal = hpm_csr_get_core_mcycle();
 
         core_process(frames);
 
-        t_end = hpm_csr_get_core_cycle();
+        t_end = hpm_csr_get_core_mcycle();
 
         p_core->run_time = (uint32_t)(t_end - now) / core_freq_mhz;
         // _core_diag_frame(now, t_keys, t_cal, t_end);
@@ -529,7 +529,7 @@ static void keycore_recv_cb(uint32_t *p_buf)
     keycore_t *p_core = &g_keycore;
     p_core->frame    = p_buf;
     p_core->frame_ntf_cnt++;
-    p_core->ntf_tick = hpm_csr_get_core_cycle();
+    p_core->ntf_tick = hpm_csr_get_core_mcycle();
     (void)tx_event_flags_set(&core_events, KEYCORE_EVT_FRAME, TX_OR);
 }
 

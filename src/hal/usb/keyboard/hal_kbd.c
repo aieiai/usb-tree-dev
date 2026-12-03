@@ -54,7 +54,7 @@ static void _tx_stat_report(void)
         return;
     }
 
-    now    = hpm_csr_get_core_cycle();
+    now    = hpm_csr_get_core_mcycle();
     period = (uint64_t)mhz * KBD_TX_STAT_PERIOD_US;
     if ((now - p->tick) < period) {
         return;
@@ -165,9 +165,9 @@ int hal_kbd_send(const uint8_t *report, uint16_t len, uint32_t timeout_ms)
     }
 
     /* 只统计真正阻塞的等待：从发起传输到端点完成回调给出信号量 */
-    t0       = hpm_csr_get_core_cycle();
+    t0       = hpm_csr_get_core_mcycle();
     st       = tx_semaphore_get(&s_tx_sem, timeout_ms);
-    wait_cyc = hpm_csr_get_core_cycle() - t0;
+    wait_cyc = hpm_csr_get_core_mcycle() - t0;
 
     s_tx_stat.last_cyc  = wait_cyc;
     s_tx_stat.total_cyc += wait_cyc;

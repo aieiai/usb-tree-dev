@@ -33,7 +33,7 @@ void keymonitor_lmt(uint8_t ki, uint16_t data, uint16_t data_pre)
     keymon_t *p_mon = &g_keymon;
 
     if (ki == 0U) {
-        uint64_t now = hpm_csr_get_core_cycle();
+        uint64_t now = hpm_csr_get_core_mcycle();
         p_mon->run_us = (uint32_t)(now - run_tick) / core_freq_mhz;
         run_tick = now;
 
