@@ -75,6 +75,7 @@ typedef struct {
     const void *axis_para;
     uint16_t act_tk;
     uint16_t val;  /* value */
+    uint16_t raw;  /* value before filtering */
     uint16_t valp; /* value pre */
     int16_t  vald;  /* value delta */
     int16_t  valdp; /* value delta pre */

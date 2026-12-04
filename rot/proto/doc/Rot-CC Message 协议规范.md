@@ -280,7 +280,7 @@
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x04|0x04|0x0000|0\-1 byte|```C++<br>typedef struct {<br>    // 0：关闭sensor数据； 1：打开sensor数据<br>    uint8_t en;<br>    uint8_t rsv;<br>} sensor_data_rpt_t;<br>```|
+|0x04|0x04|0x0000|0\-1 byte|```C++<br>typedef struct {<br>    // 0：关闭sensor数据； 1：打开sensor数据<br>    uint8_t en;<br>    uint8_t data_ty;<br>} sensor_data_rpt_t;<br>```|
 |0x04|0x04|0x0000|0\-3 byte|0x00: succeed，Note: 打开后设备会以固定周期上报，详细见|
 
 ### 设置sensor数据上传频率
@@ -308,7 +308,7 @@
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x05|0x01|0x0000|0\-MAX byte<br>|```C++<br>typedef struct {<br>    uint8_t ki; // id<br>    uint8_t  trg_sta; //触发状态，1：按下，0：释放<br>    uint16_t val;<br>    int16_t dist; // um<br>} sensor_data_t;<br>```<br>//每周期会上传 : pack\_num = payload MAX byte / sizeof\(sensor\_data\_t\) 包输出，一包装不下的话，下一包会继续上传剩余的数据，直到传完<br>sensor\_data\_t data\[pack\_num\];|
+|0x05|0x01|0x0000|0\-MAX byte<br>|```C++<br>typedef struct {<br>    uint8_t  ki;<br>    uint8_t trg_sta:1; //触发状态，1：按下，0：释放<br>    uint8_t dat_ty:2;<br>    uint8_t rsv:5;<br>    union {<br>        uint32_t buf;<br>        struct {<br>            uint16_t v1;<br>            uint16_t v2;<br>        } cmp_val;<br>        union {<br>            int16_t d1<br>            int16_t d2;<br>        } cmp_dist; // um<br>        union {<br>            uint16_t val;<br>            int16_t dist; // um<br>        } sensor_dat;<br>    };<br>} __attribute__((packed)) sensor_data_t;<br>```<br>//每周期会上传 : pack\_num = payload MAX byte / sizeof\(sensor\_data\_t\) 包输出，一包装不下的话，下一包会继续上传剩余的数据，直到传完<br>sensor\_data\_t data\[pack\_num\];|
 
 ### sensor校准状态
 

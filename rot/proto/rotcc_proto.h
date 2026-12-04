@@ -101,6 +101,15 @@ enum {
     ROTCC_NOTIFY_CALIB_STA = 0x02,
 };
 
+/* sensor_data_t.dat_ty: which union member the record carries.
+ * CMP_* records hold two values: raw (before filter) then filtered. */
+enum {
+    ROTCC_SENSOR_DAT_VAL = 0,
+    ROTCC_SENSOR_DAT_DIST = 1,
+    ROTCC_SENSOR_DAT_CMP_VAL = 2,
+    ROTCC_SENSOR_DAT_CMP_DIST = 3,
+};
+
 /* Request types carried by ROTCC_UPGRADE_REQUEST. */
 enum {
     ROTCC_UPGRADE_REQ_START = 1,

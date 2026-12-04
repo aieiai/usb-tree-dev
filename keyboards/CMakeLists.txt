@@ -1,6 +1,7 @@
 sdk_inc(code)
 
 add_subdirectory(core)
+add_subdirectory(reference)
 add_subdirectory(map)
 add_subdirectory(axis)
 add_subdirectory(property)

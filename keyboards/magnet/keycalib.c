@@ -185,10 +185,8 @@ static uint16_t _sensor_div(uint16_t freq)
     return (uint16_t)((div == 0) ? 1 : div);
 }
 
-static int16_t _sensor_dist_um(uint8_t ki)
+static int16_t _sensor_um(float dist)
 {
-    float dist = g_keyevt[ki].dst;
-
     /* 校准参数异常时分母可能为 0，避免把 NaN 转成整型。 */
     if (dist != dist) {
         return 0;
@@ -203,37 +201,93 @@ static int16_t _sensor_dist_um(uint8_t ki)
     return (int16_t)((dist >= 0.0f) ? (dist + 0.5f) : (dist - 0.5f));
 }
 
+static rotsta_t _sensor_flush(uint16_t *p_offset)
+{
+    rotsta_t state;
+
+    if (*p_offset == 0) {
+        return rotsta_success;
+    }
+    state = rotcc_proto_notify(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, sensor_pack_buf, *p_offset);
+    *p_offset = 0;
+    return state;
+}
+
+/* Append one sensor_data_t record, flushing first when the frame is full. */
+static rotsta_t _sensor_append(uint16_t *p_offset, uint16_t max_payload, uint8_t ki, uint8_t flags, uint16_t v1, uint16_t v2)
+{
+    uint8_t *p_rec;
+
+    if ((uint32_t)*p_offset + ROTCC_SENSOR_DATA_LEN > max_payload) {
+        rotsta_t state = _sensor_flush(p_offset);
+
+        if (state != rotsta_success) {
+            return state;
+        }
+    }
+
+    p_rec = &sensor_pack_buf[*p_offset];
+    p_rec[0] = ki;
+    p_rec[1] = flags;
+    rotutil_put_le16(&p_rec[2], v1);
+    rotutil_put_le16(&p_rec[4], v2);
+    *p_offset = (uint16_t)(*p_offset + ROTCC_SENSOR_DATA_LEN);
+    return rotsta_success;
+}
+
 /*
  * One report period: pack all keys into as few frames as the CC endpoint allows.
  * The period itself does not depend on calibration.
  */
 static void _sensor_report(void)
 {
+    keycal_sta_t *p_cal = &g_keycal_sta;
     uint16_t max_payload = rotcc_proto_payload_max();
     uint16_t offset = 0;
+    uint8_t data_ty = p_cal->rpt_ty;
 
     if (max_payload < ROTCC_SENSOR_DATA_LEN) {
         return;
     }
+    if (max_payload > sizeof(sensor_pack_buf)) {
+        max_payload = (uint16_t)sizeof(sensor_pack_buf);
+    }
 
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
-        if ((uint32_t)offset + ROTCC_SENSOR_DATA_LEN > max_payload) {
-            if (rotcc_proto_notify(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, sensor_pack_buf, offset) != rotsta_success) {
-                return;
-            }
-            offset = 0;
+        keyevt_t *p_evt = &g_keyevt[ki];
+        uint8_t flags = EVT_IS_HD(p_evt->trg) ? 0x01 : 0x00;
+        uint16_t raw_val = p_evt->raw;
+        uint16_t flt_val = p_evt->val;
+        uint16_t v1 = 0U;
+        uint16_t v2 = 0U;
+
+        switch (data_ty) {
+            case ROTCC_SENSOR_DAT_VAL:
+                v1 = flt_val;
+                v2 = 0;
+                break;
+            case ROTCC_SENSOR_DAT_DIST:
+                v1 = (uint16_t)_sensor_um(p_evt->dst);
+                v2 = 0;
+                break;
+            case ROTCC_SENSOR_DAT_CMP_VAL:
+                v1 = raw_val;
+                v2 = flt_val;
+                break;
+            case ROTCC_SENSOR_DAT_CMP_DIST:
+                v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, raw_val));
+                v2 = (uint16_t)_sensor_um(p_evt->dst);
+                break;
+            default:
+                break;
         }
 
-        sensor_pack_buf[offset + 0] = ki;
-        sensor_pack_buf[offset + 1] = EVT_IS_HD(g_keyevt[ki].trg) ? 1 : 0;
-        rotutil_put_le16(&sensor_pack_buf[offset + 2], g_keyevt[ki].val);
-        rotutil_put_le16(&sensor_pack_buf[offset + 4], (uint16_t)_sensor_dist_um(ki));
-        offset = (uint16_t)(offset + ROTCC_SENSOR_DATA_LEN);
+        if (_sensor_append(&offset, max_payload, ki, (uint8_t)(flags | (data_ty << 1)), v1, v2) != rotsta_success) {
+            return;
+        }
     }
 
-    if (offset != 0) {
-        (void)rotcc_proto_notify(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, sensor_pack_buf, offset);
-    }
+    (void)_sensor_flush(&offset);
 }
 
 /*
@@ -327,13 +381,15 @@ rotsta_t keycal_set_status(uint8_t sta)
     return state;
 }
 
-rotsta_t keycal_sensor_report_set(uint8_t en)
+rotsta_t keycal_sensor_report_set(uint8_t en, uint8_t data_ty)
 {
     keycal_sta_t *p_cal = &g_keycal_sta;
 
-    if (en > 1) {
+    if ((en > 1) || (data_ty > ROTCC_SENSOR_DAT_CMP_DIST)) {
         return rotsta_invalid_argument;
     }
+
+    p_cal->rpt_ty = data_ty;
 
     if (en != 0) {
         if (p_cal->rpt_en == 0) {
@@ -343,7 +399,7 @@ rotsta_t keycal_sensor_report_set(uint8_t en)
         p_cal->rpt_en = 1;
         p_cal->busy = 1;
         _calib_task_resume();
-        printf(TAG "sensor report on, %u Hz\r\n", (unsigned)p_cal->rpt_freq);
+        printf(TAG "sensor report on, ty=%u, %u Hz\r\n", (unsigned)data_ty, (unsigned)p_cal->rpt_freq);
         return rotsta_success;
     }
 
@@ -385,6 +441,7 @@ rotsta_t keycal_init(void)
     p_cal->busy = 0;
     p_cal->frame = NULL;
     p_cal->rpt_en = 0;
+    p_cal->rpt_ty = ROTCC_SENSOR_DAT_DIST;
     p_cal->rpt_freq = KCALIB_SENSOR_FREQ_DFT;
     p_cal->rpt_div = _sensor_div(KCALIB_SENSOR_FREQ_DFT);
     p_cal->rpt_cnt = 0;

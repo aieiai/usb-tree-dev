@@ -274,7 +274,7 @@ async function onSensorReportToggle() {
     enabled ? '开启 sensor 上报' : '关闭 sensor 上报',
     async client => {
       await client.statusRequest(CC.CMD_CALIB, CC.CALIB_SENSOR_RPT_SET, {
-        payload: Uint8Array.of(enabled ? 1 : 0, 0),
+        payload: Uint8Array.of(enabled ? 1 : 0, sensorDataTy),
         label: enabled ? '开启 sensor 上报' : '关闭 sensor 上报',
         timeoutMs: 5000
       });
@@ -285,7 +285,8 @@ async function onSensorReportToggle() {
     return;
   }
   sensorSetEnabled(enabled);
-  log(`[CALIB] sensor 上报已${enabled ? '开启' : '关闭'}`);
+  const format = SENSOR_DAT_TY_LABELS[sensorDataTy];
+  log(`[CALIB] sensor 上报已${enabled ? `开启（${format}）` : '关闭'}`);
 }
 
 async function applySensorFreq() {

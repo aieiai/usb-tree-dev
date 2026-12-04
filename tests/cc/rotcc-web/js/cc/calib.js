@@ -181,6 +181,8 @@ const SENSOR_PRESSED_COLOR = '#4c9aff';
 const SENSOR_RELEASED_COLOR = '#ff7ab6';
 const SENSOR_TRANSITION_PRESS_COLOR = '#48bb78';
 const SENSOR_TRANSITION_RELEASE_COLOR = '#e53e3e';
+/* 滤波前数据用独立的细线颜色，避免与滤波后的按下/释放配色混淆。 */
+const SENSOR_RAW_COLOR = '#b794f4';
 const SENSOR_ZOOM_MIN_MS = 10;
 /* 纵轴自动缩放时希望保持的网格刻度数量。 */
 const SENSOR_Y_TICKS = 6;
@@ -210,6 +212,9 @@ let sensorChartEdges = [];
 let sensorDrag = null;
 let sensorViewCache = null;
 const sensorValues = new Map();
+/* 一个通知包内按 key 归并记录，保证每个按键每包只产生一个采样。 */
+const sensorPacketValues = new Map();
+const sensorPacketKeys = [];
 
 function updateSensorState(text, className = 'muted') {
   if (text === undefined) {
@@ -230,16 +235,60 @@ function handleCcNotification(msg) {
   }
 
   if (msg.subcmd === CC.NOTIFY_SENSOR) {
-    /* 一帧可携带多条 sensor_data_t，按 6 字节连续排布。 */
+    /* 一帧可携带多条 sensor_data_t，每条 6 字节；dat_ty 区分 val/dist 对比。 */
     const count = Math.floor(msg.payload.length / CC.SENSOR_DATA_LEN);
+    const now = performance.now();
+
+    /* 同一包内按 ki 归并记录，保证一个按键每包只产生一个完整采样。 */
+    sensorPacketKeys.length = 0;
+    sensorPacketValues.clear();
     for (let i = 0; i < count; i++) {
       const offset = i * CC.SENSOR_DATA_LEN;
       const ki = msg.payload[offset];
-      const trg = msg.payload[offset + 1] !== 0;
-      const val = readLe16(msg.payload, offset + 2);
-      const dist = readLe16Signed(msg.payload, offset + 4);
-      sensorValues.set(ki, { val, dist, trg });
-      if (ki === sensorSelectedKey) pushSensorSample(dist, trg, val);
+      const flags = msg.payload[offset + 1];
+      const datTy = (flags >> 1) & 0x03;
+      const trg = (flags & 0x01) !== 0;
+      /* 设备切换格式期间可能还有旧格式的包在途，丢弃不符合的记录。 */
+      if (datTy !== CC.SENSOR_DAT_CMP_DIST) continue;
+      const v1 = readLe16(msg.payload, offset + 2);
+      const v2 = readLe16(msg.payload, offset + 4);
+      let entry = sensorPacketValues.get(ki);
+
+      if (!entry) {
+        entry = { rawVal: null, fltVal: null, rawDist: null, fltDist: null, trg };
+        sensorPacketValues.set(ki, entry);
+        sensorPacketKeys.push(ki);
+      }
+      entry.trg = trg;
+
+      if (datTy === CC.SENSOR_DAT_CMP_VAL) {
+        entry.rawVal = v1;
+        entry.fltVal = v2;
+      } else if (datTy === CC.SENSOR_DAT_CMP_DIST) {
+        entry.rawDist = readLe16Signed(msg.payload, offset + 2);
+        entry.fltDist = readLe16Signed(msg.payload, offset + 4);
+      } else if (datTy === CC.SENSOR_DAT_VAL) {
+        entry.rawVal = v1;
+        entry.fltVal = v1;
+      } else {
+        entry.rawDist = readLe16Signed(msg.payload, offset + 2);
+        entry.fltDist = entry.rawDist;
+      }
+    }
+
+    for (const ki of sensorPacketKeys) {
+      const data = sensorPacketValues.get(ki);
+      const prev = sensorValues.get(ki);
+      if (data.rawVal === null) {
+        data.rawVal = prev ? prev.rawVal : 0;
+        data.fltVal = prev ? prev.fltVal : 0;
+      }
+      if (data.rawDist === null) {
+        data.rawDist = prev ? prev.rawDist : 0;
+        data.fltDist = prev ? prev.fltDist : 0;
+      }
+      sensorValues.set(ki, data);
+      if (ki === sensorSelectedKey) pushSensorSample(data, now);
     }
     sensorPacketCount += count;
     sensorNotifyCount++;
@@ -268,7 +317,7 @@ function toggleCalibKey(index) {
     ? null
     : sensorValues.get(sensorSelectedKey);
   if (current) {
-    pushSensorSample(current.dist, current.trg, current.val);
+    pushSensorSample(current);
   }
   syncCalibSelection();
   updateSensorChartTitle();
@@ -303,14 +352,22 @@ function updateSensorChartTitle() {
     `sensor 曲线 · K${sensorSelectedKey} ${el.root.dataset.label}`;
   const data = sensorValues.get(sensorSelectedKey);
   $sensorChartValue.textContent = data
-    ? `dist ${(data.dist / 1000).toFixed(2)} mm · ` +
-      `${data.trg ? '按下' : '释放'} · val ${data.val}`
+    ? `dist 滤波前 ${(data.rawDist / 1000).toFixed(2)} / ` +
+      `滤波后 ${(data.fltDist / 1000).toFixed(2)} mm · ` +
+      `${data.trg ? '按下' : '释放'}`
     : '等待数据...';
 }
 
-function pushSensorSample(dist, trg, val) {
+function pushSensorSample(data, t = performance.now()) {
   if (sensorPaused) return;
-  sensorHistory.push({ t: performance.now(), dist, trg, val });
+  sensorHistory.push({
+    t,
+    rawVal: data.rawVal,
+    fltVal: data.fltVal,
+    rawDist: data.rawDist,
+    fltDist: data.fltDist,
+    trg: data.trg
+  });
 }
 
 function trimSensorHistory(now) {
@@ -448,9 +505,11 @@ function sensorYDomain(startIdx, endIdx) {
   let min = Infinity;
   let max = -Infinity;
   for (let i = startIdx; i <= endIdx; i++) {
-    const v = sensorHistory[i].dist;
-    if (v < min) min = v;
-    if (v > max) max = v;
+    const sample = sensorHistory[i];
+    for (const v of [sample.rawDist, sample.fltDist]) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
   }
   if (!Number.isFinite(min)) {
     /* 还没有采样时给一个稳定的量程。 */
@@ -499,18 +558,26 @@ function findSensorHover(x, y) {
       edgeBest = edge;
     }
   }
+  const ySpan = cache.yMax - cache.yMin;
+  const yOf = (value) => cache.padT + cache.plotH -
+    ((Math.min(Math.max(value, cache.yMin), cache.yMax) - cache.yMin) / ySpan) * cache.plotH;
+
   if (edgeBest) {
+    const sample = {
+      t: edgeBest.t,
+      rawVal: edgeBest.rawVal,
+      fltVal: edgeBest.fltVal,
+      rawDist: edgeBest.rawDist,
+      fltDist: edgeBest.fltDist,
+      trg: edgeBest.trg
+    };
     return {
       edge: true,
       index: edgeBest.index,
-      sample: {
-        t: edgeBest.t,
-        dist: edgeBest.dist,
-        val: edgeBest.val,
-        trg: edgeBest.trg
-      },
+      sample,
       x: edgeBest.x,
-      y: edgeBest.y
+      y: edgeBest.y,
+      yRaw: yOf(sample.rawDist)
     };
   }
 
@@ -529,14 +596,13 @@ function findSensorHover(x, y) {
   }
   const sample = sensorHistory[best];
   const px = cache.padL + ((sample.t - cache.viewStart) / cache.span) * cache.plotW;
-  const ySpan = cache.yMax - cache.yMin;
   return {
     edge: false,
     index: best,
     sample,
     x: px,
-    y: cache.padT + cache.plotH -
-      ((Math.min(Math.max(sample.dist, cache.yMin), cache.yMax) - cache.yMin) / ySpan) * cache.plotH
+    y: yOf(sample.fltDist),
+    yRaw: yOf(sample.rawDist)
   };
 }
 
@@ -617,6 +683,13 @@ function drawSensorHover(ctx, cache, cssW, cssH) {
   ctx.stroke();
   ctx.setLineDash([]);
 
+  if (Number.isFinite(hover.yRaw)) {
+    ctx.fillStyle = SENSOR_RAW_COLOR;
+    ctx.beginPath();
+    ctx.arc(hover.x, hover.yRaw, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.fillStyle = sample.trg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
   ctx.beginPath();
   ctx.arc(hover.x, hover.y, 3.2, 0, Math.PI * 2);
@@ -626,8 +699,8 @@ function drawSensorHover(ctx, cache, cssW, cssH) {
 
   const lines = [
     `#${hover.index + 1}${hover.edge ? ' 切换点' : ''}  ${formatSensorPointOffset(sample.t - sensorViewEndMs)}`,
-    `dist ${(sample.dist / 1000).toFixed(3)} mm`,
-    `val ${sample.val}`,
+    `滤波后 dist ${(sample.fltDist / 1000).toFixed(3)} mm`,
+    `滤波前 dist ${(sample.rawDist / 1000).toFixed(3)} mm`,
     sample.trg ? '按下' : '释放'
   ];
   if (hover.edge) {
@@ -655,6 +728,86 @@ function drawSensorHover(ctx, cache, cssW, cssH) {
     ctx.fillStyle = i === 0 ? '#e6fffb' : '#a7b4c2';
     ctx.fillText(lines[i], bx + 6, by + 4 + i * 14);
   }
+}
+
+/*
+ * 滤波前 dist 曲线：细线画在滤波后曲线下面，高密度时按时间桶抽稀，
+ * 并用竖线保留桶内尖峰。
+ */
+function drawSensorRawSeries(ctx, opts) {
+  const { startIdx, endIdx, xScale, yOf, padL, viewStart, span, plotW } = opts;
+  const visibleCount = endIdx - startIdx + 1;
+
+  ctx.save();
+  ctx.strokeStyle = SENSOR_RAW_COLOR;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.9;
+
+  if (visibleCount > plotW * 2) {
+    const bucketMs = span / (plotW * 2);
+    const envelope = [];
+    let bucket = -1;
+    let repT = 0;
+    let repM = 0;
+    let haveRep = false;
+    let envLo = Infinity;
+    let envHi = -Infinity;
+    let pathOpen = false;
+
+    const flushRep = () => {
+      if (!haveRep) return;
+      const x = padL + (repT - viewStart) * xScale;
+      const y = yOf(repM);
+      if (pathOpen) {
+        ctx.lineTo(x, y);
+      } else {
+        ctx.moveTo(x, y);
+        pathOpen = true;
+      }
+      envelope.push({ x, lo: envLo, hi: envHi });
+      haveRep = false;
+    };
+
+    ctx.beginPath();
+    for (let i = startIdx; i <= endIdx; i++) {
+      const sample = sensorHistory[i];
+      const b = Math.floor(sample.t / bucketMs);
+      if (b !== bucket) {
+        flushRep();
+        bucket = b;
+        envLo = Infinity;
+        envHi = -Infinity;
+      }
+      const m = sample.rawDist;
+      if (m < envLo) envLo = m;
+      if (m > envHi) envHi = m;
+      repT = sample.t;
+      repM = m;
+      haveRep = true;
+    }
+    flushRep();
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath();
+    for (const item of envelope) {
+      if (item.hi > item.lo) {
+        ctx.moveTo(item.x, yOf(item.hi));
+        ctx.lineTo(item.x, yOf(item.lo));
+      }
+    }
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(padL + (sensorHistory[startIdx].t - viewStart) * xScale,
+      yOf(sensorHistory[startIdx].rawDist));
+    for (let i = startIdx + 1; i <= endIdx; i++) {
+      const sample = sensorHistory[i];
+      ctx.lineTo(padL + (sample.t - viewStart) * xScale, yOf(sample.rawDist));
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /* 选中按键后绘制可见窗口内的 dist 曲线；暂停后支持滚轮缩放、拖动平移、悬停查看点位。 */
@@ -793,6 +946,9 @@ function drawSensorChart() {
       (Math.min(Math.max(d, domain.min), domain.max) - domain.min) * yScale;
     const visibleCount = endIdx - startIdx + 1;
 
+    /* 先画滤波前细线，滤波后曲线覆盖在上面。 */
+    drawSensorRawSeries(ctx, { startIdx, endIdx, xScale, yOf, padL, viewStart, span, plotW });
+
     ctx.lineWidth = 1;
 
     if (visibleCount > plotW * 2) {
@@ -809,7 +965,7 @@ function drawSensorChart() {
       let repTrg = false;
       let haveRep = false;
       let prevT = sensorHistory[startIdx].t;
-      let prevD = sensorHistory[startIdx].dist;
+      let prevD = sensorHistory[startIdx].fltDist;
       let prevTrg = sensorHistory[startIdx].trg;
       let px = 0;
       let py = 0;
@@ -863,23 +1019,25 @@ function drawSensorChart() {
 
         if (sample.trg !== prevTrg) {
           edgeT = (prevT + sample.t) / 2;
-          edgeD = (prevD + sample.dist) / 2;
+          edgeD = (prevD + sample.fltDist) / 2;
           edgeTrg = sample.trg;
-          edgeVal = sample.val;
+          edgeVal = sample.fltVal;
           edgeIdx = i;
           hasEdge = true;
           transitions.push({
             x: padL + (edgeT - viewStart) * xScale,
             y: yOf(edgeD),
             t: edgeT,
-            dist: edgeD,
-            val: edgeVal,
+            rawVal: sample.rawVal,
+            fltVal: edgeVal,
+            rawDist: sample.rawDist,
+            fltDist: edgeD,
             trg: edgeTrg,
             index: edgeIdx
           });
         }
         prevT = sample.t;
-        prevD = sample.dist;
+        prevD = sample.fltDist;
         prevTrg = sample.trg;
 
         if (hasEdge) {
@@ -888,7 +1046,7 @@ function drawSensorChart() {
           repTrg = edgeTrg;
         } else {
           repT = sample.t;
-          repD = sample.dist;
+          repD = sample.fltDist;
           repTrg = sample.trg;
         }
         haveRep = true;
@@ -911,7 +1069,7 @@ function drawSensorChart() {
       /* 低密度：每个采样点都画，状态切换在中点分段并打点。 */
       const edges = [];
       let px = padL + (sensorHistory[startIdx].t - viewStart) * xScale;
-      let py = yOf(sensorHistory[startIdx].dist);
+      let py = yOf(sensorHistory[startIdx].fltDist);
       let pTrg = sensorHistory[startIdx].trg;
 
       ctx.strokeStyle = pTrg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
@@ -921,7 +1079,7 @@ function drawSensorChart() {
       for (let i = startIdx + 1; i <= endIdx; i++) {
         const sample = sensorHistory[i];
         const x = padL + (sample.t - viewStart) * xScale;
-        const y = yOf(sample.dist);
+        const y = yOf(sample.fltDist);
 
         if (sample.trg === pTrg) {
           ctx.lineTo(x, y);
@@ -934,8 +1092,10 @@ function drawSensorChart() {
             x: mx,
             y: my,
             t: (prevSample.t + sample.t) / 2,
-            dist: (prevSample.dist + sample.dist) / 2,
-            val: sample.val,
+            rawVal: sample.rawVal,
+            fltVal: sample.fltVal,
+            rawDist: sample.rawDist,
+            fltDist: (prevSample.fltDist + sample.fltDist) / 2,
             trg: sample.trg,
             index: i
           });
@@ -970,7 +1130,7 @@ function drawSensorChart() {
           continue;
         }
         lastDotX = x;
-        const y = yOf(sample.dist);
+        const y = yOf(sample.fltDist);
         ctx.fillStyle = sample.trg ? SENSOR_PRESSED_COLOR : SENSOR_RELEASED_COLOR;
         ctx.beginPath();
         ctx.arc(x, y, 1.6, 0, Math.PI * 2);
@@ -993,8 +1153,9 @@ function drawSensorChart() {
   const legend = [
     ['● 释放事件', SENSOR_TRANSITION_RELEASE_COLOR],
     ['● 按下事件', SENSOR_TRANSITION_PRESS_COLOR],
-    ['■ 释放', SENSOR_RELEASED_COLOR],
-    ['■ 按下', SENSOR_PRESSED_COLOR]
+    ['■ 释放(滤波后)', SENSOR_RELEASED_COLOR],
+    ['■ 按下(滤波后)', SENSOR_PRESSED_COLOR],
+    ['— 滤波前', SENSOR_RAW_COLOR]
   ];
   for (const [text, color] of legend) {
     ctx.fillStyle = color;
@@ -1050,11 +1211,11 @@ function renderSensorValues() {
       el.root.classList.remove('pressed');
       continue;
     }
-    el.value.textContent = (data.dist / 1000).toFixed(2);
+    el.value.textContent = (data.fltDist / 1000).toFixed(2);
     el.value.classList.add('set');
     el.root.classList.toggle('pressed', data.trg);
     el.root.title = `${label} · 索引 ${index} · ${data.trg ? '按下' : '释放'} · ` +
-      `val=${data.val} · dist=${data.dist} um`;
+      `dist ${data.rawDist}→${data.fltDist} um`;
   }
   updateSensorState();
   updateSensorChartTitle();
@@ -1126,7 +1287,7 @@ async function writeSensorReport() {
   try {
     await sysCall(client =>
       client.statusRequest(CC.CMD_CALIB, CC.CALIB_SENSOR_RPT_SET, {
-        payload: Uint8Array.of(enabled ? 1 : 0, 0),
+        payload: Uint8Array.of(enabled ? 1 : 0, CC.SENSOR_DAT_CMP_DIST),
         label: enabled ? '开启 sensor 上报' : '关闭 sensor 上报',
         timeoutMs: 5000
       })

@@ -51,6 +51,20 @@ uint16_t keymag_du2pt(uint8_t ki, float dist_um)
 }
 
 /**
+ * @brief: Same conversion as _keymag_pt2du_lmt(), for values that are not the
+ *         current event value (for example the unfiltered sensor sample).
+ */
+float keymag_pt2du_lmt(uint8_t ki, uint16_t point)
+{
+    keymag_t *p_mag = &g_keymag[ki];
+    keyattr_t *p_attr = &g_obkp.attr[ki];
+    const keyaxis_para_t *p_axis = &g_keyaxis_para[p_attr->axis.ty];
+    float dst = p_axis->t2h_dst - (p_mag->k / ((float)point - p_mag->b));
+
+    return (dst > (KAXIS_STROKE_MAX * 1.1f)) ? -0.2f : dst;
+}
+
+/**
  * @brief:  Update the coefficient that calculates the distance between key.
  * @param:  The index of the key.
  * @return: None

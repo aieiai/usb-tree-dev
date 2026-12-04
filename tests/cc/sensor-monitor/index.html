@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 <title>Sensor Monitor</title>
-  <link rel="stylesheet" href="./css/app.css?v=2">
+  <link rel="stylesheet" href="./css/app.css?v=4">
 </head>
 <body>
 <header>
@@ -66,11 +66,15 @@
       <span id="sensorChartValue" class="muted">选择按键查看 dist</span>
     </div>
     <div class="sensor-toolbar">
-      <label for="selSensorMetric">曲线</label>
-      <select id="selSensorMetric" disabled>
-        <option value="dist">行程 dist (mm)</option>
-        <option value="val">原始值 val</option>
+      <label for="selSensorMetric">格式</label>
+      <select id="selSensorMetric">
+        <option value="3">行程 dist 对比</option>
+        <option value="2">传感器值 val 对比</option>
+        <option value="1">行程 dist</option>
+        <option value="0">传感器值 val</option>
       </select>
+      <label class="check"><input id="chkSensorShowRaw" type="checkbox" checked> 滤波前</label>
+      <label class="check"><input id="chkSensorShowFiltered" type="checkbox" checked> 滤波后</label>
       <label class="check"><input id="chkSensorExtrema" type="checkbox" checked> 极值线</label>
       <button id="btnSensorPause" class="secondary" disabled>暂停</button>
       <button id="btnSensorZoomOut" class="secondary" disabled>缩小</button>
@@ -99,10 +103,10 @@
 </main>
 
 <script src="./js/rotgen.js?v=1"></script>
-<script src="./js/rotcc.js?v=2"></script>
+<script src="./js/rotcc.js?v=3"></script>
 <script src="./js/client.js?v=1"></script>
 <script src="./js/xlsx.js?v=1"></script>
-<script src="./js/chart.js?v=2"></script>
-<script src="./js/app.js?v=3"></script>
+<script src="./js/chart.js?v=11"></script>
+<script src="./js/app.js?v=4"></script>
 </body>
 </html>

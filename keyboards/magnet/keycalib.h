@@ -30,6 +30,7 @@ typedef struct {
     uint8_t sta;
     volatile uint8_t  busy;     /* 1: 校准或 sensor 上报至少有一个开启 */
     volatile uint8_t  rpt_en;   /* sensor data upload switch */
+    volatile uint8_t  rpt_ty;   /* sensor_data_t.dat_ty: which format to upload */
     volatile uint16_t rpt_freq; /* unit: Hz */
     volatile uint16_t rpt_div;  /* frames per report: ceil(8000 / rpt_freq) */
     volatile uint16_t rpt_cnt;  /* frame counter inside the current period */
@@ -43,7 +44,7 @@ rotsta_t keycal_init(void);
 rotsta_t keycal_set_status(uint8_t sta);
 
 /* Sensor data upload, independent of the manual calibration session. */
-rotsta_t keycal_sensor_report_set(uint8_t en);
+rotsta_t keycal_sensor_report_set(uint8_t en, uint8_t data_ty);
 rotsta_t keycal_sensor_freq_set(uint16_t freq);
 
 /* Core thread copies one data frame per key and notifies the calibration task. */

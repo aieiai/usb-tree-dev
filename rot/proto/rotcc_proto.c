@@ -999,8 +999,8 @@ static void _handle_calib_sensor_rpt_set(const rotcc_msg_t *msg)
         return;
     }
 
-    state = keycal_sensor_report_set(msg->payload[0]);
-    hal_dt_printf(TAG "sensor report set %u, result=0x%08x\r\n", (unsigned)msg->payload[0], (unsigned)state);
+    state = keycal_sensor_report_set(msg->payload[0], msg->payload[1]);
+    hal_dt_printf(TAG "sensor report set en=%u ty=%u, result=0x%08x\r\n", (unsigned)msg->payload[0], (unsigned)msg->payload[1], (unsigned)state);
     _reply_status(msg, state);
 }
 

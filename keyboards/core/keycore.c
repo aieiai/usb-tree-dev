@@ -15,7 +15,7 @@
 #include "keycalib.h"
 #include "keymagnet.h"
 #include "keymonitor.h"
-#include "keyaf.h"
+#include "keyflt.h"
 #include "keyref.h"
 #include "keysnap.h"
 #include "keyrpt.h"
@@ -66,7 +66,7 @@ typedef struct {
     uint8_t  dirty_csm :1;
     uint8_t  dirty_sys :1;
     uint8_t  is_mon :1;
-    uint8_t  is_filter :1;
+    uint8_t  is_flt :1;
     uint8_t  cal_susp :1;
 } __attribute__((aligned(4))) keycore_t;
 
@@ -444,7 +444,7 @@ static void core_thread_entry(ULONG id)
 
         now = hpm_csr_get_core_mcycle();
         // 帧间隔远小于 2^32 cycle，用 32 位除法，避免软件实现的 __udivdi3
-        p_core->ntf_time = (now - g_keycore.ntf_tick);// / core_freq_mhz;
+        p_core->ntf_time = (uint32_t)(now - g_keycore.ntf_tick);// / core_freq_mhz;
 
         /* 与 ISR 竞争，取出上一次处理之后累积的帧数 */
         {
@@ -468,7 +468,13 @@ static void core_thread_entry(ULONG id)
             p_mag  = &g_keymag[ki];
             p_attr = &g_obkp.attr[ki];
             p_axis = p_evt->axis_para;
-            cur_v  = GET_ADC_VALUE(p_core->frame, p_map->ks_list[ki]);
+
+            p_evt->raw   = cur_v = GET_ADC_VALUE(p_core->frame, p_map->ks_list[ki]);
+            p_evt->valp  = p_evt->val;
+            p_evt->valdp = p_evt->vald;
+            p_evt->val   = p_core->is_flt ? keyflt_update(ki, cur_v) : cur_v;
+            p_evt->vald  = p_evt->val - p_evt->valp;
+            p_buf[ki]    = p_evt->val;
 
             #if KI_EN
                 keycore_find_ki(i, p_buf[ki]);
@@ -476,16 +482,7 @@ static void core_thread_entry(ULONG id)
                 keycore_find_ks(ki, i, p_buf[ki]);
             #endif
 
-            p_evt->valp  = p_evt->val;
-            p_evt->valdp = p_evt->vald;
-
-
-            p_evt->val= p_buf[ki] = p_core->is_filter ? keyaf_update(ki, cur_v, p_evt->val) : cur_v;
-
             keymonitor_lmt(ki, p_evt->val, p_evt->valp);
-
-            p_evt->vald  = p_evt->val - p_evt->valp;
-
             _keymag_pt2du_lmt(p_evt, p_mag, p_axis);
             _keyevt_md_detect(p_evt);
             _keyevt_pos_detect(p_evt, p_axis);
@@ -557,6 +554,7 @@ rotsta_t keycore_init(void)
     keyrpt_kbd_mode_set(keyprop_is_6kro() == false);
 
     keymouse_init();
+    p_core->is_flt  = 1;
     p_core->usb_gen = hal_kbd_usb_generation();
 
     keyhid_init();
