@@ -400,13 +400,13 @@ function sensorUpdateRecordState() {
     $sensorRecordState.className = 'muted';
     return;
   }
-  const spanS = ((sensorRecordSamples[count - 1].t - sensorRecordSamples[0].t) / 1000).toFixed(2);
+  const spanMs = Math.round(sensorRecordSamples[count - 1].t - sensorRecordSamples[0].t);
   const keyText = `K${sensorRecordKey}`;
   if (sensorRecording) {
-    $sensorRecordState.textContent = `录制中 ${keyText} · ${count} 条 · ${spanS} s`;
+    $sensorRecordState.textContent = `录制中 ${keyText} · ${count} 条 · ${spanMs} ms`;
     $sensorRecordState.className = 'rec';
   } else {
-    $sensorRecordState.textContent = `已录制 ${keyText} · ${count} 条 · ${spanS} s`;
+    $sensorRecordState.textContent = `已录制 ${keyText} · ${count} 条 · ${spanMs} ms`;
     $sensorRecordState.className = 'muted';
   }
 }
@@ -477,15 +477,15 @@ function sensorExportExcel() {
   const isCmp = (dataTy === CC.SENSOR_DAT_CMP_VAL) || (dataTy === CC.SENSOR_DAT_CMP_DIST);
   const base = source[0].t;
   const rows = new Array(source.length);
-  const headers = ['时间(s)'];
+  const headers = ['时间(ms)'];
   const widths = [14];
 
   if (isCmp) {
-    headers.push(isVal ? 'val(滤波前)' : 'dist(滤波前,um)',
-                 isVal ? 'val(滤波后)' : 'dist(滤波后,um)');
+    headers.push(isVal ? 'val(raw)' : 'dist(raw,um)',
+                 isVal ? 'val(flt)' : 'dist(flt,um)');
     widths.push(16, 16);
     if (!isVal) {
-      headers.push('dist(滤波后,mm)');
+      headers.push('dist(flt,mm)');
       widths.push(16);
     }
   } else {
@@ -501,7 +501,7 @@ function sensorExportExcel() {
 
   for (let i = 0; i < source.length; i++) {
     const sample = source[i];
-    const row = [Number(((sample.t - base) / 1000).toFixed(6))];
+    const row = [Number((sample.t - base).toFixed(3))];
     if (isCmp) {
       if (isVal) {
         row.push(sample.rawVal, sample.fltVal);
@@ -567,21 +567,19 @@ function drawChartMessage(ctx, width, height, text) {
 }
 
 function formatSensorSpan(ms) {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`;
+  return `${Math.round(ms)} ms`;
 }
 
 function formatSensorOffset(ms) {
   const abs = Math.abs(ms);
-  if (abs >= 1000) return `${(ms / 1000).toFixed(2)} s`;
-  if (abs >= 10) return `${Math.round(ms)} ms`;
+  if (abs >= 100) return `${Math.round(ms)} ms`;
+  if (abs >= 10) return `${ms.toFixed(1)} ms`;
   return `${ms.toFixed(2)} ms`;
 }
 
 /* 点位提示需要看到 0.125ms 级的采样间隔。 */
 function formatSensorPointOffset(ms) {
-  return Math.abs(ms) >= 1000
-    ? `${(ms / 1000).toFixed(3)} s`
-    : `${ms.toFixed(3)} ms`;
+  return `${ms.toFixed(3)} ms`;
 }
 
 function sensorUpdateControls() {

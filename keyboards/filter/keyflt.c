@@ -26,7 +26,7 @@
 #include "kbd_config.h"
 
 #define KEY_FLT_ALPHA_Q8        (256)
-#define KEY_FLT_STATIC_SHIFT    (6)      /* static smoothing, alpha = 1/64 */
+#define KEY_FLT_STATIC_SHIFT    (6)      /* static smoothing, alpha = 1 / ( 1 << KEY_FLT_STATIC_SHIFT ). */
 #define KEY_FLT_DYN_TH          (450)    /* adaptive follow threshold */
 #define KEY_FLT_RAMP            (200)    /* Adaptive ramp width, alpha */
 #define KEY_FLT_HOLD_CNT        (24)     /* Dynamically hold the number of samples, 3ms at 8kHz */

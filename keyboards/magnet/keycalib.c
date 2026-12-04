@@ -258,17 +258,15 @@ static void _sensor_report(void)
         uint8_t flags = EVT_IS_HD(p_evt->trg) ? 0x01 : 0x00;
         uint16_t raw_val = p_evt->raw;
         uint16_t flt_val = p_evt->val;
-        uint16_t v1 = 0U;
-        uint16_t v2 = 0U;
+        uint16_t v1 = 0;
+        uint16_t v2 = 0;
 
         switch (data_ty) {
             case ROTCC_SENSOR_DAT_VAL:
                 v1 = flt_val;
-                v2 = 0;
                 break;
             case ROTCC_SENSOR_DAT_DIST:
                 v1 = (uint16_t)_sensor_um(p_evt->dst);
-                v2 = 0;
                 break;
             case ROTCC_SENSOR_DAT_CMP_VAL:
                 v1 = raw_val;
