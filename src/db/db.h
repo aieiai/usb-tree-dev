@@ -47,6 +47,7 @@ rotsta_t db_init(void);
 rotsta_t db_register(db_item_ty type, void *buf, uint32_t buf_size);
 rotsta_t db_register_kbd(void);
 rotsta_t db_update(db_item_ty type, db_save_ty save_type);
+rotsta_t db_update_sync(db_item_ty type, uint32_t timeout_ms);
 
 
 

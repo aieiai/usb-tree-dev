@@ -35,6 +35,4 @@ int hal_cc_register_callbacks(const hal_cc_rx_cb_t rx_cb,
  */
 int hal_cc_send(const void *data, uint32_t len);
 
-bool hal_cc_is_busy(void);
-
 #endif

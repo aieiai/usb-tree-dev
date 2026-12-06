@@ -18,6 +18,7 @@ let axisKeyEls = new Map();
 let axisTab = AXIS_TABS[0];
 let axisWriting = false;
 let axisWritePending = false;
+let axisReadTimer = 0;
 const axisSelected = new Set();
 const axisValues = new Map();
 
@@ -103,6 +104,7 @@ function toggleAxisKey(index) {
       !kcBusy && axisReady()) {
     readAxisSupportList();
   }
+  scheduleAxisTypeRead();
 }
 
 function selectAllAxisKeys() {
@@ -111,13 +113,31 @@ function selectAllAxisKeys() {
   for (const index of axisKeyEls.keys()) axisSelected.add(index);
   syncAxisSelection();
   setAxisState(`已选择 ${axisSelected.size} 个键位`);
+  scheduleAxisTypeRead();
 }
 
 function clearAxisSelection() {
   if (kcBusy || sysBusy || isFirmwareActive()) return;
+  if (axisReadTimer) {
+    clearTimeout(axisReadTimer);
+    axisReadTimer = 0;
+  }
   axisSelected.clear();
   syncAxisSelection();
   setAxisState('请选择要设置轴体的按键。');
+}
+
+/* 选择变化后稍等再读，避免连续点选时反复占用 CC 通道。 */
+function scheduleAxisTypeRead() {
+  if (axisReadTimer) {
+    clearTimeout(axisReadTimer);
+    axisReadTimer = 0;
+  }
+  if (axisSelected.size === 0) return;
+  axisReadTimer = setTimeout(() => {
+    axisReadTimer = 0;
+    if (axisSelected.size > 0 && axisReady()) readAxisTypes();
+  }, 250);
 }
 
 async function fetchAxisSupport(client) {
@@ -154,6 +174,7 @@ async function readAxisSupportList() {
   } finally {
     kcBusy = false;
     refreshControls();
+    if (axisSelected.size > 0) scheduleAxisTypeRead();
   }
 }
 

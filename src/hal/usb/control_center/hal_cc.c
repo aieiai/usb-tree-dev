@@ -3,7 +3,6 @@
 #include "../../hal_usb.h"
 #include "../descriptor/hid_descriptor.h"
 
-#include "hpm_interrupt.h"
 #include "usbd_core.h"
 #include "usbd_hid.h"
 
@@ -24,7 +23,6 @@ typedef struct {
 
 static hal_cc_callbacks_t use_cb = { NULL };
 
-static volatile bool s_tx_busy;
 static uint8_t s_busid;
 static bool s_initialized;
 
@@ -48,7 +46,6 @@ static void ep_in_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
     (void)busid;
     (void)ep;
 
-    s_tx_busy = false;
     if (use_cb.tx_complete != NULL) {
         use_cb.tx_complete(rotsta_success, (uint16_t)nbytes, use_cb.ctx);
     }
@@ -69,22 +66,14 @@ static void ep_out_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
 
 static void hal_cc_configured(uint8_t busid)
 {
-    s_tx_busy = false;
     (void)usbd_ep_start_read(busid, INTF_CC_EPO, s_rx_buf, sizeof(s_rx_buf));
     if (use_cb.config != NULL) {
         use_cb.config(use_cb.ctx);
     }
 }
 
-bool hal_cc_is_busy(void)
-{
-    return s_tx_busy;
-}
-
 int hal_cc_send(const void *data, uint32_t len)
 {
-    uint32_t irq_state;
-
     if ((data == NULL) || (len == 0U) || (len > INTF_CC_EP_SIZE)) {
         return rotsta_hal_cc_arg;
     }
@@ -92,17 +81,8 @@ int hal_cc_send(const void *data, uint32_t len)
         return rotsta_hal_cc_not_ready;
     }
 
-    irq_state = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    if (s_tx_busy) {
-        restore_global_irq(irq_state);
-        return rotsta_hal_cc_busy;
-    }
-    s_tx_busy = true;
-    restore_global_irq(irq_state);
-
     if (usbd_ep_start_write(s_busid, INTF_CC_EPI, data, len) < 0) {
-        s_tx_busy = false;
-        return rotsta_hal_cc_start;
+        return rotsta_hal_cc_busy;
     }
     return rotsta_success;
 }
@@ -112,14 +92,11 @@ int hal_cc_register_callbacks(const hal_cc_rx_cb_t rx_cb,
     const hal_cc_config_cb_t configured_cb, 
     void *ctx)
 {
-    uint32_t irq_state = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-
     use_cb.ctx = ctx;
     use_cb.rx = rx_cb;
     use_cb.tx_complete = tx_complete_cb;
     use_cb.config = configured_cb;
 
-    restore_global_irq(irq_state);
     return rotsta_success;
 }
 

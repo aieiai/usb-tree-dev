@@ -10,8 +10,10 @@
 #include "keyrpt.h"
 #include "db.h"
 
-#include "tx_api.h"
-#include "tx_config.h"
+#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
+#include "os_config.h"
 
 #include <string.h>
 
@@ -62,13 +64,10 @@ oba_t g_oba;
 /* 每个物理键当前正在执行的高级键类型，仅高级键线程访问 */
 static uint8_t s_slot_ty[KBD_KEY_MAX];
 
-static TX_QUEUE s_evt_queue;
-static TX_QUEUE s_act_queue;
-static ULONG s_evt_buf[KADV_EVT_Q_LEN * 2U];
-static ULONG s_act_buf[KADV_ACT_Q_LEN * 2U];
+static QueueHandle_t s_evt_queue;
+static QueueHandle_t s_act_queue;
 
-static TX_THREAD s_adv_thread;
-static uint8_t s_adv_stack[ADV_THREAD_STACK] __attribute__((aligned(8U)));
+static TaskHandle_t s_adv_thread;
 
 /* s_gen 由 core 线程递增，高级键线程同步后使用；s_resync/s_fault 为跨线程标志 */
 static volatile uint8_t s_gen;
@@ -84,8 +83,8 @@ static kadv_out_t s_out[KADV_OUT_MAX];
 static uint8_t s_out_cnt;
 
 _Static_assert((sizeof(oba_t) & 3U) == 0U, "oba_t size must be 4-byte aligned");
-_Static_assert(sizeof(kadv_evt_t) == (2U * sizeof(ULONG)), "kadv_evt_t must be two ULONGs");
-_Static_assert(sizeof(kadv_act_t) == (2U * sizeof(ULONG)), "kadv_act_t must be two ULONGs");
+_Static_assert(sizeof(kadv_evt_t) == (2U * sizeof(uint32_t)), "kadv_evt_t must be two 32-bit words");
+_Static_assert(sizeof(kadv_act_t) == (2U * sizeof(uint32_t)), "kadv_act_t must be two 32-bit words");
 
 static bool _oba_valid(void)
 {
@@ -304,7 +303,7 @@ uint8_t keyadv_apply_actions(void)
     }
     s_act_pending = 0U;
 
-    while (tx_queue_receive(&s_act_queue, &act, TX_NO_WAIT) == TX_SUCCESS) {
+    while (xQueueReceive(s_act_queue, &act, 0) == pdPASS) {
         rotkc_t kc = { .code = act.code };
 
         if (act.gen != s_gen) {
@@ -356,7 +355,7 @@ static uint8_t _evt_post(uint8_t ty, uint8_t act, uint8_t ki, const rotkc_t *pkc
     evt.ki = ki;
     evt.gen = s_gen;
 
-    if (tx_queue_send(&s_evt_queue, &evt, TX_NO_WAIT) != TX_SUCCESS) {
+    if (xQueueSend(s_evt_queue, &evt, 0) != pdPASS) {
         /* 队列异常：整体复位，丢弃本次事件 */
         return keyadv_reset();
     }
@@ -390,7 +389,7 @@ void keyadv_action_down(const rotkc_t *pkc)
 {
     kadv_act_t act = { .code = pkc->code, .act = KADV_ACT_DOWN, .gen = s_worker_gen };
 
-    if (tx_queue_send(&s_act_queue, &act, TX_NO_WAIT) != TX_SUCCESS) {
+    if (xQueueSend(s_act_queue, &act, 0) != pdPASS) {
         s_fault = 1U;
     }
     else {
@@ -402,7 +401,7 @@ void keyadv_action_up(const rotkc_t *pkc)
 {
     kadv_act_t act = { .code = pkc->code, .act = KADV_ACT_UP, .gen = s_worker_gen };
 
-    if (tx_queue_send(&s_act_queue, &act, TX_NO_WAIT) != TX_SUCCESS) {
+    if (xQueueSend(s_act_queue, &act, 0) != pdPASS) {
         s_fault = 1U;
     }
     else {
@@ -498,18 +497,18 @@ void keyadv_worker_step(uint32_t wait_ticks)
 {
     kadv_evt_t evt;
     uint32_t now;
-    UINT status;
+    BaseType_t status;
 
     /* 等待按键事件；超时用于推进 MT 的按住/单击定时 */
-    status = tx_queue_receive(&s_evt_queue, &evt, wait_ticks);
-    now = (uint32_t)tx_time_get();
+    status = xQueueReceive(s_evt_queue, &evt, wait_ticks);
+    now = (uint32_t)xTaskGetTickCount();
 
     _worker_sync();
-    if (status == TX_SUCCESS) {
+    if (status == pdPASS) {
         _worker_evt(&evt, now);
     }
 
-    while (tx_queue_receive(&s_evt_queue, &evt, TX_NO_WAIT) == TX_SUCCESS) {
+    while (xQueueReceive(s_evt_queue, &evt, 0) == pdPASS) {
         _worker_sync();
         _worker_evt(&evt, now);
     }
@@ -517,9 +516,9 @@ void keyadv_worker_step(uint32_t wait_ticks)
     keyadv_mt_process(now);
 }
 
-static void _adv_thread_entry(ULONG id)
+static void _adv_thread_entry(void *arg)
 {
-    (void)id;
+    (void)arg;
 
     for (;;) {
         keyadv_worker_step(1U);
@@ -542,16 +541,15 @@ rotsta_t keyadv_init(void)
     keyadv_socd_clear();
     keyadv_socd_reload();
 
-    if (tx_queue_create(&s_evt_queue, "adv_evt", 2U, s_evt_buf, sizeof(s_evt_buf)) != TX_SUCCESS) {
+    s_evt_queue = xQueueCreate(KADV_EVT_Q_LEN, sizeof(kadv_evt_t));
+    if (s_evt_queue == NULL) {
         return rotsta_fail;
     }
-    if (tx_queue_create(&s_act_queue, "adv_act", 2U, s_act_buf, sizeof(s_act_buf)) != TX_SUCCESS) {
+    s_act_queue = xQueueCreate(KADV_ACT_Q_LEN, sizeof(kadv_act_t));
+    if (s_act_queue == NULL) {
         return rotsta_fail;
     }
-    if (tx_thread_create(&s_adv_thread, "adv_thread", _adv_thread_entry, 0U,
-                         s_adv_stack, sizeof(s_adv_stack),
-                         ADV_THREAD_PRIORITY, ADV_THREAD_PRIORITY,
-                         TX_NO_TIME_SLICE, TX_AUTO_START) != TX_SUCCESS) {
+    if (xTaskCreate(_adv_thread_entry, "adv_thread", THREAD_STACK_ADV / sizeof(StackType_t), NULL, THREAD_PRIORITY_ADV, &s_adv_thread) != pdPASS) {
         return rotsta_fail;
     }
 

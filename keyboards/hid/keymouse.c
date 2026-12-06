@@ -4,7 +4,7 @@
 #include "keymouse.h"
 #include "keyrpt.h"
 
-#include "usb/diagnostic_tracking/hal_dt.h"
+#include "rotdt.h"
 
 #include <string.h>
 
@@ -69,7 +69,7 @@ static bool _btn_apply(uint8_t mask, bool press)
             }
         }
         else if (p_ms->btn_cnt[i] == 0U) {
-            hal_dt_printf(TAG "release underflow btn=%u\r\n", (unsigned)i);
+            rotdt_printf(TAG "release underflow btn=%u\r\n", (unsigned)i);
         }
         else {
             p_ms->btn_cnt[i]--;
@@ -234,7 +234,7 @@ void keymouse_press(uint8_t ki, const rotkc_t *kc)
     if (sy == MS_BTN) {
         mask = (uint8_t)kc->ms.co;
         if (mask == 0U) {
-            hal_dt_printf(TAG "press invalid btn=0 ki=%u\r\n", (unsigned)ki);
+            rotdt_printf(TAG "press invalid btn=0 ki=%u\r\n", (unsigned)ki);
             return;
         }
         if (_btn_apply(mask, true)) {
@@ -255,7 +255,7 @@ void keymouse_press(uint8_t ki, const rotkc_t *kc)
         return;
     }
 
-    hal_dt_printf(TAG "press invalid sy=%u ki=%u\r\n", (unsigned)sy, (unsigned)ki);
+    rotdt_printf(TAG "press invalid sy=%u ki=%u\r\n", (unsigned)sy, (unsigned)ki);
 }
 
 void keymouse_release(uint8_t ki, const rotkc_t *kc)
@@ -268,7 +268,7 @@ void keymouse_release(uint8_t ki, const rotkc_t *kc)
     if (sy == MS_BTN) {
         mask = (uint8_t)kc->ms.co;
         if (mask == 0U) {
-            hal_dt_printf(TAG "release invalid btn=0 ki=%u\r\n", (unsigned)ki);
+            rotdt_printf(TAG "release invalid btn=0 ki=%u\r\n", (unsigned)ki);
             return;
         }
         if (_btn_apply(mask, false)) {
@@ -280,7 +280,7 @@ void keymouse_release(uint8_t ki, const rotkc_t *kc)
     idx = _ch_index(sy);
     if (idx >= 0) {
         if (p_ms->ch[idx].cnt == 0U) {
-            hal_dt_printf(TAG "release underflow ch=%d ki=%u\r\n", (int)idx, (unsigned)ki);
+            rotdt_printf(TAG "release underflow ch=%d ki=%u\r\n", (int)idx, (unsigned)ki);
             return;
         }
         p_ms->ch[idx].cnt--;
@@ -291,7 +291,7 @@ void keymouse_release(uint8_t ki, const rotkc_t *kc)
         return;
     }
 
-    hal_dt_printf(TAG "release invalid sy=%u ki=%u\r\n", (unsigned)sy, (unsigned)ki);
+    rotdt_printf(TAG "release invalid sy=%u ki=%u\r\n", (unsigned)sy, (unsigned)ki);
 }
 
 bool keymouse_process(void)
@@ -372,7 +372,7 @@ void keymouse_tx_result(int result)
         p_ms->fail_cnt++;
     }
     if (p_ms->fail_cnt >= 3U) {
-        hal_dt_printf(TAG "send failed: %d\r\n", result);
+        rotdt_printf(TAG "send failed: %d\r\n", result);
         p_ms->fail_cnt = 0U;
     }
 }

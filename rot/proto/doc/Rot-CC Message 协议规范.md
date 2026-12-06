@@ -276,11 +276,11 @@
 |0x04|0x03|0x0000||设置自校准 `auto_calib_t`|
 |0x04|0x03|0x0000|0\-3 byte|0x00: succeed|
 
-### 上传sensor数据
+### 设置上传sensor数据
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x04|0x04|0x0000|0\-1 byte|```C++<br>typedef struct {<br>    // 0：关闭sensor数据； 1：打开sensor数据<br>    uint8_t en;<br>    uint8_t data_ty;<br>} sensor_data_rpt_t;<br>```|
+|0x04|0x04|0x0000|0\-1 byte|```C++<br>typedef struct {<br>    uint8_t en; // 0：关闭sensor数据； 1：打开sensor数据<br>    uint8_t ty; // 上报数据类型<br>} sensor_data_rpt_t;<br>```|
 |0x04|0x04|0x0000|0\-3 byte|0x00: succeed，Note: 打开后设备会以固定周期上报，详细见|
 
 ### 设置sensor数据上传频率
@@ -308,15 +308,33 @@
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x05|0x01|0x0000|0\-MAX byte<br>|```C++<br>typedef struct {<br>    uint8_t  ki;<br>    uint8_t trg_sta:1; //触发状态，1：按下，0：释放<br>    uint8_t dat_ty:2;<br>    uint8_t rsv:5;<br>    union {<br>        uint32_t buf;<br>        struct {<br>            uint16_t v1;<br>            uint16_t v2;<br>        } cmp_val;<br>        union {<br>            int16_t d1<br>            int16_t d2;<br>        } cmp_dist; // um<br>        union {<br>            uint16_t val;<br>            int16_t dist; // um<br>        } sensor_dat;<br>    };<br>} __attribute__((packed)) sensor_data_t;<br>```<br>//每周期会上传 : pack\_num = payload MAX byte / sizeof\(sensor\_data\_t\) 包输出，一包装不下的话，下一包会继续上传剩余的数据，直到传完<br>sensor\_data\_t data\[pack\_num\];|
+|0x05|0x01|0x0000|0\-MAX byte<br>|```C++<br>typedef struct {<br>    uint8_t ki; // id<br>    uint8_t trg_sta:1; //触发状态，1：按下，0：释放<br>    uint8_t dat_ty:2;<br>    uint8_t rsv:5;<br>    union {<br>        uint32_t buf;<br>        struct {<br>            uint16_t v1;<br>            uint16_t v2;<br>        } cmp_val;<br>        struct {<br>            int16_t d1;<br>            int16_t d2; // um<br>        } cmp_dst;<br>        struct {<br>            uint16_t val;<br>            uint16_t rsv;<br>        } val;<br>        struct {<br>            int16_t dst;<br>            int16_t rsv;<br>        } dst;<br>    };<br>} sensor_data_t;<br>```<br>//每周期会上传 : pack\_num = payload MAX byte / sizeof\(sensor\_data\_t\) 包输出，一包装不下的话，下一包会继续上传剩余的数据，每个周期必须传完所有需要上传的sensor<br>sensor\_data\_t data\[pack\_num\];|
 
 ### sensor校准状态
 
-设备主动上报。手动校准开始后，任一按键采样量程达到校准要求时上报一次，payload 为全部按键的校准完成位图。
+手动校准开始后，任一按键采样量程达到校准要求时上报一次，payload 为全部按键的校准完成位图。
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x05|0x02|0x0000|n byte|```C++<br>typedef struct {<br>    uint8_t finish_bit[(KBD_KEY_MAX + 7) / 8]; /* 每 bit 表示对应按键是否已经校准完成 */<br>} sensor_calib_sta_t;<br>```|
+|0x05|0x02<br>|0x0000|n byte|```C++<br>typedef struct {<br>    uint8_t finish_bit[(KBD_KEY_MAX + 7) / 8]; /* 每 bit 表示对应按键是否已经校准完成 */<br>} sensor_calib_sta_t;<br>```|
+
+---
+
+# 手柄
+
+### 获取手柄模式
+
+|cmd|subcmd|reserve|payload|explain|
+|---|---|---|---|---|
+|0x06|0x00|0x0000|||
+|0x06|0x00|0x0000||```C++<br>typedef struct {<br>    /** 0x00：close controller<br>     *  0x01：classic controller<br>     *  0x02：xbox controller<br>     */<br>    uint8_t gp_mode;<br>    uint8_t rsv;<br>} gp_mode_t;<br>```|
+
+### 设置手柄模式
+
+|cmd|subcmd|reserve|payload|explain|
+|---|---|---|---|---|
+|0x06|0x01|0x0000||设置手柄 `gp_mode_t`|
+|0x06|0x01|0x0000|0\-3 byte|0x00: succeed|
 
 
 

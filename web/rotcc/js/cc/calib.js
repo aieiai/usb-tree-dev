@@ -161,8 +161,26 @@ async function writeAutoCalib() {
     setCalibState(`自校准已${enabled ? '开启' : '关闭'}。`);
     appendLine(`[CALIB] 自校准设置为${enabled ? '开启' : '关闭'}`);
   } catch (error) {
+    $chkAutoCalib.checked = !enabled;
     setCalibState(`设置自校准失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
+  }
+}
+
+/* 进入校准页时自动读取校准状态与自校准配置。 */
+async function refreshCalibSettings() {
+  if (!device?.opened || links.length === 0 || sysBusy || kcBusy || isFirmwareActive()) {
+    return;
+  }
+  try {
+    await queryCalibStatus({ silent: true });
+  } catch (error) {
+    /* 状态读取失败不影响后续自校准读取 */
+  }
+  try {
+    await queryAutoCalib();
+  } catch (error) {
+    /* 自校准读取失败已在状态栏提示 */
   }
 }

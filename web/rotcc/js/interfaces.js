@@ -236,8 +236,15 @@ async function connect() {
       } catch (error) {
         /* 校准状态仅用于按钮使能 */
       }
+      try {
+        await queryGpMode({ silent: true });
+      } catch (error) {
+        /* 旧固件可能不支持手柄模式命令 */
+      }
       await queryKeymapInfo();
       autoReadKeymap();
+      /* 连接完成时如果已停在某个设置页，补一次该页的自动读取 */
+      autoReadView(currentView);
     })();
     refreshControls();
   } catch (error) {
@@ -385,6 +392,10 @@ async function disconnect() {
   ccPopupSupported = null;
   $chkPopup.checked = false;
   $sysPopup.textContent = '驱动弹窗 --';
+  $chkGpEnable.checked = false;
+  $selGpMode.value = '1';
+  $gpState.textContent = '--';
+  $gpModeState.textContent = '连接后可读取手柄配置。';
   destroyLinks();
   $status.textContent = '已断开。';
   btnConnect.disabled = false;

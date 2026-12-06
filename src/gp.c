@@ -1,10 +1,50 @@
-#include "cst.h"
 #include "hal_usb.h"
+#include "rotdt.h"
+
+#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
 
 /* Xbox 主机按 4ms 轮询，上报周期必须跟得上；HID 模式同样适用 */
 #define GAMEPAD_REPORT_PERIOD_MS   (4U)
 /* 每个测试项持续 250 帧 ≈ 1 秒 */
 #define GAMEPAD_TEST_FRAMES        (250U)
+
+/* 主机 OUT 报告：USB 回调写入深度 1 队列，自检任务取走解析 */
+typedef struct {
+    uint16_t len;
+    uint8_t buf[INTF_GAMEPAD_XBOX_EPO_SIZE];
+} gp_out_msg_t;
+
+static QueueHandle_t s_out_q;
+static TaskHandle_t s_demo_task;
+
+static void gp_tx_complete_cb(void *ctx)
+{
+    (void)ctx;
+
+    if (s_demo_task != NULL) {
+        BaseType_t woken = pdFALSE;
+
+        vTaskNotifyGiveFromISR(s_demo_task, &woken);
+        portYIELD_FROM_ISR(woken);
+    }
+}
+
+static void gp_out_report_cb(const uint8_t *data, uint16_t len, void *ctx)
+{
+    (void)ctx;
+
+    if ((data != NULL) && (len > 0U) && (len <= INTF_GAMEPAD_XBOX_EPO_SIZE) && (s_out_q != NULL)) {
+        gp_out_msg_t msg;
+        BaseType_t woken = pdFALSE;
+
+        msg.len = len;
+        memcpy(msg.buf, data, len);
+        xQueueOverwriteFromISR(s_out_q, &msg, &woken);
+        portYIELD_FROM_ISR(woken);
+    }
+}
 
 /* 每个测试项：按键掩码 + 名称 + 在两种报告里的位置。
  * 位置写法 "HID bX / XBOX bY"，bX 是按键位图里的位号（bitX）：
@@ -147,10 +187,10 @@ static void gamepad_selftest_frame(uint32_t n, hal_gamepad_state_t *gp)
         uint8_t frame[INTF_GAMEPAD_XBOX_RPT_LEN];
         uint16_t len = hal_gamepad_encode(gp, frame, sizeof(frame));
 
-        hal_dt_printf("[gp] test: %-22s [%s]\r\n", name, pos);
-        hal_dt_printf("[gp] %s %uB: %s\r\n",
-                      (g_gamepad_mode == HAL_GAMEPAD_MODE_XBOX) ? "XBOX" : "HID",
-                      (unsigned)len, gamepad_hex_str(frame, len));
+        rotdt_printf("[gp] test: %-22s [%s]\r\n", name, pos);
+        rotdt_printf("[gp] %s %uB: %s\r\n",
+                     (g_gamepad_mode == HAL_GAMEPAD_MODE_XBOX) ? "XBOX" : "HID",
+                     (unsigned)len, gamepad_hex_str(frame, len));
     }
 }
 
@@ -158,27 +198,29 @@ static void gamepad_selftest_frame(uint32_t n, hal_gamepad_state_t *gp)
  * OUT 回调在中断里只做缓存，这里在任务上下文解析，避免在 ISR 里跑 vsnprintf。 */
 static void gamepad_log_output(void)
 {
-    uint8_t buf[INTF_GAMEPAD_XBOX_EPO_SIZE];
+    gp_out_msg_t msg;
     hal_gamepad_xbox_out_report_t rpt;
-    uint16_t len = 0;
+    uint16_t len;
     uint16_t show;
 
-    if (hal_gamepad_read_output(buf, sizeof(buf), &len) != 1) {
+    if ((s_out_q == NULL) || (xQueueReceive(s_out_q, &msg, 0) != pdPASS)) {
         return;
     }
+
+    len = msg.len;
 
     /* 每行最多打 16 字节，避免超过 DT 日志 128 字节的单条上限 */
     show = (len > 16U) ? 16U : len;
 
     if (len >= (uint16_t)sizeof(rpt)) {
-        memcpy(&rpt, buf, sizeof(rpt));
-        hal_dt_printf("[gp] OUT %uB: %s| type=0x%02x size=0x%02x motor L=%u R=%u\r\n",
-                      (unsigned)len, gamepad_hex_str(buf, show),
-                      (unsigned)rpt.type, (unsigned)rpt.size,
-                      (unsigned)rpt.big_motor, (unsigned)rpt.small_motor);
+        memcpy(&rpt, msg.buf, sizeof(rpt));
+        rotdt_printf("[gp] OUT %uB: %s| type=0x%02x size=0x%02x motor L=%u R=%u\r\n",
+                     (unsigned)len, gamepad_hex_str(msg.buf, show),
+                     (unsigned)rpt.type, (unsigned)rpt.size,
+                     (unsigned)rpt.big_motor, (unsigned)rpt.small_motor);
     } else {
-        hal_dt_printf("[gp] OUT %uB: %s| short frame\r\n",
-                      (unsigned)len, gamepad_hex_str(buf, show));
+        rotdt_printf("[gp] OUT %uB: %s| short frame\r\n",
+                     (unsigned)len, gamepad_hex_str(msg.buf, show));
     }
 }
 
@@ -191,18 +233,28 @@ void gamepad_demo_task(uint32_t entry_input)
 
     (void)entry_input;
 
-    hal_dt_puts("[gp] selftest: 27 items x 1s, loop. b0..b15 = bit index in buttons bitmap\r\n");
-    hal_dt_puts("[gp] HID rpt 13B: buttons byte0-1, hat byte2, axes byte3-10, trig byte11-12\r\n");
-    hal_dt_puts("[gp] XBOX rpt 20B: buttons byte2-3, trig byte4-5, axes byte6-13\r\n");
-    hal_dt_puts("[gp] XBOX OUT 8B: type size rsvd motorL motorR rsvd[3]\r\n");
-    hal_dt_puts("[gp] each item also prints the encoded report hex\r\n");
+    s_demo_task = xTaskGetCurrentTaskHandle();
+    s_out_q = xQueueCreate(1, sizeof(gp_out_msg_t));
+
+    static const hal_gamepad_cbs_t cbs = {
+        .tx_complete = gp_tx_complete_cb,
+        .out_report = gp_out_report_cb,
+    };
+    hal_gamepad_set_callbacks(&cbs, NULL);
+
+    rotdt_puts("[gp] selftest: 27 items x 1s, loop. b0..b15 = bit index in buttons bitmap\r\n");
+    rotdt_puts("[gp] HID rpt 13B: buttons byte0-1, hat byte2, axes byte3-10, trig byte11-12\r\n");
+    rotdt_puts("[gp] XBOX rpt 20B: buttons byte2-3, trig byte4-5, axes byte6-13\r\n");
+    rotdt_puts("[gp] XBOX OUT 8B: type size rsvd motorL motorR rsvd[3]\r\n");
+    rotdt_puts("[gp] each item also prints the encoded report hex\r\n");
 
     while (1) {
         gamepad_selftest_frame(n, &gp);
         (void)hal_gamepad_send(&gp, 10U);
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10U)); /* 等 IN 传输完成 */
         gamepad_log_output();   /* Xbox 模式：打印主机下发的 OUT 报告 */
         n++;
-        // tx_thread_sleep(GAMEPAD_REPORT_PERIOD_MS);
+        // vTaskDelay(pdMS_TO_TICKS(GAMEPAD_REPORT_PERIOD_MS));
     }
 }
 

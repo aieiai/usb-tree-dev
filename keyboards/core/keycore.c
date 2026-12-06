@@ -1,9 +1,10 @@
 #include "keycore.h"
 #include "drv_hall.h"
-#include "usb/diagnostic_tracking/hal_dt.h"
+#include "rotdt.h"
 
-#include "tx_api.h"
-#include "tx_config.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "os_config.h"
 
 #include "keyrt.h"
 #include "keymap.h"
@@ -21,6 +22,7 @@
 #include "keyrpt.h"
 #include "keymouse.h"
 #include "keyhid.h"
+#include "keygamepad.h"
 #include "usb/keyboard/hal_kbd.h"
 
 #include <string.h>
@@ -35,7 +37,6 @@
 #define KEYHID_EN 0
 
 
-#define KEYCORE_EVT_FRAME 0x1UL
 #define KEYCORE_FRAME_CATCHUP_MAX 4U
 
 
@@ -48,17 +49,16 @@ static uint16_t sersor_buf[SENSOR_TOTAL_SIZE];
 
 uint32_t core_freq_mhz = 0;
 
-static TX_THREAD core_thread;
-static uint8_t core_thread_stack[CORE_THREAD_STACK] __attribute__((aligned(8U)));
-static TX_EVENT_FLAGS_GROUP core_events;
+static TaskHandle_t thread_handle_core = NULL;
 
 typedef struct {
     uint64_t ntf_tick;
     uint32_t ntf_time;
+    uint32_t ntf_time_max;
 
     uint64_t run_time;
     uint32_t usb_gen;
-    volatile uint32_t frame_ntf_cnt;
+    volatile uint16_t frame_ntf_cnt;
     uint32_t *frame;
     uint16_t buf[2][KBD_KEY_MAX];
     uint8_t  buf_idx : 1;
@@ -120,7 +120,7 @@ static void _core_diag_frame(uint64_t now, uint64_t t_keys, uint64_t t_cal, uint
 
     if ((now - s_diag_rpt_tick) >= ((uint64_t)core_freq_mhz * CORE_DIAG_PERIOD_US)) {
         s_diag_rpt_tick = now;
-        hal_dt_printf(TAG "frame %u/s keys=%uus cal=%uus typing=%uus gap=%u..%uus\r\n",
+        rotdt_printf(TAG "frame %u/s keys=%uus cal=%uus typing=%uus gap=%u..%uus\r\n",
                       (unsigned)s_diag_frames, (unsigned)s_diag_max_keys,
                       (unsigned)s_diag_max_cal, (unsigned)s_diag_max_typing,
                       (unsigned)s_diag_gap_min, (unsigned)s_diag_gap_max);
@@ -257,8 +257,12 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
             _core_adv_dirty(keyadv_post_slot_press(ki, pkc));
             break;
 
+        case KCT_GP:
+            keysnap_give(ki, pkc->code);
+            keygamepad_press(ki, pkc);
+            break;
+
         case KCT_FN:   /* Fn 逻辑由后续独立线程处理 */
-        case KCT_GP:   /* TODO: 手柄键后端未实现 */
         default:
             break;
     }
@@ -306,6 +310,10 @@ static inline void _core_release(uint8_t ki)
 
         case KCT_ADV:
             _core_adv_dirty(keyadv_post_slot_release(ki));
+            break;
+
+        case KCT_GP:
+            keygamepad_release(ki, pkc);
             break;
 
         default:
@@ -419,32 +427,27 @@ static void core_suspend(void)
     }
 }
 
-static void core_thread_entry(ULONG id)
+static void thread_core_entry(void *arg)
 {
-    (void)id;
+    (void)arg;
     keymap_t *p_map   = &g_keymap;
     keycore_t *p_core = &g_keycore;
     keyevt_t  *p_evt = NULL;
     keymag_t  *p_mag = NULL;
     keyattr_t *p_attr = NULL;
     const keyaxis_para_t *p_axis = NULL;
-    uint64_t now = 0;
-    uint64_t t_keys = 0;
-    uint32_t frames = 1U;
-    uint64_t t_cal = 0;
-    uint64_t t_end = 0;
-    uint16_t cur_v = 0;
-    uint16_t *p_buf = NULL;
+    uint64_t t_now = 0, t_keys = 0, t_cal = 0, t_end = 0;
+    uint16_t cur_v = 0, frames = 0, *p_buf = NULL;
 
     for (;;) {
-        ULONG events = 0U;
-        if (tx_event_flags_get(&core_events, KEYCORE_EVT_FRAME, TX_OR_CLEAR, &events, TX_WAIT_FOREVER) != TX_SUCCESS) {
-            continue;
-        }
+        p_core->frame = (uint32_t *)(uintptr_t)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        t_now = hpm_csr_get_core_mcycle();
 
-        now = hpm_csr_get_core_mcycle();
         // 帧间隔远小于 2^32 cycle，用 32 位除法，避免软件实现的 __udivdi3
-        p_core->ntf_time = (uint32_t)(now - g_keycore.ntf_tick);// / core_freq_mhz;
+        p_core->ntf_time = (uint32_t)(t_now - p_core->ntf_tick) / core_freq_mhz;
+        if (p_core->ntf_time > p_core->ntf_time_max) {
+            p_core->ntf_time_max =  p_core->ntf_time;
+        }
 
         /* 与 ISR 竞争，取出上一次处理之后累积的帧数 */
         {
@@ -516,18 +519,34 @@ static void core_thread_entry(ULONG id)
 
         t_end = hpm_csr_get_core_mcycle();
 
-        p_core->run_time = (uint32_t)(t_end - now) / core_freq_mhz;
-        // _core_diag_frame(now, t_keys, t_cal, t_end);
+        p_core->run_time = (uint32_t)(t_end - t_now) / core_freq_mhz;
+        // _core_diag_frame(t_now, t_keys, t_cal, t_end);
     }
 }
 
 static void keycore_recv_cb(uint32_t *p_buf)
 {
-    keycore_t *p_core = &g_keycore;
-    p_core->frame    = p_buf;
-    p_core->frame_ntf_cnt++;
-    p_core->ntf_tick = hpm_csr_get_core_mcycle();
-    (void)tx_event_flags_set(&core_events, KEYCORE_EVT_FRAME, TX_OR);
+    // if (NULL == thread_handle_core) {
+    //     return;
+    // }
+
+    uint32_t ulValue = (uint32_t)(uintptr_t)p_buf;
+    g_keycore.ntf_tick = hpm_csr_get_core_mcycle();
+    g_keycore.frame_ntf_cnt++;
+    BaseType_t result;
+
+    if (xPortIsInsideInterrupt() != pdFALSE) {
+        BaseType_t higherPriorityTaskWoken = pdFALSE;
+        result = xTaskNotifyFromISR(thread_handle_core, ulValue, eSetValueWithOverwrite, &higherPriorityTaskWoken);
+        portYIELD_FROM_ISR(higherPriorityTaskWoken);
+    }
+    else {
+        result = xTaskNotify(thread_handle_core, ulValue, eSetValueWithOverwrite);
+    }
+    
+    if (pdPASS != result) {
+        printf("failed to notify core task in thread\r\n");
+    }
 }
 
 rotsta_t keycore_init(void)
@@ -563,11 +582,8 @@ rotsta_t keycore_init(void)
     sensor_matrix_recv_cb(keycore_recv_cb);
 
     core_freq_mhz = hpm_core_clock / 1000000;
-    if (tx_event_flags_create(&core_events, "core_evt") != TX_SUCCESS) {
-        return rotsta_fail;
-    }
 
-    if (tx_thread_create(&core_thread, "core_thread", core_thread_entry, 0U, core_thread_stack, sizeof(core_thread_stack), CORE_THREAD_PRIORITY, CORE_THREAD_PRIORITY, TX_NO_TIME_SLICE, TX_AUTO_START) != TX_SUCCESS) {
+    if (xTaskCreate(thread_core_entry, "thread_handle_core", THREAD_STACK_CORE / sizeof(StackType_t), NULL, THREAD_PRIORITY_CORE, &thread_handle_core) != pdPASS) {
         return rotsta_fail;
     }
 

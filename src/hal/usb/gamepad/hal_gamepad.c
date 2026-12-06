@@ -5,32 +5,33 @@
 #include "usbd_core.h"
 #include "usbd_hid.h"
 
-#include "tx_api.h"
-
 extern const usb_descriptor_t g_desc_rpt_gamepad;
 
 static struct usbd_interface s_intf;
 
-/* IN 端点的发送完成信号量，以及发送缓冲区。
- * 缓冲区会被端点当作 DMA 源地址使用，必须常驻且地址固定，不能放在栈上。 */
-static TX_SEMAPHORE s_tx_sem;
+/* 发送缓冲区会被端点当作 DMA 源地址使用，必须常驻且地址对齐 */
 static uint8_t s_tx_buf[INTF_GAMEPAD_XBOX_RPT_LEN] __attribute__((aligned(4)));
 
-/* Xbox 模式 OUT 端点：主机每下发一包震动数据都要重新装载 */
+/* Xbox 模式 OUT 端点：主机每下发一包数据都要重新装载 */
 static uint8_t s_out_buf[INTF_GAMEPAD_XBOX_EPO_SIZE] __attribute__((aligned(4)));
 
-/* 枚举完成时补发的首帧空闲报告专用缓冲，避免和随后的 hal_gamepad_send 抢 s_tx_buf */
+/* 枚举完成时补发的首帧空闲报告专用缓冲，避免和随后的 hal_gamepad_send_raw 抢 s_tx_buf */
 static uint8_t s_boot_buf[INTF_GAMEPAD_XBOX_RPT_LEN] __attribute__((aligned(4)));
 
-static volatile uint8_t s_rumble_left;
-static volatile uint8_t s_rumble_right;
+static hal_gamepad_cbs_t s_cbs;
+static void *s_cb_ctx;
 
-/* 最近一帧 OUT 报告：中断里只做缓存，解析 / 打印放到任务上下文，
- * 避免在 ISR 里跑 vsnprintf。 */
-static uint8_t s_out_last[INTF_GAMEPAD_XBOX_EPO_SIZE];
-static volatile uint32_t s_out_last_len;
-static volatile uint32_t s_out_seq;
-static uint32_t s_out_read_seq;
+
+void hal_gamepad_set_callbacks(const hal_gamepad_cbs_t *cbs, void *ctx)
+{
+    if (cbs != NULL) {
+        s_cbs = *cbs;
+    }
+    else {
+        memset(&s_cbs, 0, sizeof(s_cbs));
+    }
+    s_cb_ctx = ctx;
+}
 
 
 static uint16_t gamepad_encode_xbox(const hal_gamepad_state_t *st, uint8_t *p);
@@ -60,8 +61,8 @@ static void ep_in_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
     (void)ep;
     (void)nbytes;
 
-    if (tx_semaphore_put(&s_tx_sem) != TX_SUCCESS) {
-        USB_LOG_ERR("tx_semaphore_put failed\r\n");
+    if (s_cbs.tx_complete != NULL) {
+        s_cbs.tx_complete(s_cb_ctx);
     }
 }
 
@@ -69,24 +70,9 @@ static void ep_out_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
 {
     (void)ep;
 
-    /* 先缓存原始帧，交给任务上下文解析 */
-    if ((nbytes > 0U) && (nbytes <= sizeof(s_out_last))) {
-        TX_INTERRUPT_SAVE_AREA
-        TX_DISABLE
-        size_t flag = interrupt_save;
-
-        memcpy(s_out_last, s_out_buf, nbytes);
-        s_out_last_len = nbytes;
-        s_out_seq++;
-        interrupt_save = flag;
-        TX_RESTORE
-    }
-
-    /* Xbox 震动包：[0x00][0x08][0x00][左马达][右马达][0][0][0] */
-    if ((nbytes >= 5U) && (s_out_buf[0] == 0x00U) && (s_out_buf[1] == 0x08U)) {
-        s_rumble_left = s_out_buf[3];
-        s_rumble_right = s_out_buf[4];
-        hal_gamepad_rumble(s_rumble_left, s_rumble_right);
+    /* 原始 OUT 报告交给上层解析（震动/LED 等策略不在 HAL 里做） */
+    if ((nbytes > 0U) && (s_cbs.out_report != NULL)) {
+        s_cbs.out_report(s_out_buf, (uint16_t)nbytes, s_cb_ctx);
     }
 
     if (usb_device_is_configured(busid)) {
@@ -96,11 +82,6 @@ static void ep_out_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
 
 static void hal_gamepad_init(uint8_t busid)
 {
-    /* 模式切换会重新走一遍初始化，信号量只在第一次创建 */
-    if (tx_semaphore_create(&s_tx_sem, "gamepad_tx_sem", 0U) != TX_SUCCESS) {
-        USB_LOG_ERR("tx_semaphore_create failed\r\n");
-    }
-
     if (g_gamepad_mode == HAL_GAMEPAD_MODE_XBOX) {
         /* vendor class 接口没有 HID class 回调；先清零，避免从 HID 模式切过来时残留 hid handler */
         memset(&s_intf, 0, sizeof(s_intf));
@@ -115,9 +96,6 @@ static void hal_gamepad_init(uint8_t busid)
 
 static void hal_gamepad_configured(uint8_t busid)
 {
-    s_rumble_left = 0;
-    s_rumble_right = 0;
-
     if (g_gamepad_mode == HAL_GAMEPAD_MODE_XBOX) {
         const hal_gamepad_state_t idle = { .hat = HAL_GAMEPAD_HAT_NONE };
         int ret;
@@ -269,6 +247,8 @@ int hal_gamepad_send_raw(const uint8_t *report, uint16_t len, uint32_t timeout_m
 {
     uint8_t ep_addr;
 
+    (void)timeout_ms;
+
     if ((report == NULL) || (len == 0U) || (len > sizeof(s_tx_buf))) {
         return -1;
     }
@@ -281,17 +261,12 @@ int hal_gamepad_send_raw(const uint8_t *report, uint16_t len, uint32_t timeout_m
 
     ep_addr = (g_gamepad_mode == HAL_GAMEPAD_MODE_XBOX) ? INTF_GAMEPAD_XBOX_EPI : INTF_GAMEPAD_HID_EPI;
 
-    /* 丢弃上一次可能残留的完成信号，避免误判本次传输已完成 */
-    while (tx_semaphore_get(&s_tx_sem, timeout_ms) == TX_SUCCESS) {
-    }
-
     memcpy(s_tx_buf, report, len);
 
     if (usbd_ep_start_write(CONFIG_USBD_BUSID, ep_addr, s_tx_buf, len) < 0) {
         return -3;
     }
-
-    return (tx_semaphore_get(&s_tx_sem, timeout_ms) == TX_SUCCESS) ? 0 : -4;
+    return 0;
 }
 
 int hal_gamepad_send(const hal_gamepad_state_t *state, uint32_t timeout_ms)
@@ -313,57 +288,4 @@ int hal_gamepad_send(const hal_gamepad_state_t *state, uint32_t timeout_ms)
     }
 
     return hal_gamepad_send_raw(report, len, timeout_ms);
-}
-
-int hal_gamepad_read_output(uint8_t *buf, uint16_t buf_len, uint16_t *out_len)
-{
-    size_t flag;
-    uint32_t len;
-
-    if ((buf == NULL) || (out_len == NULL) || (g_gamepad_mode != HAL_GAMEPAD_MODE_XBOX)) {
-        return -1;
-    }
-
-    TX_INTERRUPT_SAVE_AREA
-    TX_DISABLE
-    flag = interrupt_save;
-
-    if (s_out_seq == s_out_read_seq) {
-        interrupt_save = flag;
-        TX_RESTORE
-        return 0;
-    }
-
-    s_out_read_seq = s_out_seq;
-    len = s_out_last_len;
-    if (len > buf_len) {
-        len = buf_len;
-    }
-    memcpy(buf, s_out_last, len);
-    interrupt_save = flag;
-    TX_RESTORE
-
-    *out_len = (uint16_t)len;
-    return 1;
-}
-
-int hal_gamepad_get_rumble(uint8_t *left, uint8_t *right)
-{
-    if ((left == NULL) || (right == NULL)) {
-        return -1;
-    }
-    if (g_gamepad_mode != HAL_GAMEPAD_MODE_XBOX) {
-        return -1;
-    }
-
-    *left = s_rumble_left;
-    *right = s_rumble_right;
-    return 0;
-}
-
-/* 默认空实现，应用里定义同名函数即可覆盖 */
-__attribute__((weak)) void hal_gamepad_rumble(uint8_t left, uint8_t right)
-{
-    (void)left;
-    (void)right;
 }

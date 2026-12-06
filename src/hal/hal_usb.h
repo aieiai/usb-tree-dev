@@ -26,6 +26,8 @@ typedef struct {
 
 void hal_usb_init(void);
 void hal_usb_reconfigure(void);
+/* 启动时选择手柄模式：只记录，不触发重新枚举；必须在 hal_usb_init() 之前调用。 */
+void hal_usb_gamepad_select_mode(gamepad_mode_ty mode);
 int  hal_usb_gamepad_set_mode(gamepad_mode_ty mode);
 gamepad_mode_ty hal_usb_gamepad_get_mode(void);
 

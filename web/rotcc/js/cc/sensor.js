@@ -1656,6 +1656,7 @@ async function writeSensorFreq() {
       `sensor 频率需在 ${SENSOR_FREQ_MIN}~${SENSOR_FREQ_MAX} Hz 之间。`,
       'err'
     );
+    $numSensorFreq.value = String(sensorFreqHz);
     return;
   }
 
@@ -1676,6 +1677,7 @@ async function writeSensorFreq() {
     setCalibState(`sensor 上报频率已设为 ${freq} Hz。`);
     appendLine(`[CALIB] sensor 上报频率 ${freq} Hz`);
   } catch (error) {
+    $numSensorFreq.value = String(sensorFreqHz);
     setCalibState(`设置 sensor 频率失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();

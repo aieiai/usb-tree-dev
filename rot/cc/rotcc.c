@@ -1,11 +1,15 @@
 #include "rotcc.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include "hal_usb.h"
+#include "rotdt.h"
 #include "rotpkg.h"
 
-#include "tx_api.h"
-#include "tx_config.h"
+#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
+#include "os_config.h"
 
 
 #define TAG "rotcc: "
@@ -14,17 +18,8 @@
 #define ROTCC_RX_PKT_DEPTH      (2U)
 #define ROTCC_RX_BUF_SIZE       ((INTF_CC_EP_SIZE + ROTPKG_HDR_SIZE) * ROTCC_RX_PKT_DEPTH)
 #define ROTCC_TX_TIMEOUT_MS     (1000U)
-#define ROTCC_TX_TIMEOUT_TICKS  ((ROTCC_TX_TIMEOUT_MS * TX_TIMER_TICKS_PER_SECOND + 999U) / 1000U)
+#define ROTCC_TX_TIMEOUT_TICKS  pdMS_TO_TICKS(ROTCC_TX_TIMEOUT_MS)
 
-
-enum {
-    ROTCC_EVT_RX         = (1UL << 0),
-    ROTCC_EVT_LINK_READY = (1UL << 1),
-};
-
-enum {
-    ROTCC_EVT_TX_DONE    = (1UL << 0),
-};
 
 typedef struct {
     rotrb_t rx_rb;
@@ -38,11 +33,12 @@ typedef struct {
 } rotcc_msg_t;
 
 
-static TX_EVENT_FLAGS_GROUP rx_events;
-static TX_EVENT_FLAGS_GROUP tx_events;
-static TX_MUTEX tx_mutex;
-static TX_THREAD rotcc_thread;
-static uint8_t rotcc_thread_stack[ROTCC_THREAD_STACK] __attribute__((aligned(8U)));
+/* 深度 1 的队列当发送锁用：拿到令牌才能发起一次 Rot-CC 发送。
+ * 只用任务通知 + 队列，不引入互斥量。 */
+static QueueHandle_t tx_lock;
+static TaskHandle_t rotcc_task;
+static TaskHandle_t volatile tx_wait_task;
+static volatile bool tx_in_flight;
 
 static rotcc_msg_t cc_msg;
 static rotgen_frame_fn_t frame_cb = NULL;
@@ -51,6 +47,36 @@ _Static_assert(ROTCC_RX_BUF_SIZE >= (ROTCC_RX_PKT_DEPTH * (INTF_CC_EP_SIZE + ROT
 _Static_assert(INTF_CC_EP_SIZE <= ROTGEN_MAX_FRAME_SIZE, "CC endpoint is larger than one Rot-Gen frame");
 _Static_assert(INTF_CC_EP_SIZE <= ROTPKG_MAX_LEN, "CC endpoint size exceeds packet length field");
 _Static_assert(INTF_CC_EP_SIZE <= UINT16_MAX, "CC endpoint length does not fit rotgen_feed");
+
+/* RX 唤醒只发给 rotcc 线程；回调可能来自 USB 中断，也可能来自任务上下文 */
+static void _rx_signal(void)
+{
+    if (rotcc_task == NULL) {
+        return;
+    }
+
+    if (xPortIsInsideInterrupt() != pdFALSE) {
+        BaseType_t higherPriorityTaskWoken = pdFALSE;
+        vTaskNotifyGiveFromISR(rotcc_task, &higherPriorityTaskWoken);
+        portYIELD_FROM_ISR(higherPriorityTaskWoken);
+    }
+    else {
+        (void)xTaskNotifyGive(rotcc_task);
+    }
+}
+
+/* 发送完成只唤醒当前持有发送锁的那个任务 */
+static void _tx_done_signal(void)
+{
+    TaskHandle_t task = tx_wait_task;
+    BaseType_t woken = pdFALSE;
+
+    if (task == NULL) {
+        return;
+    }
+    vTaskNotifyGiveFromISR(task, &woken);
+    portYIELD_FROM_ISR(woken);
+}
 
 static void _rx_callback(const uint8_t *data, uint16_t len, void *ctx)
 {
@@ -65,13 +91,15 @@ static void _rx_callback(const uint8_t *data, uint16_t len, void *ctx)
         return;
     }
 
-    (void)tx_event_flags_set(&rx_events, ROTCC_EVT_RX, TX_OR);
+    _rx_signal();
 }
 
 static void _configured_callback(void *ctx)
 {
     (void)ctx;
-    (void)tx_event_flags_set(&rx_events, ROTCC_EVT_LINK_READY, TX_OR);
+    /* 重新枚举后，上一笔传输不会再有完成回调 */
+    tx_in_flight = false;
+    _rx_signal();
 }
 
 /* Runs in USB interrupt context, only signals the sender. */
@@ -80,7 +108,8 @@ static void _tx_complete_callback(rotsta_t state, uint16_t len, void *ctx)
     (void)state;
     (void)len;
     (void)ctx;
-    (void)tx_event_flags_set(&tx_events, ROTCC_EVT_TX_DONE, TX_OR);
+    tx_in_flight = false;
+    _tx_done_signal();
 }
 
 static void _frame_callback(const rotgen_frame_t *frame, void *ctx)
@@ -93,30 +122,35 @@ static void _frame_callback(const rotgen_frame_t *frame, void *ctx)
 
 static void _tx_clear_done(void)
 {
-    ULONG events = 0UL;
-    (void)tx_event_flags_get(&tx_events, ROTCC_EVT_TX_DONE, TX_OR_CLEAR, &events, TX_NO_WAIT);
+    (void)ulTaskNotifyTake(pdTRUE, 0);
 }
 
 static bool _tx_wait_done(void)
 {
-    ULONG events = 0UL;
-    return tx_event_flags_get(&tx_events, ROTCC_EVT_TX_DONE, TX_OR_CLEAR, &events, ROTCC_TX_TIMEOUT_TICKS) == TX_SUCCESS;
+    return ulTaskNotifyTake(pdTRUE, ROTCC_TX_TIMEOUT_TICKS) != 0;
 }
 
 static rotsta_t _tx_start(const void *data, uint32_t len)
 {
-    ULONG start = tx_time_get();
+    TickType_t start = xTaskGetTickCount();
 
     for (;;) {
-        rotsta_t state = (rotsta_t)hal_cc_send(data, len);
+        rotsta_t state;
+
+        /* 先置位再启动，避免极快的完成中断在置位前把标志清掉 */
+        tx_in_flight = true;
+        state = (rotsta_t)hal_cc_send(data, len);
+        if (state != rotsta_success) {
+            tx_in_flight = false;
+        }
 
         if (state != rotsta_hal_cc_busy) {
             return state;
         }
-        if ((ULONG)(tx_time_get() - start) >= ROTCC_TX_TIMEOUT_TICKS) {
+        if ((TickType_t)(xTaskGetTickCount() - start) >= ROTCC_TX_TIMEOUT_TICKS) {
             return rotsta_rotcc_tx_timeout;
         }
-        tx_thread_sleep(1);
+        vTaskDelay(1);
     }
 }
 
@@ -133,17 +167,22 @@ static rotsta_t rotcc_send(const uint8_t *data, uint16_t len, void *ctx)
     if ((data == NULL) || (len == 0U) || (len > INTF_CC_EP_SIZE)) {
         return rotsta_invalid_argument;
     }
-    if (tx_mutex_get(&tx_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) {
+    uint8_t token;
+
+    if (xQueueReceive(tx_lock, &token, portMAX_DELAY) != pdPASS) {
         return rotsta_rotcc_tx_lock_fail;
     }
 
+    /* USB 完成中断需要知道把通知发给哪个任务 */
+    tx_wait_task = xTaskGetCurrentTaskHandle();
     _tx_clear_done();
     state = _tx_start(data, len);
     if ((state == rotsta_success) && !_tx_wait_done()) {
         state = rotsta_rotcc_tx_timeout;
+        tx_in_flight = false;
     }
 
-    (void)tx_mutex_put(&tx_mutex);
+    (void)xQueueSend(tx_lock, &token, 0);
 
     if (state != rotsta_success) {
         cc_msg.tx_dropped += len;
@@ -151,16 +190,15 @@ static rotsta_t rotcc_send(const uint8_t *data, uint16_t len, void *ctx)
     return state;
 }
 
-static void rotcc_thread_entry(ULONG id)
+static void rotcc_thread_entry(void *arg)
 {
-    (void)id;
+    (void)arg;
 
     while (1) {
-        ULONG events = 0U;
-        if (tx_event_flags_get(&rx_events, (ROTCC_EVT_RX | ROTCC_EVT_LINK_READY), TX_OR_CLEAR, &events, TX_WAIT_FOREVER) != TX_SUCCESS) {
+        if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == 0) {
             continue;
         }
-        
+
         rotpkg_lease_t pkt;
 
         while (rotpkg_acquire(&cc_msg.rx_rb, &pkt)) {
@@ -182,7 +220,7 @@ static void rotcc_thread_entry(ULONG id)
             cc_msg.proto.dropped = 0U;
             cc_msg.rx_dropped += dropped;
 #if ROTCC_RX_LOG_ENABLE
-            hal_dt_printf(TAG "resync dropped %u byte(s)\r\n", (unsigned)dropped);
+            rotdt_printf(TAG "resync dropped %u byte(s)\r\n", (unsigned)dropped);
 #endif
         }
     }
@@ -190,7 +228,7 @@ static void rotcc_thread_entry(ULONG id)
 
 rotsta_t rotcc_init(void)
 {
-    UINT ret;
+    BaseType_t ret;
 
     if (cc_msg.initialized) {
         return rotsta_success;
@@ -207,25 +245,20 @@ rotsta_t rotcc_init(void)
         return rotsta_fail;
     }
 
-    if (tx_event_flags_create(&rx_events, "rotcc_rx_events") != TX_SUCCESS) {
-        printf(TAG "event flags create failed\r\n");
+    tx_lock = xQueueCreate(1, sizeof(uint8_t));
+    if (tx_lock == NULL) {
+        printf(TAG "tx lock create failed\r\n");
         return rotsta_fail;
     }
-    if (tx_event_flags_create(&tx_events, "rotcc_tx_events") != TX_SUCCESS) {
-        printf(TAG "tx event flags create failed\r\n");
-        return rotsta_fail;
-    }
-    if (tx_mutex_create(&tx_mutex, "rotcc_tx_lock", TX_INHERIT) != TX_SUCCESS) {
-        printf(TAG "tx mutex create failed\r\n");
-        return rotsta_fail;
-    }
+    uint8_t token = 0U;
+    (void)xQueueSend(tx_lock, &token, 0);
     if (hal_cc_register_callbacks(_rx_callback, _tx_complete_callback, _configured_callback, NULL) != rotsta_success) {
         printf(TAG "callback registration failed\r\n");
         return rotsta_fail;
     }
 
-    ret = tx_thread_create(&rotcc_thread, "rotcc_thread", rotcc_thread_entry, 0U, rotcc_thread_stack, sizeof(rotcc_thread_stack), ROTCC_THREAD_PRIORITY, HID_THREAD_PRIORITY-1, TX_NO_TIME_SLICE, TX_AUTO_START);
-    if (ret != TX_SUCCESS) {
+    ret = xTaskCreate(rotcc_thread_entry, "rotcc_thread", THREAD_STACK_ROTCC / sizeof(StackType_t), NULL, THREAD_PRIORITY_ROTCC, &rotcc_task);
+    if (ret != pdPASS) {
         (void)hal_cc_register_callbacks(NULL, NULL, NULL, NULL);
         printf(TAG "thread create failed, ret=%u\r\n", (unsigned)ret);
         return rotsta_fail;
@@ -249,19 +282,19 @@ rotsta_t rotcc_send_frame(uint8_t options, const void *payload, uint16_t payload
 
 bool rotcc_is_busy(void)
 {
-    return hal_cc_is_busy();
+    return tx_in_flight;
 }
 
 bool rotcc_wait_idle(uint32_t timeout_ms)
 {
-    ULONG start = tx_time_get();
-    ULONG timeout_ticks = (timeout_ms * TX_TIMER_TICKS_PER_SECOND + 999U) / 1000U;
+    TickType_t start = xTaskGetTickCount();
+    TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
 
     while (rotcc_is_busy()) {
-        if ((ULONG)(tx_time_get() - start) >= timeout_ticks) {
+        if ((TickType_t)(xTaskGetTickCount() - start) >= timeout_ticks) {
             return false;
         }
-        tx_thread_sleep(1);
+        vTaskDelay(1);
     }
     return true;
 }

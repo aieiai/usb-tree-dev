@@ -26,6 +26,7 @@ function refreshControls() {
   refreshFirmwareControls();
   refreshDebugControls();
   refreshSystemControls();
+  refreshGamepadControls();
   refreshCalibControls();
   refreshParamControls();
 }
@@ -52,15 +53,22 @@ function refreshSystemControls() {
   const ready = Boolean(device?.opened) && links.length > 0;
   const popupSupported = ccPopupSupported === true;
   for (const btn of [$btnHandshake, $btnKeyCount, $btnSysReboot,
-                     $btnSysReset, $btnSysResetAll,
-                     $btnPopupSupport, $btnPopupRead]) {
+                     $btnSysReset, $btnSysResetAll]) {
     btn.disabled = busy || !ready;
   }
   for (const chk of [$chkResetKc, $chkResetRgb, $chkResetAdv]) {
     chk.disabled = busy || !ready;
   }
-  $btnPopupWrite.disabled = busy || !ready || !popupSupported;
   $chkPopup.disabled = busy || !ready || !popupSupported;
+}
+
+function refreshGamepadControls() {
+  const busy = isFirmwareActive() || kcBusy || sysBusy || ccQueryPromise !== null;
+  const ready = Boolean(device?.opened) && links.length > 0;
+
+  $chkGpEnable.disabled = busy || !ready;
+  /* 手柄类型随时可选；未启用手柄模式时只作为预设，不下发 */
+  $selGpMode.disabled = busy || !ready;
 }
 
 function refreshCalibControls() {
@@ -69,18 +77,13 @@ function refreshCalibControls() {
   const known = ccCalibSta !== null;
   const calibrating = ccCalibSta === CC.CALIB_STA_START;
 
-  $btnCalibRead.disabled = busy || !ready;
   $btnCalibStart.disabled = busy || !ready || (known && calibrating);
   $btnCalibFinish.disabled = busy || !ready || (known && !calibrating);
   $btnCalibStop.disabled = busy || !ready || (known && !calibrating);
-  $btnAutoCalibRead.disabled = busy || !ready;
-  $btnAutoCalibWrite.disabled = busy || !ready;
+  /* 设置项修改后立即下发，未连接时不可改。 */
   $chkAutoCalib.disabled = busy || !ready;
-  /* 上报开关与频率可先在本机勾选/填写，写入仍要求设备在线。 */
-  $btnSensorRptWrite.disabled = busy || !ready;
-  $chkSensorRpt.disabled = busy;
-  $btnSensorFreqWrite.disabled = busy || !ready;
-  $numSensorFreq.disabled = busy;
+  $chkSensorRpt.disabled = busy || !ready;
+  $numSensorFreq.disabled = busy || !ready;
 }
 
 function refreshParamControls() {
@@ -95,7 +98,6 @@ function refreshParamControls() {
   $btnAxisSelectAll.disabled =
     busy || axisSelected.size >= axisKeyEls.size;
   $btnAxisClear.disabled = busy || !hasAxisSelection;
-  $btnAxisRead.disabled = busy || !ready || !hasAxisSelection;
   $axisValue.disabled =
     busy || !ready || (axisSupport.length === 0) || !hasAxisSelection;
 

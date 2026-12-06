@@ -8,44 +8,37 @@
 /* 诊断追踪通道（Diagnostic Tracking 接口，interface 3）：
  *  - WinUSB 模式：厂商自定义接口 + 批量端点；
  *  - HID 退回模式（WinUSB 关）：HID 接口 + 中断端点，免驱。
- * 两种模式都有：
- *  - IN  端点：设备 -> 上位机，数据先进环形缓冲，再由独立线程搬运发送，调用方永不阻塞；
- *  - OUT 端点：上位机 -> 设备，用于下发命令（例如动态调整诊断等级）。
- * WinUSB 模式下上位机按 HAL_USB_DT_GUID 枚举设备（见 hid_descriptor.h）。 */
+ * 本层只负责 USB 端点对接，收发队列/线程/日志格式化由上层 rotdt 实现。 */
 
 #if HAL_USB_DT_WINUSB_ENABLE
-/* 批量端点：每次搬运必须 < bulk mps(512)，保证是短包、主机能立即判定传输结束；
- * 若取 512 的整数倍就必须额外补 ZLP */
 #define HAL_DT_PACKET_SIZE      (256U)
 #define HAL_DT_RX_PACKET_SIZE   (512U)
 #else
-/* 中断端点（mps 64）：中断传输以包为单位，一包就是一帧，无需 ZLP */
 #define HAL_DT_PACKET_SIZE      (64U)
 #define HAL_DT_RX_PACKET_SIZE   (64U)
 #endif
 
-#define HAL_DT_RING_SIZE        (4096U)  /* IN 方向环形缓冲，必须是 2 的幂，满了丢新数据 */
-#define HAL_DT_RX_RING_SIZE     (1024U)  /* OUT 方向环形缓冲，必须是 2 的幂（>= RX_PACKET_SIZE * 2） */
-#define HAL_DT_TX_TIMEOUT_MS    (100U)   /* 单包发送超时：主机长时间不取数据时丢弃该包，避免卡死 */
 
+typedef struct {
+    /* OUT 端点收到一包主机下发数据（中断上下文） */
+    void (*rx)(const uint8_t *data, uint16_t len, void *ctx);
+    /* IN 传输完成（中断上下文） */
+    void (*tx_complete)(void *ctx);
+    /* 主机完成 SET_CONFIGURATION（中断上下文） */
+    void (*configured)(void *ctx);
+} hal_dt_cbs_t;
+
+/* 注册上层回调；在 USB 初始化之前调用 */
+void hal_dt_set_callbacks(const hal_dt_cbs_t *cbs, void *ctx);
 
 /* 注册 DT 接口与端点，必须在 usbd_initialize() 之前调用一次 */
 void hal_dt_usb_init(uint8_t busid);
 
-/* 主机完成 SET_CONFIGURATION 后调用：唤醒发送线程并装载 OUT 端点 */
-void hal_dt_usb_configured(void);
+/* 主机完成 SET_CONFIGURATION 后由 hal_usb 派发 */
+void hal_dt_usb_configured(uint8_t busid);
 
-/* 写入诊断数据，可在任务或中断中调用，只做内存拷贝，不等待 USB 传输 */
-void hal_dt_write(const void *data, uint32_t len);
-
-/* 便捷接口，内部同样走环形缓冲，不会阻塞 */
-void hal_dt_puts(const char *str);
-void hal_dt_printf(const char *fmt, ...);
-
-/* 因缓冲区满或发送超时被丢弃的字节数 */
-uint32_t hal_dt_dropped(void);
-
-/* 读取上位机下发的数据，返回实际长度；超时返回 -1 */
-int hal_dt_read(void *buf, uint32_t len, uint32_t timeout_ms);
+/* 启动一次 IN 传输，立即返回。data 必须在 tx_complete 回调前保持有效。
+ * 返回 0 表示已启动；负值表示参数非法 / 主机未配置 / 端点忙。 */
+int hal_dt_send(const void *data, uint16_t len);
 
 #endif

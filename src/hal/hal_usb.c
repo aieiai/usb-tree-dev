@@ -100,6 +100,13 @@ void hal_usb_reconfigure(void)
     hal_usb_init();
 }
 
+void hal_usb_gamepad_select_mode(gamepad_mode_ty mode)
+{
+    if ((mode == HAL_GAMEPAD_MODE_OFF) || (mode == HAL_GAMEPAD_MODE_HID) || (mode == HAL_GAMEPAD_MODE_XBOX)) {
+        g_gamepad_mode = mode;
+    }
+}
+
 int hal_usb_gamepad_set_mode(gamepad_mode_ty mode) {
     if ((mode != HAL_GAMEPAD_MODE_OFF) && (mode != HAL_GAMEPAD_MODE_HID) && (mode != HAL_GAMEPAD_MODE_XBOX)) {
         return -1;

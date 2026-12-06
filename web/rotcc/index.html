@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 <title> USB Debug Tool </title>
-  <link rel="stylesheet" href="./css/app.css?v=5">
+  <link rel="stylesheet" href="./css/app.css?v=7">
 </head>
 <body>
 <header>
@@ -40,6 +40,7 @@
     <button class="nav-btn" data-view="axis">轴体</button>
     <button class="nav-btn" data-view="calib">校准</button>
     <button class="nav-btn" data-view="upgrade">升级</button>
+    <button class="nav-btn" data-view="gamepad">手柄模式</button>
     <button class="nav-btn" data-view="system">系统</button>
     <button class="nav-btn" data-view="debug">Debug</button>
   </nav>
@@ -99,6 +100,55 @@
       </section>
     </section>
 
+    <section id="view-gamepad" class="view">
+      <section class="interface keyboard-card">
+        <div class="kc-panel">
+          <div id="gamepadKeyboard" class="keyboard"></div>
+          <div class="keyboard-empty">连接设备后显示按键布局</div>
+        </div>
+      </section>
+      <div class="gp-workspace">
+        <section class="interface">
+          <div class="interface-head">
+            <strong class="grow">启用手柄模式</strong>
+            <span id="gpState" class="muted">--</span>
+          </div>
+          <div class="upgrade-body">
+            <label class="gp-enable">
+              <input id="chkGpEnable" type="checkbox" disabled> 启用手柄模式
+            </label>
+            <div class="upgrade-row">
+              <label>手柄类型
+                <select id="selGpMode" disabled>
+                  <option value="1">经典手柄（HID）</option>
+                  <option value="2">Xbox 手柄</option>
+                </select>
+              </label>
+            </div>
+            <div id="gpModeState" class="hint">
+              手柄类型随时可选；未启用手柄模式时仅作为预设，不会下发。
+              启用或切换类型后自动保存并重启设备。
+            </div>
+          </div>
+        </section>
+        <section class="interface">
+          <div class="interface-head">
+            <strong class="grow">配置说明</strong>
+          </div>
+          <div class="upgrade-body">
+            <div class="hint">
+              经典手柄使用 HID 免驱接口，上报 13 字节报告；Xbox 手柄使用厂商接口，
+              上报 20 字节报告，并接收主机下发的震动数据。关闭时设备不会注册手柄接口。
+            </div>
+            <div class="hint">
+              切换模式会改变 USB 配置描述符，保存后设备会自动重启并重新枚举。
+              手柄按键的映射仍在“按键映射”页的“游戏手柄”分类中配置。
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
     <section id="view-system" class="view">
       <section id="sysPanel" class="interface">
         <div class="interface-head">
@@ -107,8 +157,8 @@
         </div>
         <div class="hint">
           系统命令：握手读取协议版本，按键数量用于校验当前键盘，驱动弹窗控制重新枚举时
-          是否声明 WebUSB 跳转能力，重置可分别恢复改键、灯光与高级键模块，
-          恢复出厂等价于下发 0xFFFFFFFF。
+          是否声明 WebUSB 跳转能力。弹窗状态在进入本页时自动读取，勾选变化后立即下发。
+          重置可分别恢复改键、灯光与高级键模块，恢复出厂等价于下发 0xFFFFFFFF。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
@@ -118,10 +168,7 @@
             <button id="btnSysReboot" class="secondary" disabled>重启设备</button>
           </div>
           <div class="upgrade-row">
-            <button id="btnPopupSupport" class="secondary" disabled>检查弹窗支持</button>
-            <button id="btnPopupRead" class="secondary" disabled>读取弹窗</button>
             <label><input id="chkPopup" type="checkbox" disabled> 驱动弹窗</label>
-            <button id="btnPopupWrite" class="secondary" disabled>写入弹窗</button>
             <span id="sysPopup" class="muted">驱动弹窗 --</span>
           </div>
           <div class="upgrade-row">
@@ -178,7 +225,6 @@
         </div>
         <div class="param-toolbar">
           <span id="axisSelection" class="muted">已选择 0 个键位</span>
-          <button id="btnAxisRead" class="secondary" disabled>读取轴体</button>
           <button id="btnAxisSelectAll" class="secondary" disabled>全选</button>
           <button id="btnAxisClear" class="secondary" disabled>清空</button>
         </div>
@@ -193,7 +239,7 @@
                 <label>轴体 <select id="axisValue" disabled></select></label>
               </div>
             </div>
-            <div id="axisState" class="hint">选择按键后自动读取支持列表。</div>
+            <div id="axisState" class="hint">选择按键后自动读取支持列表与轴体类型。</div>
           </div>
         </div>
       </section>
@@ -213,33 +259,29 @@
           <span id="calibStatus" class="muted">校准 --</span>
         </div>
         <div class="hint">
-          开始校准后，依次把每个按键按压到底再完全松开，让设备记录每个按键的
-          量程；点击完成校准时保存量程并重新计算触发曲线，停止校准则放弃
-          本次采样。自校准是设备上电后的自动校准开关，保存在板载信息里。
+          进入本页自动读取校准状态与自校准配置。开始校准后，依次把每个按键按压到底
+          再完全松开，让设备记录每个按键的量程；点击完成校准时保存量程并重新计算触发
+          曲线，停止校准则放弃本次采样。自校准是设备上电后的自动校准开关，保存在
+          板载信息里，勾选变化后立即下发。
           sensor 上报开启后，设备按固定频率把所有按键sensor的数据发到上位机，
           键盘上会实时显示行程（mm）；点击按键可查看该键最近 10 秒的曲线，
           可切换 dist/val 与滤波前后对比，支持极值线、暂停缩放和录制导出。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
-            <button id="btnCalibRead" class="secondary" disabled>读取校准状态</button>
             <button id="btnCalibStart" class="secondary" disabled>开始校准</button>
             <button id="btnCalibFinish" disabled>完成校准</button>
             <button id="btnCalibStop" class="secondary" disabled>停止校准</button>
           </div>
           <div class="upgrade-row">
-            <button id="btnAutoCalibRead" class="secondary" disabled>读取自校准</button>
-            <label><input id="chkAutoCalib" type="checkbox" disabled> 自校准</label>
-            <button id="btnAutoCalibWrite" class="secondary" disabled>写入自校准</button>
+            <label><input id="chkAutoCalib" type="checkbox" disabled> 自校准（修改后自动保存）</label>
           </div>
           <div class="upgrade-row">
             <label><input id="chkSensorRpt" type="checkbox" disabled> sensor 上报</label>
-            <button id="btnSensorRptWrite" class="secondary" disabled>写入上报</button>
             <label>频率
               <input id="numSensorFreq" class="sensor-freq" type="number"
                      min="1" max="8000" step="1" value="50" disabled> Hz
             </label>
-            <button id="btnSensorFreqWrite" class="secondary" disabled>写入频率</button>
             <span id="calibSensorState" class="muted">sensor 上报未开启</span>
           </div>
           <div id="calibState" class="hint">连接后可执行校准。</div>
@@ -302,26 +344,27 @@
   </main>
 </div>
 
-  <script src="./js/core.js?v=3"></script>
+  <script src="./js/core.js?v=6"></script>
   <script src="./js/protocol/rotgen.js?v=1"></script>
   <script src="./js/protocol/rotcc.js?v=3"></script>
   <script src="./js/cc/client.js?v=1"></script>
   <script src="./js/cc/endpoint.js"></script>
   <script src="./js/cc/request.js?v=1"></script>
   <script src="./js/cc/device-info.js"></script>
-  <script src="./js/cc/system.js?v=1"></script>
+  <script src="./js/cc/system.js?v=4"></script>
+  <script src="./js/cc/gamepad.js?v=6"></script>
   <script src="./js/xlsx.js?v=1"></script>
-  <script src="./js/cc/calib.js?v=17"></script>
-  <script src="./js/cc/sensor.js?v=1"></script>
+  <script src="./js/cc/calib.js?v=18"></script>
+  <script src="./js/cc/sensor.js?v=2"></script>
   <script src="./js/keymap/data.js?v=2"></script>
   <script src="./js/keymap/picker.js"></script>
-  <script src="./js/keymap/keyboard.js?v=2"></script>
+  <script src="./js/keymap/keyboard.js?v=3"></script>
   <script src="./js/keymap/params.js"></script>
-  <script src="./js/keymap/axis.js?v=1"></script>
+  <script src="./js/keymap/axis.js?v=2"></script>
   <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/ui.js?v=1"></script>
-  <script src="./js/interfaces.js?v=2"></script>
+  <script src="./js/ui.js?v=4"></script>
+  <script src="./js/interfaces.js?v=4"></script>
   <script src="./js/keymap/layers.js"></script>
-  <script src="./js/app.js?v=4"></script>
+  <script src="./js/app.js?v=8"></script>
 </body>
 </html>

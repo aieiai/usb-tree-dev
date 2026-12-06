@@ -52,8 +52,7 @@ typedef struct {
 /* ---- 两种模式在线路上的报告布局 ----
  * 下面的结构体只用于对照布局 / 调试打印，实际收发请用 hal_gamepad_send()：
  * 结构体是 packed 的，lx 等成员落在奇数偏移上，直接读写会触发非对齐访问。
- *
- * HID 模式：独立接口、无 Report ID、13 字节
+ * * HID 模式：独立接口、无 Report ID、13 字节
  *   off  size  字段
  *   0    2     buttons  bit0=A bit1=B bit2=X bit3=Y bit4=LB bit5=RB
  *                      bit6=Back bit7=Start bit8=Guide bit9=L3 bit10=R3 bit11=Share
@@ -129,30 +128,25 @@ typedef struct __attribute__((packed)) {
     uint8_t  reserved2[3];
 } hal_gamepad_xbox_out_report_t;  /* 8 字节 */
 
-/* 主机下发的震动强度（仅 Xbox 模式有 OUT 端点）。
- * 默认空实现，应用里定义同名函数即可覆盖。 */
-void hal_gamepad_rumble(uint8_t left, uint8_t right);
+typedef struct {
+    /* IN 报告传输完成（中断上下文） */
+    void (*tx_complete)(void *ctx);
+    /* Xbox 模式收到主机 OUT 报告（中断上下文），原始数据交给上层解析 */
+    void (*out_report)(const uint8_t *data, uint16_t len, void *ctx);
+} hal_gamepad_cbs_t;
 
-/* 编码并发送一帧手柄状态，阻塞等待传输完成。
- * 返回 0 表示成功；-1 参数错误，-2 未启用手柄 / 主机未配置，-3 端点忙，-4 等待超时。 */
+/* 注册上层回调；在发送/配置之前调用 */
+void hal_gamepad_set_callbacks(const hal_gamepad_cbs_t *cbs, void *ctx);
+
+/* 编码并启动一帧手柄状态发送，立即返回。
+ * 返回 0 表示已启动；-1 参数错误，-2 未启用手柄 / 主机未配置，-3 端点忙。 */
 int hal_gamepad_send(const hal_gamepad_state_t *state, uint32_t timeout_ms);
 
-/* 直接发送已编码的报告（长度需与当前模式匹配：HID 13 字节，Xbox 20 字节）。 */
+/* 直接启动已编码报告的发送（长度需与当前模式匹配：HID 13 字节，Xbox 20 字节）。 */
 int hal_gamepad_send_raw(const uint8_t *report, uint16_t len, uint32_t timeout_ms);
 
 /* 把状态编码成当前模式的报告但不发送，返回字节数（HID 13 / Xbox 20）；
  * buf 不够长或手柄为 OFF 时返回 0。用于调试打印 / 自检对照。 */
 uint16_t hal_gamepad_encode(const hal_gamepad_state_t *state, uint8_t *buf, uint16_t buf_len);
-
-/* 读取最近一次收到的 Xbox OUT 报告（主机 → 设备）。
- * 返回 1 = 取到新报告（buf 至少 8 字节，*out_len 为实际长度），
- *      0 = 自上次读取后没有新数据，
- *     -1 = 当前不是 Xbox 模式（HID 模式没有 OUT 端点）或参数非法。
- * 用于调试打印 / 应用侧处理震动、LED；中断里只做缓存，实际解析放任务上下文。 */
-int hal_gamepad_read_output(uint8_t *buf, uint16_t buf_len, uint16_t *out_len);
-
-
-/* 读取最近一次收到的震动强度，返回 0 表示有效，-1 表示当前模式没有震动通道。 */
-int hal_gamepad_get_rumble(uint8_t *left, uint8_t *right);
 
 #endif

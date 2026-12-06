@@ -14,6 +14,7 @@
 
 
 #include "rotcc.h"
+#include "rotdt.h"
 #include "rotver.h"
 #include "upgrade.h"
 #include "usb_config.h"
@@ -22,6 +23,7 @@
 
 #define TAG "rotcc_proto: "
 #define ROTCC_REBOOT_FLUSH_TIMEOUT_MS   (2000U)
+#define ROTCC_GP_SAVE_TIMEOUT_MS        (2000U)
 #define ROTCC_EXT_CMD_MAX               (8U)
 
 typedef struct {
@@ -40,7 +42,14 @@ typedef struct __attribute__((packed)) {
     uint8_t cd[16];     /* build time, YYYYMMDDHHMMSS */
 } rotcc_device_info_t;
 
+/* 手柄模式：0=关闭 1=经典(HID) 2=Xbox，与 g_obi.fs.gp_mode 一致 */
+typedef struct __attribute__((packed)) {
+    uint8_t gp_mode;
+    uint8_t rsv;
+} rotcc_gp_mode_t;
+
 _Static_assert(sizeof(rotcc_device_info_t) == 61U, "device info payload layout changed");
+_Static_assert(sizeof(rotcc_gp_mode_t) == ROTCC_GP_MODE_LEN, "gp mode payload layout changed");
 _Static_assert(sizeof(upgrade_info_t) == ROTCC_UPGRADE_INFO_LEN, "upgrade info payload layout changed");
 _Static_assert(sizeof(rotkc_t) == ROTCC_KC_CODE_LEN, "key code payload layout changed");
 
@@ -132,10 +141,10 @@ static rotsta_t _reply_status(const rotcc_msg_t *msg, rotsta_t state)
 // Sends the final response, waits until the endpoint took it, then resets.
 static void _reply_and_reboot(const rotcc_msg_t *msg, rotsta_t state, const char *reason)
 {
-    hal_dt_printf(TAG "%s, result=0x%08x, rebooting\r\n", reason, (unsigned)state);
+    rotdt_printf(TAG "%s, result=0x%08x, rebooting\r\n", reason, (unsigned)state);
     _reply_status(msg, state);
     if (!rotcc_wait_idle(ROTCC_REBOOT_FLUSH_TIMEOUT_MS)) {
-        hal_dt_printf(TAG "response flush timeout before reboot\r\n");
+        rotdt_printf(TAG "response flush timeout before reboot\r\n");
     }
     upgrade_restart();
 }
@@ -220,9 +229,60 @@ static void _handle_sys_popup_set(const rotcc_msg_t *msg)
     state = db_update(DB_ITEM_OBI, DB_SAVE_TY_NOW);
     if (state != rotsta_success) {
         g_obi.fs.cc_popup = prev;
-        hal_dt_printf(TAG "popup save failed: 0x%08x\r\n", (unsigned)state);
+        rotdt_printf(TAG "popup save failed: 0x%08x\r\n", (unsigned)state);
     }
     _reply_status(msg, state);
+}
+
+static void _handle_gp_mode_get(const rotcc_msg_t *msg)
+{
+    rotcc_gp_mode_t info;
+
+    if (msg->payload_len != 0U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    info.gp_mode = ((uint32_t)g_obi.fs.gp_mode < (uint32_t)KPROP_GP_MAX) ? (uint8_t)g_obi.fs.gp_mode : (uint8_t)KPROP_GP_OFF;
+    info.rsv = 0U;
+    (void)rotcc_proto_reply(msg, &info, (uint16_t)sizeof(info));
+}
+
+static void _handle_gp_mode_set(const rotcc_msg_t *msg)
+{
+    uint8_t prev;
+    uint8_t mode;
+    rotsta_t state;
+
+    if (msg->payload_len != ROTCC_GP_MODE_LEN) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    mode = msg->payload[0];
+    if (mode >= (uint8_t)KPROP_GP_MAX) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    if ((uint8_t)g_obi.fs.gp_mode == mode) {
+        _reply_status(msg, rotsta_success);
+        return;
+    }
+
+    prev = (uint8_t)g_obi.fs.gp_mode;
+    g_obi.fs.gp_mode = (kprop_gp_ty)mode;
+    /* 必须等 flash 真正写完再重启，否则掉电/复位会丢掉新模式 */
+    state = db_update_sync(DB_ITEM_OBI, ROTCC_GP_SAVE_TIMEOUT_MS);
+    if (state != rotsta_success) {
+        g_obi.fs.gp_mode = (kprop_gp_ty)prev;
+        rotdt_printf(TAG "gp mode save failed: 0x%08x\r\n", (unsigned)state);
+        _reply_status(msg, state);
+        return;
+    }
+
+    /* 手柄模式改变会影响 USB 接口集合，保存成功后自动重启重新枚举 */
+    rotdt_printf(TAG "gp mode=%u saved, rebooting\r\n", (unsigned)mode);
+    _reply_and_reboot(msg, rotsta_success, "gamepad mode changed");
 }
 
 static void _handle_sys_info(const rotcc_msg_t *msg)
@@ -279,10 +339,10 @@ static void _handle_sys_reset(const rotcc_msg_t *msg)
     }
     /* RGB / advanced-matrix modules are not present on this device. */
     if ((options & (ROTCC_RESET_RGB | ROTCC_RESET_ADV_MT)) != 0U) {
-        hal_dt_printf(TAG "RGB/ADV reset ignored (module absent)\r\n");
+        rotdt_printf(TAG "RGB/ADV reset ignored (module absent)\r\n");
     }
     if (state != rotsta_success) {
-        hal_dt_printf(TAG "reset failed: 0x%08x\r\n", (unsigned)state);
+        rotdt_printf(TAG "reset failed: 0x%08x\r\n", (unsigned)state);
     }
     _reply_status(msg, state);
 }
@@ -333,7 +393,7 @@ static void _handle_upgrade_start(const rotcc_msg_t *msg, uint32_t fw_size, uint
 
     state = upgrade_start(fw_size, fw_crc32);
     if (state != rotsta_success) {
-        hal_dt_printf(TAG "upgrade start failed: 0x%08x\r\n", (unsigned)state);
+        rotdt_printf(TAG "upgrade start failed: 0x%08x\r\n", (unsigned)state);
         _upgrade_reset_session(true);
         _reply_status(msg, state);
         return;
@@ -344,7 +404,7 @@ static void _handle_upgrade_start(const rotcc_msg_t *msg, uint32_t fw_size, uint
     s_received_size = 0U;
     s_worker_state = WORKER_STATE_RECEIVING;
 
-    hal_dt_printf(TAG "upgrade start, size=%u, crc=0x%08x\r\n", (unsigned)s_fw_size, (unsigned)s_fw_crc32);
+    rotdt_printf(TAG "upgrade start, size=%u, crc=0x%08x\r\n", (unsigned)s_fw_size, (unsigned)s_fw_crc32);
     _reply_status(msg, rotsta_success);
 }
 
@@ -368,14 +428,14 @@ static void _handle_upgrade_finish(const rotcc_msg_t *msg, uint32_t fw_size, uin
 
     state = upgrade_finish();
     if (state != rotsta_success) {
-        hal_dt_printf(TAG "finish failed: 0x%08x\r\n", (unsigned)state);
+        rotdt_printf(TAG "finish failed: 0x%08x\r\n", (unsigned)state);
         _upgrade_reset_session(true);
         _reply_status(msg, state);
         return;
     }
 
     s_worker_state = WORKER_STATE_VERIFIED;
-    hal_dt_printf(TAG "verified %u bytes\r\n", (unsigned)s_received_size);
+    rotdt_printf(TAG "verified %u bytes\r\n", (unsigned)s_received_size);
     _reply_and_reboot(msg, rotsta_success, "upgrade completed");
 }
 
@@ -400,7 +460,7 @@ static void _handle_upgrade_request(const rotcc_msg_t *msg)
             break;
         case ROTCC_UPGRADE_REQ_STOP:
             _upgrade_reset_session(true);
-            hal_dt_printf(TAG "upgrade stopped by host\r\n");
+            rotdt_printf(TAG "upgrade stopped by host\r\n");
             _reply_status(msg, rotsta_success);
             break;
         case ROTCC_UPGRADE_REQ_FINISH:
@@ -432,7 +492,7 @@ static void _handle_upgrade_data(const rotcc_msg_t *msg)
 
     state = upgrade_write(msg->payload, msg->payload_len);
     if (state != rotsta_success) {
-        hal_dt_printf(TAG "data failed at %u: 0x%08x\r\n", (unsigned)s_received_size, (unsigned)state);
+        rotdt_printf(TAG "data failed at %u: 0x%08x\r\n", (unsigned)s_received_size, (unsigned)state);
         _upgrade_reset_session(true);
         _reply_status(msg, state);
         return;
@@ -440,7 +500,7 @@ static void _handle_upgrade_data(const rotcc_msg_t *msg)
 
     s_received_size += msg->payload_len;
     if ((s_received_size & 0x3FFFU) < msg->payload_len) {
-        hal_dt_printf(TAG "rx %u/%u\r\n", (unsigned)s_received_size, (unsigned)s_fw_size);
+        rotdt_printf(TAG "rx %u/%u\r\n", (unsigned)s_received_size, (unsigned)s_fw_size);
     }
     _reply_status(msg, rotsta_success);
 }
@@ -941,7 +1001,7 @@ static void _handle_calib_status_set(const rotcc_msg_t *msg)
     }
 
     state = keycal_set_status(msg->payload[0]);
-    hal_dt_printf(TAG "calib set 0x%02x, result=0x%08x\r\n", (unsigned)msg->payload[0], (unsigned)state);
+    rotdt_printf(TAG "calib set 0x%02x, result=0x%08x\r\n", (unsigned)msg->payload[0], (unsigned)state);
     _reply_status(msg, state);
 }
 
@@ -985,7 +1045,7 @@ static void _handle_calib_auto_set(const rotcc_msg_t *msg)
     state = db_update(DB_ITEM_OBI, DB_SAVE_TY_NOW);
     if (state != rotsta_success) {
         g_obi.fs.auto_calib = prev;
-        hal_dt_printf(TAG "auto calib save failed: 0x%08x\r\n", (unsigned)state);
+        rotdt_printf(TAG "auto calib save failed: 0x%08x\r\n", (unsigned)state);
     }
     _reply_status(msg, state);
 }
@@ -1000,7 +1060,7 @@ static void _handle_calib_sensor_rpt_set(const rotcc_msg_t *msg)
     }
 
     state = keycal_sensor_report_set(msg->payload[0], msg->payload[1]);
-    hal_dt_printf(TAG "sensor report set en=%u ty=%u, result=0x%08x\r\n", (unsigned)msg->payload[0], (unsigned)msg->payload[1], (unsigned)state);
+    rotdt_printf(TAG "sensor report set en=%u ty=%u, result=0x%08x\r\n", (unsigned)msg->payload[0], (unsigned)msg->payload[1], (unsigned)state);
     _reply_status(msg, state);
 }
 
@@ -1016,7 +1076,7 @@ static void _handle_calib_sensor_freq_set(const rotcc_msg_t *msg)
 
     freq = rotutil_get_le16(&msg->payload[0]);
     state = keycal_sensor_freq_set(freq);
-    hal_dt_printf(TAG "sensor report freq=%u, result=0x%08x\r\n", (unsigned)freq, (unsigned)state);
+    rotdt_printf(TAG "sensor report freq=%u, result=0x%08x\r\n", (unsigned)freq, (unsigned)state);
     _reply_status(msg, state);
 }
 
@@ -1058,6 +1118,9 @@ static const rotcc_cmd_entry_t cmd_table[] = {
     { ROTCC_CMD_CALIB,   ROTCC_CALIB_AUTO_SET,      _handle_calib_auto_set       },
     { ROTCC_CMD_CALIB,   ROTCC_CALIB_SENSOR_RPT_SET,  _handle_calib_sensor_rpt_set  },
     { ROTCC_CMD_CALIB,   ROTCC_CALIB_SENSOR_FREQ_SET, _handle_calib_sensor_freq_set },
+
+    { ROTCC_CMD_GP,      ROTCC_GP_MODE_GET,         _handle_gp_mode_get          },
+    { ROTCC_CMD_GP,      ROTCC_GP_MODE_SET,         _handle_gp_mode_set          },
 
     { ROTCC_CMD_UPGRADE, ROTCC_UPGRADE_INFO,        _handle_upgrade_info         },
     { ROTCC_CMD_UPGRADE, ROTCC_UPGRADE_REQUEST,     _handle_upgrade_request      },

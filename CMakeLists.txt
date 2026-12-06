@@ -10,10 +10,8 @@ cmake_minimum_required(VERSION 3.13)
 set(CONFIG_CHERRYUSB 1)
 set(CONFIG_USB_DEVICE 1)
 set(CONFIG_USB_DEVICE_HID 1)
+set(CONFIG_FREERTOS 1)
 set(CONFIG_USB_DEVICE_GAMEPAD 1)
-set(CONFIG_ECLIPSE_THREADX 1)
-#set(CONFIG_ECLIPSE_THREADX_TIMER_RESOURCE_MTIMER 1) to use mchtmr as system's tick source
-#set(CONFIG_ECLIPSE_THREADX_TIMER_RESOURCE_MTIMER 1)
 set(CONFIG_SEGGER_RTT 1)
 # set(CONFIG_SEGGER_RTT_PRINTF 1)
 
@@ -21,7 +19,7 @@ set(CONFIG_SEGGER_RTT 1)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/git.cmake)
 
 # 由本地化脚本注入：APP_NAME 必须在 find_package 之前定义
-set(APP_NAME usb-dev)
+set(APP_NAME rot40)
 # 引入工程内本地化 SDK、编译工具链和构建工具路径
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/localized_sdk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/localized_sdk.cmake)
@@ -48,6 +46,7 @@ if(NOT DEFINED HPM_SOC OR NOT DEFINED HPM_SOC_SERIES)
     message(FATAL_ERROR "HPM SDK did not report HPM_SOC/HPM_SOC_SERIES")
 endif()
 message(STATUS "Target SoC: ${HPM_SOC} (${HPM_SOC_SERIES}), board: ${BOARD}")
+
 sdk_compile_definitions("-DCHIP_SOC=${HPM_SOC}")
 sdk_compile_definitions("-DCHIP_SERIES_${HPM_SOC_SERIES}")
 sdk_compile_definitions("-DCHIP_BOARD_${BOARD}")

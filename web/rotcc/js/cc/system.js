@@ -158,9 +158,28 @@ async function writePopupState() {
     );
     appendLine(`[SYS] 驱动弹窗设置为${enabled ? '开启' : '关闭'}`);
   } catch (error) {
+    $chkPopup.checked = !enabled;
     setSysState(`设置驱动弹窗失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
+  }
+}
+
+/* 进入系统页时自动读取弹窗支持与当前状态。 */
+async function refreshSystemSettings() {
+  if (!device?.opened || links.length === 0 || sysBusy || kcBusy || isFirmwareActive()) {
+    return;
+  }
+  try {
+    await queryPopupSupport();
+  } catch (error) {
+    return;
+  }
+  if (ccPopupSupported !== true) return;
+  try {
+    await queryPopupState();
+  } catch (error) {
+    /* 支持状态已读到，状态读取失败时保留上次值 */
   }
 }
 

@@ -117,6 +117,7 @@ function clearKeyboards(message = '连接设备后显示按键布局') {
   renderParamKeyboard();
   renderAxisKeyboard();
   renderCalibKeyboard();
+  renderGamepadKeyboard();
 }
 
 /* 按设备上报的按键数量切换 40%/68%/80% 配列。 */
@@ -139,12 +140,13 @@ function applyKeyboardLayout(keyCount) {
   renderParamKeyboard();
   renderAxisKeyboard();
   renderCalibKeyboard();
+  renderGamepadKeyboard();
   appendLine(`[KC] 键盘配列：${layout.name}（${keyCount} 键）`);
   return true;
 }
 
 function syncKeycapSize() {
-  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard]) {
+  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard, $gamepadKeyboard]) {
     if (keyboard) fitKeyboardSize(keyboard);
   }
 }
@@ -249,6 +251,7 @@ function syncKeycaps() {
 
   syncSharedKeyboardValues(paramKeyEls);
   syncSharedKeyboardValues(axisKeyEls);
+  syncSharedKeyboardValues(gamepadKeyEls);
 }
 
 function selectKey(index) {

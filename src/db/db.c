@@ -4,8 +4,10 @@
 #include "rotver.h"
 #include "rotutil.h"
 
-#include "tx_api.h"
-#include "tx_config.h"
+#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
+#include "os_config.h"
 
 #define TAG "db: "
 
@@ -17,7 +19,7 @@
 #define DB_SNAPSHOT_ENABLE     (0)
 #endif
 #define DB_SAVE_DELAY_MS       (5000U)
-#define DB_SAVE_DELAY_TICKS    ((DB_SAVE_DELAY_MS * TX_TIMER_TICKS_PER_SECOND + 999U) / 1000U)
+#define DB_SAVE_DELAY_TICKS    pdMS_TO_TICKS(DB_SAVE_DELAY_MS)
 #define DB_SAVE_RETRY_MAX      (3U)
 #define DB_ITEM_BIT(item_ty)   (1UL << (uint32_t)(item_ty))
 
@@ -60,37 +62,36 @@ static volatile db_t db = {
     .item[DB_ITEM_OBKP]  = { .msg = { .offset = FLASH_OBKP_ADDR  - FLASH_BASE_ADDR, .cap = FLASH_OBKP_SIZ,  .name = "db_obkp  - property" } },
 };
 
-static TX_THREAD db_thread;
-static TX_SEMAPHORE s_wake_sem;
-static uint8_t db_thread_stack[DB_THREAD_STACK] __attribute__((aligned(8U)));
+static TaskHandle_t task_handle_db;
+static QueueHandle_t db_req_q;
+
+/* db_update 请求：所有运行期的脏标记/保存都由 db 线程串行处理 */
+typedef struct {
+    uint8_t type;
+    uint8_t save_type;
+    uint8_t sync;       /* 1: 保存完成后向 db_done_q 回报结果 */
+} db_req_t;
+
+#define DB_REQ_Q_LEN    (16U)
+
+/* 同步保存的完成通知与结果，仅支持一个等待任务 */
+static QueueHandle_t db_done_q;
+static volatile rotsta_t db_sync_result;
+static volatile bool db_sync_busy;
 
 static bool _type_valid(db_item_ty type) 
 {
     return (uint32_t)type < (uint32_t)DB_ITEM_MAX;
 }
 
-static void _state_snapshot(uint32_t *dirty, uint32_t *now)
-{
-    TX_INTERRUPT_SAVE_AREA
-
-    TX_DISABLE
-    *dirty = db.dirty_mask;
-    *now = db.now_mask;
-    TX_RESTORE
-}
-
 static rotsta_t _snapshot_type(db_item_ty type, db_save_ty save_type)
 {
     uint32_t type_bit = DB_ITEM_BIT(type);
-    TX_INTERRUPT_SAVE_AREA
 
     if (!_type_valid(type)) {
         return rotsta_db_invalid_type;
     }
-
-    TX_DISABLE
     if (!db.item[type].registered) {
-        TX_RESTORE
         return rotsta_db_not_registered;
     }
     db.item[type].generation++;
@@ -98,7 +99,6 @@ static rotsta_t _snapshot_type(db_item_ty type, db_save_ty save_type)
     if (save_type == DB_SAVE_TY_NOW) {
         db.now_mask |= type_bit;
     }
-    TX_RESTORE
 
     return rotsta_success;
 }
@@ -180,13 +180,10 @@ static rotsta_t _save_type(db_item_ty type)
     bool buffer_changed = false;
 #endif
     bool dropped = false;
-    TX_INTERRUPT_SAVE_AREA
 
-    TX_DISABLE
     generation = item->generation;
     size = item->buf_size;
     buf = (const uint8_t *)item->buf;
-    TX_RESTORE
 
     if ((buf == NULL) || (size == 0U)) {
         return rotsta_db_save_fail;
@@ -203,11 +200,8 @@ static rotsta_t _save_type(db_item_ty type)
         data = buf + offset;
 
 #if DB_SNAPSHOT_ENABLE
-        /* Snapshot this chunk with interrupts locked: no thread/ISR can modify the
-         * live buffer meanwhile, so flash always gets a coherent copy. */
-        TX_DISABLE
+        /* Snapshot this chunk so flash always gets a coherent copy. */
         memcpy((void *)db.snapshot, data, chunk);
-        TX_RESTORE
         data = (const uint8_t *)db.snapshot;
 #endif
 
@@ -225,7 +219,6 @@ static rotsta_t _save_type(db_item_ty type)
 #endif
     }
 
-    TX_DISABLE
     if (result == rotsta_success) {
         item->retry = 0U;
         /* Only clear the pending flags when nothing changed during the write. */
@@ -252,7 +245,6 @@ static rotsta_t _save_type(db_item_ty type)
         item->retry = 0U;
         dropped = true;
     }
-    TX_RESTORE
 
     if (result != rotsta_success) {
         if (dropped) {
@@ -268,14 +260,11 @@ static rotsta_t _save_type(db_item_ty type)
 static void _flush_dirty(void)
 {
     uint32_t dirty;
-    TX_INTERRUPT_SAVE_AREA
 
     /* A NOW request is satisfied once this batch is attempted; failed items keep
      * their dirty bit and are retried after the normal delay, up to DB_SAVE_RETRY_MAX. */
-    TX_DISABLE
     dirty = db.dirty_mask;
     db.now_mask = 0U;
-    TX_RESTORE
 
     for (uint32_t i = 0U; i < (uint32_t)DB_ITEM_MAX; i++) {
         if ((dirty & DB_ITEM_BIT(i)) != 0U) {
@@ -284,49 +273,72 @@ static void _flush_dirty(void)
     }
 }
 
-static void db_thread_entry(ULONG argument)
+/* 通知 db_update_sync 的调用方：本次保存已尝试完成 */
+static void _sync_done(db_item_ty type)
+{
+    uint8_t done = 1U;
+
+    if (db_done_q == NULL) {
+        return;
+    }
+    db_sync_result = ((db.dirty_mask & DB_ITEM_BIT(type)) == 0U) ? rotsta_success : rotsta_db_save_fail;
+    (void)xQueueSend(db_done_q, &done, 0);
+}
+
+static void db_thread_entry(void *argument)
 {
     (void)argument;
 
     for (;;) {
-        (void)tx_semaphore_get(&s_wake_sem, TX_WAIT_FOREVER);
+        db_req_t req;
 
-        for (;;) {
-            uint32_t dirty, now_mask;
+        /* 所有运行期请求都从队列串行进入，db 状态只由本线程修改 */
+        if (xQueueReceive(db_req_q, &req, portMAX_DELAY) != pdPASS) {
+            continue;
+        }
 
-            _state_snapshot(&dirty, &now_mask);
-            if (dirty == 0U) {
-                break;
-            }
+        if (_snapshot_type((db_item_ty)req.type, (db_save_ty)req.save_type) != rotsta_success) {
+            continue;
+        }
 
-            if (now_mask != 0U) {
-                printf(TAG "save successfully immediately\r\n");
-                _flush_dirty();
-                continue;
-            }
-
-            /* Delayed save: every new request restarts the 5s window. */
-            ULONG delay_start = tx_time_get();
-            printf(TAG "ty delay waiting 5s......\r\n");
-            UINT delay_ret = tx_semaphore_get(&s_wake_sem, DB_SAVE_DELAY_TICKS);
-            if (TX_SUCCESS == delay_ret) {
-                continue;
-            }
-
-            _state_snapshot(&dirty, &now_mask);
-            if (now_mask != 0U) {
-                continue;
-            }
-            printf(TAG "save successfully after a 5-second delay, elapsed=%u tick\r\n", (uint32_t)(tx_time_get() - delay_start));
+        if (req.save_type == DB_SAVE_TY_NOW) {
+            printf(TAG "save successfully immediately\r\n");
             _flush_dirty();
+            if (req.sync) {
+                _sync_done((db_item_ty)req.type);
+            }
+            continue;
+        }
+
+        /* Delayed save: every new request restarts the 5s window. */
+        TickType_t delay_start = xTaskGetTickCount();
+        printf(TAG "ty delay waiting 5s......\r\n");
+        for (;;) {
+            db_req_t next;
+
+            if (xQueueReceive(db_req_q, &next, DB_SAVE_DELAY_TICKS) == pdPASS) {
+                (void)_snapshot_type((db_item_ty)next.type, (db_save_ty)next.save_type);
+                if (next.save_type == DB_SAVE_TY_NOW) {
+                    printf(TAG "save successfully immediately\r\n");
+                    _flush_dirty();
+                    if (next.sync) {
+                        _sync_done((db_item_ty)next.type);
+                    }
+                    break;
+                }
+                delay_start = xTaskGetTickCount();
+                continue;
+            }
+
+            printf(TAG "save successfully after a 5-second delay, elapsed=%u tick\r\n", (unsigned)(xTaskGetTickCount() - delay_start));
+            _flush_dirty();
+            break;
         }
     }
 }
 
 rotsta_t db_update(db_item_ty type, db_save_ty save_type)
 {
-    rotsta_t result;
-
     if (!_type_valid(type)) {
         return rotsta_db_invalid_type;
     }
@@ -334,37 +346,83 @@ rotsta_t db_update(db_item_ty type, db_save_ty save_type)
         return rotsta_db_invalid_save_type;
     }
 
-    /* Non-blocking: only mark the item dirty and wake the saver. NOW is flushed as soon as the saver runs; D5S after 5s without further updates. */
-    result = _snapshot_type(type, save_type);
-    if (result != rotsta_success) {
-        return result;
-    }
-    // printf(TAG "update %s: %s\r\n", db.item[type].msg.name, (save_type == DB_SAVE_TY_NOW) ? "now" : "delay");
-    if ((DB_SAVE_TY_NOW == save_type) && (TX_NULL == tx_thread_identify())) {
-        /* Kernel not started yet (e.g. tx_application_define): only NOW is flushed
-         * here; D5S stays queued and is debounced by db_thread once it starts. */
+    if ((DB_SAVE_TY_NOW == save_type) && (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED)) {
+        /* 调度器启动前只有当前上下文访问 db，直接同步处理 */
+        rotsta_t result = _snapshot_type(type, save_type);
         uint32_t dirty;
-        TX_INTERRUPT_SAVE_AREA
-        _flush_dirty();
-        TX_DISABLE
-        dirty = db.dirty_mask;
-        TX_RESTORE
 
-        if (dirty != 0U) {
-            tx_semaphore_ceiling_put(&s_wake_sem, 1U); /* Save failed: let db_thread retry once the kernel is running. */
+        if (result != rotsta_success) {
+            return result;
+        }
+        _flush_dirty();
+        dirty = db.dirty_mask;
+
+        if ((dirty != 0U) && (db_req_q != NULL)) {
+            db_req_t retry = { .type = (uint8_t)type, .save_type = DB_SAVE_TY_NOW };
+            (void)xQueueSend(db_req_q, &retry, 0); /* 保存失败：调度器启动后由 db 线程重试 */
         }
         return ((dirty & DB_ITEM_BIT(type)) == 0U) ? rotsta_success : rotsta_db_save_fail;
     }
 
-    tx_semaphore_ceiling_put(&s_wake_sem, 1U);
-    return rotsta_success;
+    if (db_req_q == NULL) {
+        return rotsta_db_not_init;
+    }
+
+    db_req_t req = {
+        .type = (uint8_t)type,
+        .save_type = (uint8_t)save_type,
+        .sync = 0U,
+    };
+    return (xQueueSend(db_req_q, &req, 0) == pdPASS) ? rotsta_success : rotsta_db_lock_fail;
+}
+
+/* 立即保存并等待 db 线程写完 flash；同一时间只允许一个任务等待。 */
+rotsta_t db_update_sync(db_item_ty type, uint32_t timeout_ms)
+{
+    rotsta_t result;
+    uint8_t done = 0U;
+
+    if (!_type_valid(type)) {
+        return rotsta_db_invalid_type;
+    }
+    if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) {
+        return db_update(type, DB_SAVE_TY_NOW);
+    }
+    if ((db_req_q == NULL) || (db_done_q == NULL)) {
+        return rotsta_db_not_init;
+    }
+    if (db_sync_busy) {
+        return rotsta_db_lock_fail;
+    }
+    db_sync_busy = true;
+
+    /* 清掉可能残留的完成消息 */
+    (void)xQueueReceive(db_done_q, &done, 0);
+
+    db_req_t req = {
+        .type = (uint8_t)type,
+        .save_type = (uint8_t)DB_SAVE_TY_NOW,
+        .sync = 1U,
+    };
+    if (xQueueSend(db_req_q, &req, 0) != pdPASS) {
+        db_sync_busy = false;
+        return rotsta_db_lock_fail;
+    }
+
+    if (xQueueReceive(db_done_q, &done, pdMS_TO_TICKS(timeout_ms)) != pdPASS) {
+        db_sync_busy = false;
+        return rotsta_timeout;
+    }
+
+    result = db_sync_result;
+    db_sync_busy = false;
+    return result;
 }
 
 rotsta_t db_register(db_item_ty type, void *buf, uint32_t buf_size)
 {
     volatile item_t *item;
     rotsta_t result;
-    TX_INTERRUPT_SAVE_AREA
 
     if (!_type_valid(type)) {
         return rotsta_db_invalid_type;
@@ -390,9 +448,8 @@ rotsta_t db_register(db_item_ty type, void *buf, uint32_t buf_size)
         return result;
     }
 
-    TX_DISABLE
+    /* 只在调度器启动前由 db_init 调用，不存在并发 */
     item->registered = true;
-    TX_RESTORE
 
     return rotsta_success;
 }
@@ -406,11 +463,17 @@ rotsta_t db_init(void)
         return rotsta_db_init_fail;
     }
 
-    if (TX_SUCCESS != tx_semaphore_create(&s_wake_sem, "db_wake", 0U)) {
+    db_req_q = xQueueCreate(DB_REQ_Q_LEN, sizeof(db_req_t));
+    if (db_req_q == NULL) {
         return rotsta_db_init_fail;
     }
 
-    if (TX_SUCCESS != tx_thread_create(&db_thread, "db_thread", db_thread_entry, 0U, db_thread_stack, sizeof(db_thread_stack), DB_THREAD_PRIORITY, DB_THREAD_PRIORITY, TX_NO_TIME_SLICE, TX_AUTO_START)) {
+    db_done_q = xQueueCreate(1U, sizeof(uint8_t));
+    if (db_done_q == NULL) {
+        return rotsta_db_init_fail;
+    }
+
+    if (xTaskCreate(db_thread_entry, "task_handle_db", THREAD_STACK_DB / sizeof(StackType_t), NULL, THREAD_PRIORITY_DB, &task_handle_db) != pdPASS) {
         return rotsta_db_init_fail;
     }
 

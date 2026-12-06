@@ -6,16 +6,14 @@
 
 #include <string.h>
 
-#include "tx_api.h"
-#include "tx_config.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "os_config.h"
 
 
 #define TAG "keycalib: "
-#define KCALIB_EVT_FRAME        (0x1UL)
 
-static TX_THREAD calib_thread;
-static uint8_t calib_thread_stack[CALIB_THREAD_STACK] __attribute__((aligned(8U)));
-static TX_EVENT_FLAGS_GROUP calib_events;
+static TaskHandle_t thread_handle_calib = NULL;
 /* Packed sensor entries, split across frames when one frame cannot hold them all. */
 static uint8_t sensor_pack_buf[ROTCC_SENSOR_DATA_LEN * KBD_KEY_MAX] __attribute__((aligned(4)));
 
@@ -151,22 +149,15 @@ static rotsta_t _calib_commit(void)
 }
 
 /*
- * Always call resume: a task blocked on the event group was only marked for a
- * delayed suspend by tx_thread_suspend(), and resume is what lifts that mark
- * (TX_SUSPEND_LIFTED). TX_RESUME_ERROR just means it is already waiting.
+ * 校准线程只在 busy 时被唤醒：未校准且未开启上传时，线程永久阻塞在
+ * 任务通知上，不消耗 CPU；不需要额外的挂起/恢复操作。
+ * 任务通知值是当前帧缓冲区指针，后到的帧会覆盖旧值，线程总是处理最新帧。
  */
-static void _calib_task_resume(void)
+static void _calib_events_clear(void)
 {
-    UINT status = tx_thread_resume(&calib_thread);
-    if ((status != TX_SUCCESS) && (status != TX_SUSPEND_LIFTED) && (status != TX_RESUME_ERROR)) {
-        printf(TAG "resume failed: 0x%02x, state=%u\r\n", (unsigned)status, (unsigned)calib_thread.tx_thread_state);
-    }
-}
-
-static void _calib_task_suspend(void)
-{
-    if (calib_thread.tx_thread_state != TX_SUSPENDED) {
-        (void)tx_thread_suspend(&calib_thread);
+    if (thread_handle_calib != NULL) {
+        /* 把通知值清 0，等价于丢弃尚未处理的旧帧 */
+        (void)xTaskNotify(thread_handle_calib, 0U, eSetValueWithOverwrite);
     }
 }
 
@@ -292,18 +283,14 @@ static void _sensor_report(void)
  * Thread waits for one ADC frame event. Frames arrive at 8kHz; sensor upload
  * decimates them by rpt_div so any frequency up to the frame rate is possible.
  */
-static void calib_thread_entry(ULONG id)
+static void calib_thread_entry(void *arg)
 {
-    (void)id;
+    (void)arg;
+    keycal_sta_t *p_cal = &g_keycal_sta;
 
     for (;;) {
-        ULONG events = 0;
-        UINT status = tx_event_flags_get(&calib_events, KCALIB_EVT_FRAME, TX_OR_CLEAR, &events, TX_WAIT_FOREVER);
+        p_cal->frame = (uint16_t *)(uintptr_t)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-        if (status != TX_SUCCESS) {
-            continue;
-        }
-        keycal_sta_t *p_cal = &g_keycal_sta;
         if (_keycal_active()) {
             _calib_accumulate((const uint16_t *)p_cal->frame);
         }
@@ -322,12 +309,24 @@ void keycal_post_data(uint16_t *p_buf)
      * calibration copy stays private to the consumer. Calibration and sensor
      * upload both consume frames, so signal when either one is active.
      */
-    keycal_sta_t *p_cal = &g_keycal_sta;
-    if (p_cal->busy == 0) {
+    if ((g_keycal_sta.busy == 0) || (thread_handle_calib == NULL) || (p_buf == NULL)) {
         return;
     }
-    p_cal->frame = p_buf;
-    (void)tx_event_flags_set(&calib_events, KCALIB_EVT_FRAME, TX_OR);
+
+    uint32_t ulValue = (uint32_t)(uintptr_t)p_buf;
+
+    if (xPortIsInsideInterrupt() != pdFALSE) {
+        BaseType_t higherPriorityTaskWoken = pdFALSE;
+        if (pdPASS != xTaskNotifyFromISR(thread_handle_calib, ulValue, eSetValueWithOverwrite, &higherPriorityTaskWoken)) {
+            portYIELD_FROM_ISR(higherPriorityTaskWoken);
+            printf("failed to notify calib task in interrupt\r\n");
+        }
+    }
+    else {
+        if (pdPASS != xTaskNotify(thread_handle_calib, ulValue, eSetValueWithOverwrite)) {
+            printf("failed to notify calib task in thread\r\n");
+        }
+    }
 }
 
 rotsta_t keycal_set_status(uint8_t sta)
@@ -344,10 +343,9 @@ rotsta_t keycal_set_status(uint8_t sta)
         memset(p_cal->top_lck, 0, sizeof(p_cal->top_lck));
         memset(p_cal->finish_bit, 0, sizeof(p_cal->finish_bit));
         p_cal->cal_frames = 0;
-        (void)tx_event_flags_set(&calib_events, 0, TX_AND);
+        _calib_events_clear();
         p_cal->busy = 1;
         p_cal->sta = KCAL_STA_START;
-        _calib_task_resume();
         printf(TAG "start\r\n");
         return rotsta_success;
     }
@@ -373,8 +371,7 @@ rotsta_t keycal_set_status(uint8_t sta)
         p_cal->sta = (state == rotsta_success) ? KCAL_STA_FINISH : KCAL_STA_STOP;
     }
     if (p_cal->busy == 0) {
-        (void)tx_event_flags_set(&calib_events, 0, TX_AND);
-        _calib_task_suspend();
+        _calib_events_clear();
     }
     return state;
 }
@@ -396,7 +393,6 @@ rotsta_t keycal_sensor_report_set(uint8_t en, uint8_t data_ty)
         }
         p_cal->rpt_en = 1;
         p_cal->busy = 1;
-        _calib_task_resume();
         printf(TAG "sensor report on, ty=%u, %u Hz\r\n", (unsigned)data_ty, (unsigned)p_cal->rpt_freq);
         return rotsta_success;
     }
@@ -407,8 +403,7 @@ rotsta_t keycal_sensor_report_set(uint8_t en, uint8_t data_ty)
     p_cal->rpt_en = 0;
     p_cal->busy = _keycal_active() ? 1 : 0;
     if (p_cal->busy == 0) {
-        (void)tx_event_flags_set(&calib_events, 0, TX_AND);
-        _calib_task_suspend();
+        _calib_events_clear();
     }
     printf(TAG "sensor report off\r\n");
     return rotsta_success;
@@ -457,16 +452,11 @@ rotsta_t keycal_init(void)
         printf(TAG "keymag init failed: 0x%08x, using defaults\r\n", (unsigned)result);
     }
 
-    if (tx_event_flags_create(&calib_events, "calib_evt") != TX_SUCCESS) {
-        printf(TAG "event group create failed\r\n");
-        return rotsta_fail;
-    }
-
-    if (tx_thread_create(&calib_thread, "calib_thread", calib_thread_entry, 0, calib_thread_stack, sizeof(calib_thread_stack), CALIB_THREAD_PRIORITY, CALIB_THREAD_PRIORITY, TX_NO_TIME_SLICE, TX_DONT_START) != TX_SUCCESS) {
+    if (xTaskCreate(calib_thread_entry, "thread_handle_calib", THREAD_STACK_CALIB, NULL, THREAD_PRIORITY_CALIB, &thread_handle_calib) != pdPASS) {
         printf(TAG "thread create failed\r\n");
         return rotsta_fail;
     }
-    printf(TAG "task ready, state=%u\r\n", (unsigned)calib_thread.tx_thread_state);
+    printf(TAG "task ready\r\n");
 
     return result;
 }

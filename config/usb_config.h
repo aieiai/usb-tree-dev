@@ -61,11 +61,6 @@
 #define CONFIG_USBD_BUSID 0
 #define CONFIG_USBD_REG_BASE CONFIG_HPM_USBD_BASE
 
-/* Ep0 in and out transfer buffer */
-#ifndef CONFIG_USBDEV_REQUEST_BUFFER_LEN
-#define CONFIG_USBDEV_REQUEST_BUFFER_LEN 512
-#endif
-
 /* Enable USB SOF */
 // #define CONFIG_USBDEV_SOF_ENABLE
 
@@ -73,6 +68,11 @@
 #   define ROT_CC_SIZE  (512)
 #else
 #   define ROT_CC_SIZE  (64)
+#endif
+
+/* Ep0 in and out transfer buffer */
+#ifndef CONFIG_USBDEV_REQUEST_BUFFER_LEN
+#define CONFIG_USBDEV_REQUEST_BUFFER_LEN 512
 #endif
 
 /* Setup packet log for debug */

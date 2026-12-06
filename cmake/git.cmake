@@ -26,7 +26,16 @@ function(get_git_hash GIT_HASH)
        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
        OUTPUT_VARIABLE _git_hash
        OUTPUT_STRIP_TRAILING_WHITESPACE
+       RESULT_VARIABLE _git_hash_result
     )
+
+    # 仓库还没有任何提交时 rev-parse 会失败并把 "HEAD" 留在输出里，
+    # 不能把它拼进 -DROTVER_GIT_HASH=0x...，交给头文件里的默认值。
+    if(NOT _git_hash_result EQUAL 0 OR NOT _git_hash MATCHES "^[0-9a-fA-F]+$")
+        set(${GIT_HASH} "" PARENT_SCOPE)
+        message(STATUS "Git hash (${_git_hash_mode}): unavailable")
+        return()
+    endif()
 
     if(ARG_SHORT8)
         string(SUBSTRING "${_git_hash}" 0 8 _git_hash)

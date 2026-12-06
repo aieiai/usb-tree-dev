@@ -10,18 +10,39 @@ renderAxisTabs();
 ccSetNotificationHandler(handleCcNotification);
 if (globalThis.ResizeObserver) {
   const keyboardObserver = new ResizeObserver(syncKeycapSize);
-  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard]) {
+  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard, $gamepadKeyboard]) {
     keyboardObserver.observe(keyboard.closest('.keyboard-card'));
   }
   new ResizeObserver(syncBoardSize).observe($pickerGroups);
 }
 
 const navButtons = [...document.querySelectorAll('.nav-btn')];
+let currentView = 'remap';
+
+/* 进入页面时自动读取该页的设置，不再依赖“读取”按钮。 */
+function autoReadView(name) {
+  if (!device?.opened || links.length === 0 || sysBusy || kcBusy || isFirmwareActive()) {
+    return;
+  }
+  if (name === 'gamepad') {
+    refreshGamepadSettings();
+  } else if (name === 'system') {
+    refreshSystemSettings();
+  } else if (name === 'calib') {
+    refreshCalibSettings();
+  } else if (name === 'axis') {
+    scheduleAxisTypeRead();
+  }
+}
+
 function selectView(name) {
+  const changed = currentView !== name;
+  currentView = name;
+
   for (const btn of navButtons) {
     btn.classList.toggle('active', btn.dataset.view === name);
   }
-  for (const view of ['remap', 'param', 'axis', 'calib', 'upgrade', 'system', 'debug']) {
+  for (const view of ['remap', 'param', 'axis', 'calib', 'upgrade', 'gamepad', 'system', 'debug']) {
     document.getElementById(`view-${view}`)
       .classList.toggle('active', view === name);
   }
@@ -39,6 +60,7 @@ function selectView(name) {
       drawSensorChart();
     });
   }
+  if (changed) autoReadView(name);
 }
 for (const btn of navButtons) {
   btn.addEventListener('click', () => selectView(btn.dataset.view));
@@ -70,13 +92,12 @@ $btnKeyCount.addEventListener('click', () => {
   queryKeyCount().catch(() => {});
 });
 $btnSysReboot.addEventListener('click', rebootDevice);
-$btnPopupSupport.addEventListener('click', () => {
-  queryPopupSupport().catch(() => {});
+$chkPopup.addEventListener('change', writePopupState);
+$chkGpEnable.addEventListener('change', () => {
+  refreshControls();
+  writeGpMode();
 });
-$btnPopupRead.addEventListener('click', () => {
-  queryPopupState().catch(() => {});
-});
-$btnPopupWrite.addEventListener('click', writePopupState);
+$selGpMode.addEventListener('change', onGpTypeChange);
 $btnSysReset.addEventListener('click', () => {
   let options = 0;
   if ($chkResetKc.checked) options |= SYS_RESET_KC;
@@ -91,9 +112,6 @@ $btnSysReset.addEventListener('click', () => {
 $btnSysResetAll.addEventListener('click', () => {
   resetDevice(SYS_RESET_ALL, '恢复出厂');
 });
-$btnCalibRead.addEventListener('click', () => {
-  queryCalibStatus().catch(() => {});
-});
 $btnCalibStart.addEventListener('click', () => {
   writeCalibStatus(CC.CALIB_STA_START).catch(() => {});
 });
@@ -103,12 +121,9 @@ $btnCalibFinish.addEventListener('click', () => {
 $btnCalibStop.addEventListener('click', () => {
   writeCalibStatus(CC.CALIB_STA_STOP).catch(() => {});
 });
-$btnAutoCalibRead.addEventListener('click', () => {
-  queryAutoCalib().catch(() => {});
-});
-$btnAutoCalibWrite.addEventListener('click', writeAutoCalib);
-$btnSensorRptWrite.addEventListener('click', writeSensorReport);
-$btnSensorFreqWrite.addEventListener('click', writeSensorFreq);
+$chkAutoCalib.addEventListener('change', writeAutoCalib);
+$chkSensorRpt.addEventListener('change', writeSensorReport);
+$numSensorFreq.addEventListener('change', writeSensorFreq);
 $btnSensorPause.addEventListener('click', () => setSensorPaused(!sensorPaused));
 $btnSensorZoomIn.addEventListener('click', () => zoomSensorView(0.5));
 $btnSensorZoomOut.addEventListener('click', () => zoomSensorView(2));
@@ -138,7 +153,6 @@ $sensorChart.addEventListener('pointerleave', onSensorChartPointerLeave);
 $sensorChart.addEventListener('dblclick', resetSensorView);
 $btnParamSelectAll.addEventListener('click', selectAllParamKeys);
 $btnParamClear.addEventListener('click', clearParamSelection);
-$btnAxisRead.addEventListener('click', readAxisTypes);
 $btnAxisSelectAll.addEventListener('click', selectAllAxisKeys);
 $btnAxisClear.addEventListener('click', clearAxisSelection);
 $axisValue.addEventListener('change', () => {

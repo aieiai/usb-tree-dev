@@ -20,6 +20,7 @@ extern "C" {
 #define ROTCC_SENSOR_RPT_LEN        (2U)
 #define ROTCC_SENSOR_FREQ_LEN       (4U)
 #define ROTCC_SENSOR_DATA_LEN       (6U)
+#define ROTCC_GP_MODE_LEN           (2U)
 
 /*
  * Per-key commands:
@@ -43,6 +44,7 @@ enum {
     ROTCC_CMD_AXIS = 0x03,
     ROTCC_CMD_CALIB = 0x04,
     ROTCC_CMD_NOTIFY = 0x05,
+    ROTCC_CMD_GP = 0x06,
 };
 
 enum {
@@ -99,6 +101,11 @@ enum {
     ROTCC_NOTIFY_EXCEPTION = 0x00,
     ROTCC_NOTIFY_SENSOR = 0x01,
     ROTCC_NOTIFY_CALIB_STA = 0x02,
+};
+
+enum {
+    ROTCC_GP_MODE_GET = 0x00,
+    ROTCC_GP_MODE_SET = 0x01,
 };
 
 /* sensor_data_t.dat_ty: which union member the record carries.

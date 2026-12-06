@@ -122,15 +122,18 @@
   #view-remap,
   #view-param,
   #view-axis,
-  #view-calib { overflow-y: auto; }
+  #view-calib,
+  #view-gamepad { overflow-y: auto; }
   #view-remap > .interface,
   #view-param > .interface,
   #view-axis > .interface,
-  #view-calib > .interface { min-height: 0; }
+  #view-calib > .interface,
+  #view-gamepad > .interface { min-height: 0; }
   #view-remap > .keyboard-card,
   #view-param > .keyboard-card,
   #view-axis > .keyboard-card,
-  #view-calib > .keyboard-card {
+  #view-calib > .keyboard-card,
+  #view-gamepad > .keyboard-card {
     flex: 4 1 0;
     min-height: 120px;
     padding: 10px;
@@ -141,6 +144,10 @@
   #view-remap > .interface:not(.keyboard-card),
   #view-param > .interface:not(.keyboard-card),
   #view-axis > .interface:not(.keyboard-card) {
+    flex: 6 1 0;
+    min-height: 200px;
+  }
+  #view-gamepad > .gp-workspace {
     flex: 6 1 0;
     min-height: 200px;
   }
@@ -160,6 +167,24 @@
   .calib-workspace > .sensor-panel {
     display: flex;
     flex-direction: column;
+  }
+  /* 手柄页：左侧配置，右侧说明 */
+  .gp-workspace {
+    display: grid;
+    grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.1fr);
+    gap: 10px;
+    align-items: start;
+  }
+  .gp-workspace > .interface { min-height: 0; }
+  .gp-enable {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+  }
+  .gp-enable input {
+    width: 18px;
+    height: 18px;
   }
   .sensor-panel .interface-head { flex: none; }
   .sensor-chart-body {
@@ -668,4 +693,6 @@
       min-height: 320px;
       margin-bottom: 10px;
     }
+    .gp-workspace { display: block; }
+    .gp-workspace > .interface { margin-bottom: 10px; }
   }
