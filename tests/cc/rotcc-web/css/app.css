@@ -460,15 +460,29 @@
     border-color: #48bb78;
   }
   .sensor-freq { width: 84px; }
-  #sensorChartValue { font-size: 12px; }
+  #sensorChartValue {
+    font-size: 12px;
+    font-family: Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+    text-align: right;
+    line-height: 1.5;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .sensor-toolbar {
     flex: none;
     display: flex;
     align-items: center;
     gap: 6px;
+    flex-wrap: wrap;
     padding: 0 10px 8px;
   }
   .sensor-toolbar button { padding: 4px 10px; }
+  .sensor-toolbar button[hidden] { display: none; }
+  #sensorRecordState { font-size: 12px; }
+  #sensorRecordState.rec { color: var(--accent); }
   #sensorZoomState { margin-left: auto; font-size: 12px; }
   #sensorChart {
     display: block;

@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 <title> USB Debug Tool </title>
-  <link rel="stylesheet" href="./css/app.css?v=4">
+  <link rel="stylesheet" href="./css/app.css?v=5">
 </head>
 <body>
 <header>
@@ -217,8 +217,8 @@
           量程；点击完成校准时保存量程并重新计算触发曲线，停止校准则放弃
           本次采样。自校准是设备上电后的自动校准开关，保存在板载信息里。
           sensor 上报开启后，设备按固定频率把所有按键sensor的数据发到上位机，
-          键盘上会实时显示行程（mm）；点击按键可查看该键最近 3 秒的 dist 曲线，
-          曲线按下为蓝色、释放为粉红色，状态切换处按下打绿点、释放打红点。
+          键盘上会实时显示行程（mm）；点击按键可查看该键最近 10 秒的曲线，
+          可切换 dist/val 与滤波前后对比，支持极值线、暂停缩放和录制导出。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
@@ -248,13 +248,29 @@
         <section class="interface sensor-panel">
           <div class="interface-head">
             <strong id="sensorChartTitle" class="grow">sensor 曲线</strong>
-            <span id="sensorChartValue" class="muted">选择按键查看 dist</span>
+            <span id="sensorChartValue" class="muted">选择按键查看曲线</span>
           </div>
           <div class="sensor-toolbar">
+            <label for="selSensorMetric">格式</label>
+            <select id="selSensorMetric">
+              <option value="3">行程 dist 对比</option>
+              <option value="2">传感器值 val 对比</option>
+              <option value="1">行程 dist</option>
+              <option value="0">传感器值 val</option>
+            </select>
+            <label class="check"><input id="chkSensorShowRaw" type="checkbox" checked> raw</label>
+            <label class="check"><input id="chkSensorShowFiltered" type="checkbox" checked> flt</label>
+            <label class="check"><input id="chkSensorExtrema" type="checkbox" checked> 极值线</label>
             <button id="btnSensorPause" class="secondary" disabled>暂停</button>
             <button id="btnSensorZoomOut" class="secondary" disabled>缩小</button>
             <button id="btnSensorZoomIn" class="secondary" disabled>放大</button>
             <button id="btnSensorReset" class="secondary" disabled>复位</button>
+            <button id="btnSensorRecord" class="secondary" disabled
+              title="独立录制当前按键的连续数据，不受 10s 窗口限制（上限 50 万条）">开始录制</button>
+            <button id="btnSensorRecordClear" class="secondary" hidden>清除录制</button>
+            <span id="sensorRecordState" class="muted">未录制</span>
+            <button id="btnSensorExport" class="secondary" disabled
+              title="导出当前按键的曲线数据（Excel）">导出 Excel</button>
             <span id="sensorZoomState" class="muted">滚轮缩放 / 拖动平移</span>
           </div>
           <div class="sensor-chart-body">
@@ -286,7 +302,7 @@
   </main>
 </div>
 
-  <script src="./js/core.js?v=2"></script>
+  <script src="./js/core.js?v=3"></script>
   <script src="./js/protocol/rotgen.js?v=1"></script>
   <script src="./js/protocol/rotcc.js?v=3"></script>
   <script src="./js/cc/client.js?v=1"></script>
@@ -294,7 +310,9 @@
   <script src="./js/cc/request.js?v=1"></script>
   <script src="./js/cc/device-info.js"></script>
   <script src="./js/cc/system.js?v=1"></script>
-  <script src="./js/cc/calib.js?v=16"></script>
+  <script src="./js/xlsx.js?v=1"></script>
+  <script src="./js/cc/calib.js?v=17"></script>
+  <script src="./js/cc/sensor.js?v=1"></script>
   <script src="./js/keymap/data.js?v=2"></script>
   <script src="./js/keymap/picker.js"></script>
   <script src="./js/keymap/keyboard.js?v=2"></script>
@@ -304,6 +322,6 @@
   <script src="./js/ui.js?v=1"></script>
   <script src="./js/interfaces.js?v=2"></script>
   <script src="./js/keymap/layers.js"></script>
-  <script src="./js/app.js?v=3"></script>
+  <script src="./js/app.js?v=4"></script>
 </body>
 </html>

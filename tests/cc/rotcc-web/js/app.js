@@ -35,7 +35,7 @@ function selectView(name) {
   /* 校准页隐藏时画布尺寸为 0，显示后补画一次 sensor 曲线。 */
   if (name === 'calib') {
     requestAnimationFrame(() => {
-      updateSensorChartTitle();
+      sensorUpdateChartTitle();
       drawSensorChart();
     });
   }
@@ -113,6 +113,22 @@ $btnSensorPause.addEventListener('click', () => setSensorPaused(!sensorPaused));
 $btnSensorZoomIn.addEventListener('click', () => zoomSensorView(0.5));
 $btnSensorZoomOut.addEventListener('click', () => zoomSensorView(2));
 $btnSensorReset.addEventListener('click', resetSensorView);
+$btnSensorRecord.addEventListener('click', sensorToggleRecord);
+$btnSensorRecordClear.addEventListener('click', sensorRecordClear);
+$btnSensorExport.addEventListener('click', sensorExportExcel);
+$selSensorMetric.addEventListener('change', applySensorDataTy);
+$chkSensorExtrema.addEventListener('change', () => {
+  sensorShowExtrema = $chkSensorExtrema.checked;
+  drawSensorChart();
+});
+$chkSensorShowRaw.addEventListener('change', () => {
+  sensorShowRaw = $chkSensorShowRaw.checked;
+  drawSensorChart();
+});
+$chkSensorShowFiltered.addEventListener('change', () => {
+  sensorShowFiltered = $chkSensorShowFiltered.checked;
+  drawSensorChart();
+});
 $sensorChart.addEventListener('wheel', onSensorChartWheel, { passive: false });
 $sensorChart.addEventListener('pointerdown', onSensorChartPointerDown);
 $sensorChart.addEventListener('pointermove', onSensorChartPointerMove);
