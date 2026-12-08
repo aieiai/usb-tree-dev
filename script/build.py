@@ -17,7 +17,7 @@
     --hpm-build-type  HPM 构建类型，默认 flash_xip
     --config          编译配置，可选 debug / release，默认 debug
     --release         等同于 --config release
-    --clean           编译前删除 build/ 目录
+    --clean           编译前清理编译产物（保留 build/segger_embedded_studio，SES 可保持打开）
     --refresh-toolchain 重新复制 tools/ 和 toolchain/（需要原 SDK）
 
 使用示例：
@@ -45,7 +45,6 @@
 """
 
 import argparse
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -125,7 +124,8 @@ def main(argv=None):
     parser.add_argument(
         "--clean",
         action="store_true",
-        help="编译前删除 build/ 目录。示例：python script/build.py --clean",
+        help="编译前清理编译产物（保留 build/segger_embedded_studio）。"
+        "示例：python script/build.py --clean",
     )
     parser.add_argument(
         "--refresh-toolchain",
@@ -222,9 +222,32 @@ def main(argv=None):
         env = lp.make_tool_env(lp.PROJECT_DIR, localized_name)
         build_dir = lp.PROJECT_DIR / "build"
 
-        # 需要清理时删除整个 build 目录
-        if args.clean and build_dir.exists():
-            shutil.rmtree(build_dir)
+        # 工程目录若位于低完整性（Low IL）位置，工具链进程也会以 Low IL 运行，
+        # 无法写入系统 TEMP（Medium IL），gcc 会报
+        # "Cannot create temporary file ... Permission denied"。
+        # 把临时目录指到工程内部，避免依赖系统 TEMP 权限。
+        temp_dir = build_dir / ".tmp"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        env["TEMP"] = str(temp_dir)
+        env["TMP"] = str(temp_dir)
+        env["TMPDIR"] = str(temp_dir)
+
+        # 需要清理时只清理编译产物，保留 build 目录
+        # （SES 打开工程时会占用 build/segger_embedded_studio，直接删除整个 build 会失败）
+        if args.clean and build_dir.is_dir():
+            print("[clean] 清理上次的编译产物 ...", flush=True)
+            rc = subprocess.run(
+                [str(cmake), "--build", str(build_dir), "--target", "clean"],
+                env=env,
+                check=False,
+            ).returncode
+            if rc != 0:
+                print(
+                    "[clean] 清理失败（exit=%d），继续编译（可能不是全量）。" % rc,
+                    flush=True,
+                )
+        elif args.clean:
+            print("[clean] 构建目录不存在，跳过清理。", flush=True)
 
         print(
             "开始编译：工程=%s，板卡=%s，构建类型=%s，配置=%s"

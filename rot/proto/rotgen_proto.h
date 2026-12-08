@@ -120,6 +120,17 @@ void rotgen_feed(rotgen_t *g, const void *data, uint16_t len);
 /* Encodes one frame and hands it to the registered send callback. */
 rotsta_t rotgen_send(rotgen_t *g, uint8_t options, uint8_t dst, const void *payload, uint16_t payload_len);
 
+/*
+ * 只编码不发送：把一帧写进调用者提供的缓冲区，返回帧总长，0 表示失败。
+ *
+ * 给异步发送用。同步的 rotgen_send() 用栈缓冲，必须等传输完成才能返回；
+ * 高速上报（sensor 8kHz）需要"编码进静态缓冲 -> 提交 -> 立刻返回"，
+ * 缓冲由调用者保证在完成中断到来前不被改写。
+ */
+uint16_t rotgen_encode(rotgen_t *g, uint8_t options, uint8_t dst,
+                       const void *payload, uint16_t payload_len,
+                       uint8_t *out, uint16_t out_cap);
+
 
 
 #ifdef __cplusplus

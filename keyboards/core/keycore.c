@@ -1,11 +1,4 @@
 #include "keycore.h"
-#include "drv_hall.h"
-#include "rotdt.h"
-
-#include "FreeRTOS.h"
-#include "task.h"
-#include "os_config.h"
-
 #include "keyrt.h"
 #include "keymap.h"
 #include "keycode.h"
@@ -23,9 +16,17 @@
 #include "keymouse.h"
 #include "keyhid.h"
 #include "keygamepad.h"
+
+
+#include "FreeRTOS.h"
+#include "task.h"
+#include "os_config.h"
+
+#include "rotatomic.h"
+
+#include "drv_hall.h"
 #include "usb/keyboard/hal_kbd.h"
 
-#include <string.h>
 
 #if defined(__GNUC__) && !defined(__OPTIMIZE__)
 #pragma GCC optimize("O2")
@@ -58,7 +59,7 @@ typedef struct {
 
     uint64_t run_time;
     uint32_t usb_gen;
-    volatile uint16_t frame_ntf_cnt;
+    volatile uint32_t frame_ntf_cnt;
     uint32_t *frame;
     uint16_t buf[2][KBD_KEY_MAX];
     uint8_t  buf_idx : 1;
@@ -72,66 +73,6 @@ typedef struct {
 
 static keycore_t g_keycore = {0};
 
-/* 帧处理诊断：每秒统计实际处理帧数、单帧最长耗时和处理间隔。
- * 处理间隔 = 上一帧耗时 + 等帧时间，稳定时应约为 125us。 */
-#define CORE_DIAG_PERIOD_US     (1000000U)
-
-static uint64_t s_diag_proc_tick;
-static uint64_t s_diag_rpt_tick;
-static uint32_t s_diag_frames;
-static uint32_t s_diag_gap_min = UINT32_MAX;
-static uint32_t s_diag_gap_max;
-static uint32_t s_diag_max_keys;
-static uint32_t s_diag_max_cal;
-static uint32_t s_diag_max_typing;
-
-static void _core_diag_frame(uint64_t now, uint64_t t_keys, uint64_t t_cal, uint64_t t_end)
-{
-    uint32_t keys_us;
-    uint32_t cal_us;
-    uint32_t typing_us;
-
-    if (s_diag_proc_tick != 0U) {
-        uint32_t gap_us = (uint32_t)((now - s_diag_proc_tick) / core_freq_mhz);
-
-        if (gap_us < s_diag_gap_min) {
-            s_diag_gap_min = gap_us;
-        }
-        if (gap_us > s_diag_gap_max) {
-            s_diag_gap_max = gap_us;
-        }
-    }
-    s_diag_proc_tick = now;
-    s_diag_frames++;
-
-    keys_us   = (uint32_t)((t_keys - now) / core_freq_mhz);
-    cal_us    = (uint32_t)((t_cal - t_keys) / core_freq_mhz);
-    typing_us = (uint32_t)((t_end - t_cal) / core_freq_mhz);
-
-    if (keys_us > s_diag_max_keys) {
-        s_diag_max_keys = keys_us;
-    }
-    if (cal_us > s_diag_max_cal) {
-        s_diag_max_cal = cal_us;
-    }
-    if (typing_us > s_diag_max_typing) {
-        s_diag_max_typing = typing_us;
-    }
-
-    if ((now - s_diag_rpt_tick) >= ((uint64_t)core_freq_mhz * CORE_DIAG_PERIOD_US)) {
-        s_diag_rpt_tick = now;
-        rotdt_printf(TAG "frame %u/s keys=%uus cal=%uus typing=%uus gap=%u..%uus\r\n",
-                      (unsigned)s_diag_frames, (unsigned)s_diag_max_keys,
-                      (unsigned)s_diag_max_cal, (unsigned)s_diag_max_typing,
-                      (unsigned)s_diag_gap_min, (unsigned)s_diag_gap_max);
-        s_diag_frames = 0U;
-        s_diag_max_keys = 0U;
-        s_diag_max_cal = 0U;
-        s_diag_max_typing = 0U;
-        s_diag_gap_min = UINT32_MAX;
-        s_diag_gap_max = 0U;
-    }
-}
 
 static inline void keycore_find_ki(uint8_t si, uint16_t data)
 {
@@ -427,7 +368,7 @@ static void core_suspend(void)
     }
 }
 
-static void thread_core_entry(void *arg)
+static void _thread_entry_core(void *arg)
 {
     (void)arg;
     keymap_t *p_map   = &g_keymap;
@@ -436,7 +377,7 @@ static void thread_core_entry(void *arg)
     keymag_t  *p_mag = NULL;
     keyattr_t *p_attr = NULL;
     const keyaxis_para_t *p_axis = NULL;
-    uint64_t t_now = 0, t_keys = 0, t_cal = 0, t_end = 0;
+    uint64_t t_now = 0, t_end = 0;
     uint16_t cur_v = 0, frames = 0, *p_buf = NULL;
 
     for (;;) {
@@ -449,13 +390,9 @@ static void thread_core_entry(void *arg)
             p_core->ntf_time_max =  p_core->ntf_time;
         }
 
-        /* 与 ISR 竞争，取出上一次处理之后累积的帧数 */
-        {
-            uint32_t irq_state = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-            frames = p_core->frame_ntf_cnt;
-            p_core->frame_ntf_cnt = 0U;
-            restore_global_irq(irq_state);
-        }
+        /* 与 ISR 竞争，取出上一次处理之后累积的帧数。
+         * 单写者（ISR）+ 单读者（本线程），原子交换即可，不用关中断。 */
+        frames = (uint16_t)rotaomc_swap(&p_core->frame_ntf_cnt, 0U);
         if (frames == 0U) {
             frames = 1U;
         }
@@ -497,8 +434,6 @@ static void thread_core_entry(void *arg)
             //}
         }
 
-        t_keys = hpm_csr_get_core_mcycle();
-
         if (__builtin_expect(_keycal_busy(), 0)) {
             keycal_post_data(p_buf);
             if (_keycal_active()) {
@@ -512,28 +447,25 @@ static void thread_core_entry(void *arg)
         }
 
         p_core->cal_susp = 0;
-        
-        t_cal = hpm_csr_get_core_mcycle();
 
         core_process(frames);
 
         t_end = hpm_csr_get_core_mcycle();
 
         p_core->run_time = (uint32_t)(t_end - t_now) / core_freq_mhz;
-        // _core_diag_frame(t_now, t_keys, t_cal, t_end);
     }
 }
 
 static void keycore_recv_cb(uint32_t *p_buf)
 {
-    // if (NULL == thread_handle_core) {
-    //     return;
-    // }
+    if (NULL == thread_handle_core) {
+        return;
+    }
 
-    uint32_t ulValue = (uint32_t)(uintptr_t)p_buf;
-    g_keycore.ntf_tick = hpm_csr_get_core_mcycle();
-    g_keycore.frame_ntf_cnt++;
     BaseType_t result;
+    uint32_t ulValue = (uint32_t)(uintptr_t)p_buf;
+    rotaomc_inc(&g_keycore.frame_ntf_cnt);
+    g_keycore.ntf_tick = hpm_csr_get_core_mcycle();
 
     if (xPortIsInsideInterrupt() != pdFALSE) {
         BaseType_t higherPriorityTaskWoken = pdFALSE;
@@ -545,7 +477,8 @@ static void keycore_recv_cb(uint32_t *p_buf)
     }
     
     if (pdPASS != result) {
-        printf("failed to notify core task in thread\r\n");
+        // TODO: error frame count
+        // printf("failed to notify core task in thread\r\n");
     }
 }
 
@@ -557,12 +490,12 @@ rotsta_t keycore_init(void)
     memset(p_core, 0, sizeof(keycore_t));
 
     result = keymap_init();
-    if (result != rotsta_success) {
+    if (rotsta_success != result) {
         printf(TAG "keymap init failed: 0x%08x, using defaults\r\n", (unsigned)result);
     }
 
     result = keyadv_init();
-    if (result != rotsta_success) {
+    if (rotsta_success != result) {
         printf(TAG "keyadv init failed: 0x%08x\r\n", (unsigned)result);
     }
     
@@ -583,8 +516,11 @@ rotsta_t keycore_init(void)
 
     core_freq_mhz = hpm_core_clock / 1000000;
 
-    if (xTaskCreate(thread_core_entry, "thread_handle_core", THREAD_STACK_CORE / sizeof(StackType_t), NULL, THREAD_PRIORITY_CORE, &thread_handle_core) != pdPASS) {
-        return rotsta_fail;
+    if (NULL == thread_handle_core) {
+        if (pdPASS != xTaskCreate(_thread_entry_core, "thread_core", THREAD_STACK_CORE, NULL, THREAD_PRIORITY_CORE, &thread_handle_core)) {
+            thread_handle_core = NULL;
+            return rotsta_fail;
+        }
     }
 
     return rotsta_success;

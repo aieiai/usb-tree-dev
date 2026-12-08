@@ -152,6 +152,14 @@ function updateSensorState(text, className = 'muted') {
     if (sensorRptEnabled) {
       text = `上报 ${sensorFreqHz} Hz · ${SENSOR_DAT_TY_LABELS[sensorDataTy]} · ` +
         `实测 ${Math.round(sensorRateHz)} Hz · 已接收 ${sensorPacketCount} 条`;
+      /*
+       * 传输/解析分项耗时。判读：
+       *   传输远大于解析 -> 卡在 WebUSB 往返（IPC + 主机调度），改 JS 无用
+       *   解析接近或超过传输 -> 还能继续优化 JS（CRC 已查表，剩下是归并和采样）
+       */
+      if (rxPerf.waitAvg > 0 || rxPerf.parseAvg > 0) {
+        text += ` · 传输 ${rxPerf.waitAvg.toFixed(0)}µs / 解析 ${rxPerf.parseAvg.toFixed(0)}µs`;
+      }
       className = 'ok';
     } else {
       text = 'sensor 上报未开启';
@@ -197,6 +205,15 @@ function renderSensorValues() {
     sensorRateHz = ((sensorNotifyCount - sensorRateCount) * 1000) / elapsed;
     sensorRateCount = sensorNotifyCount;
     sensorRateStamp = now;
+
+    /* 同一窗口结算读取耗时（ms -> us），单次抖动靠平均抹平 */
+    if (rxPerf.count > 0) {
+      rxPerf.waitAvg = (rxPerf.wait / rxPerf.count) * 1000;
+      rxPerf.parseAvg = (rxPerf.parse / rxPerf.count) * 1000;
+    }
+    rxPerf.wait = 0;
+    rxPerf.parse = 0;
+    rxPerf.count = 0;
   }
 
   sensorRenderKeycaps();

@@ -100,6 +100,18 @@ let opBusy = false;
 let lastException = null;
 let calibSta = null;
 
+/*
+ * 读取耗时分解，给状态栏显示用。
+ *
+ * 单次 transferIn 的耗时常在 100~500us，而 performance.now() 在普通页面里
+ * 精度只有 100us 左右，逐次测量会失真。这里改成按 1 秒窗口累加再除以包数：
+ * 单次误差是随机的，累加几千次后平均值仍然可靠。
+ *
+ *   wait  = await transferIn 的等待（USB 传输 + WebUSB IPC 往返）
+ *   parse = client.receive 的同步解析（CRC + 80 键归并 + 曲线采样）
+ */
+const rxPerf = { wait: 0, parse: 0, count: 0, stamp: 0, waitAvg: 0, parseAvg: 0 };
+
 function nowText() {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false });
 }
@@ -217,21 +229,65 @@ function handleCcNotification(msg) {
   }
 }
 
+/*
+ * USB 读取循环。
+ *
+ * 关键点：WebUSB 同一个端点同时只能挂一个 transferIn，所以无法像原生
+ * WinUSB 那样预提交多个请求。但"等传输"和"处理数据"这两件事可以重叠：
+ * 拿到上一包后立刻续上下一笔传输，然后再去解析。
+ *
+ * 改动前的写法是 await transferIn -> 同步解析 -> 再 await，把传输时间
+ * 和解析时间（CRC + 80 键归并 + 曲线更新）串行相加。8kHz 下一帧只有
+ * 125us，解析稍慢就直接把周期顶上去。现在周期是两者的较大值。
+ */
 async function readLoop(link, client) {
+  const ep = link.epIn.endpointNumber;
+  const size = link.packetSize;
+  let pending = null;
+
+  try {
+    pending = device.transferIn(ep, size);
+  } catch (error) {
+    log(`[RX] 无法启动读取：${error.message || error}`, 'err');
+    return;
+  }
+
   while (rxActive && device && device.opened && ccLink === link) {
+    let result;
+    const tWait0 = performance.now();
     try {
-      const result = await device.transferIn(link.epIn.endpointNumber, link.packetSize);
-      if (!rxActive || ccLink !== link) break;
-      if (result.status !== 'ok' || !result.data || result.data.byteLength === 0) {
-        continue;
-      }
-      client.receive(result.data);
+      result = await pending;
     } catch (error) {
       if (rxActive && ccLink === link) {
         log(`[RX] 读取失败：${error.message || error}`, 'err');
       }
       break;
     }
+    const tWait1 = performance.now();
+
+    if (!rxActive || ccLink !== link) break;
+
+    /* 先续上下一笔，再做解析 —— 解析期间下一包已经在端点上等着了 */
+    try {
+      pending = device.transferIn(ep, size);
+    } catch (error) {
+      log(`[RX] 续读失败：${error.message || error}`, 'err');
+      break;
+    }
+
+    if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
+      client.receive(result.data);
+      const tParse1 = performance.now();
+
+      rxPerf.wait += tWait1 - tWait0;
+      rxPerf.parse += tParse1 - tWait1;
+      rxPerf.count++;
+    }
+  }
+
+  /* 退出时把还挂着的传输吞掉，避免未处理的 Promise 拒绝 */
+  if (pending) {
+    pending.catch(() => {});
   }
 }
 

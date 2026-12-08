@@ -20,9 +20,11 @@
 #define TAG "adv: "
 #define KADV_SLOT_NONE 0xFFU
 
-/* core 与高级键线程之间的事件/动作队列深度 */
-#define KADV_EVT_Q_LEN (128U)
-#define KADV_ACT_Q_LEN (128U)
+/* core 与高级键线程之间的事件/动作队列深度。
+ * 一帧最多把 KBD_KEY_MAX 个键全部抬起（校准挂起时），所以事件队列至少要能
+ * 装下一帧的满量；高级键线程每帧都会排空，再深也没有意义。 */
+#define KADV_EVT_Q_LEN (KBD_KEY_MAX + 16U)
+#define KADV_ACT_Q_LEN (KBD_KEY_MAX + 16U)
 
 /* 同时存在的高级键输出条目上限：MT KBD_KEY_MAX + TGL KADV_SLOT_MAX + SOCD KADV_SOCD_MAX */
 #define KADV_OUT_MAX   (128U)
@@ -67,7 +69,7 @@ static uint8_t s_slot_ty[KBD_KEY_MAX];
 static QueueHandle_t s_evt_queue;
 static QueueHandle_t s_act_queue;
 
-static TaskHandle_t s_adv_thread;
+static TaskHandle_t thread_handle_adv = NULL;
 
 /* s_gen 由 core 线程递增，高级键线程同步后使用；s_resync/s_fault 为跨线程标志 */
 static volatile uint8_t s_gen;
@@ -516,7 +518,7 @@ void keyadv_worker_step(uint32_t wait_ticks)
     keyadv_mt_process(now);
 }
 
-static void _adv_thread_entry(void *arg)
+static void _thread_entry_adv(void *arg)
 {
     (void)arg;
 
@@ -549,8 +551,12 @@ rotsta_t keyadv_init(void)
     if (s_act_queue == NULL) {
         return rotsta_fail;
     }
-    if (xTaskCreate(_adv_thread_entry, "adv_thread", THREAD_STACK_ADV / sizeof(StackType_t), NULL, THREAD_PRIORITY_ADV, &s_adv_thread) != pdPASS) {
-        return rotsta_fail;
+
+    if (NULL == thread_handle_adv) {
+        if (pdPASS != xTaskCreate(_thread_entry_adv, "thread_adv", THREAD_STACK_ADV, NULL, THREAD_PRIORITY_ADV, &thread_handle_adv)) {
+            thread_handle_adv = NULL;
+            return rotsta_fail;
+        }
     }
 
     return rotsta_success;

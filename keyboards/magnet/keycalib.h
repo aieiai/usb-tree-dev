@@ -34,6 +34,12 @@ typedef struct {
     volatile uint16_t rpt_freq; /* unit: Hz */
     volatile uint16_t rpt_div;  /* frames per report: ceil(8000 / rpt_freq) */
     volatile uint16_t rpt_cnt;  /* frame counter inside the current period */
+
+    uint64_t ntf_tick;
+    uint32_t ntf_time;
+    uint32_t ntf_time_max;
+
+
 } __attribute__((aligned(4))) keycal_sta_t;
 
 extern keycal_sta_t g_keycal_sta;

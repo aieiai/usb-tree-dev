@@ -45,25 +45,47 @@ function writeLe32(data, offset, value) {
   data[offset + 3] = (value >>> 24) & 0xff;
 }
 
-function rgCrc8(data) {
-  let crc = 0;
-  for (const byte of data) {
-    crc ^= byte;
+/*
+ * CRC-16/XMODEM 查表（poly 0x1021，init 0，无反射）。
+ * 逐位算法算 480B 要 3872 次内层循环，查表后只需 484 次。
+ */
+const RG_CRC16_TAB = (() => {
+  const tab = new Uint16Array(256);
+  for (let i = 0; i < 256; i++) {
+    let crc = i << 8;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+    }
+    tab[i] = crc & 0xFFFF;
+  }
+  return tab;
+})();
+
+/* CRC-8 (poly 0x07, init 0)。 */
+const RG_CRC8_TAB = (() => {
+  const tab = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    let crc = i;
     for (let bit = 0; bit < 8; bit++) {
       crc = (crc & 0x80) ? ((crc << 1) ^ 0x07) : (crc << 1);
-      crc &= 0xff;
+      crc &= 0xFF;
     }
+    tab[i] = crc;
+  }
+  return tab;
+})();
+
+function rgCrc8(data) {
+  let crc = 0;
+  for (let i = 0; i < data.length; i++) {
+    crc = RG_CRC8_TAB[(crc ^ data[i]) & 0xFF];
   }
   return crc;
 }
 
 function rgCrc16Update(crc, data) {
-  for (const byte of data) {
-    crc ^= byte << 8;
-    for (let bit = 0; bit < 8; bit++) {
-      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
-      crc &= 0xffff;
-    }
+  for (let i = 0; i < data.length; i++) {
+    crc = ((crc << 8) ^ RG_CRC16_TAB[((crc >> 8) ^ data[i]) & 0xFF]) & 0xFFFF;
   }
   return crc;
 }

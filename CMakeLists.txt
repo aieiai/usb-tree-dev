@@ -1,5 +1,4 @@
 # 本文件由 script/localize_project.py 基于 HPM SDK 示例生成。
-# 示例路径：samples/cherryusb/device/hid/keyboard_threadx
 # 下面保留示例原有的 CONFIG_*、源文件列表和注释，便于对照 SDK 升级。
 
 # Copyright (c) 2021-2023 HPMicro

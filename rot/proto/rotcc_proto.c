@@ -111,15 +111,22 @@ uint16_t rotcc_proto_payload_max(void)
     return (uint16_t)((uint32_t)INTF_CC_EP_SIZE - overhead);
 }
 
-rotsta_t rotcc_proto_notify(uint8_t cmd, uint8_t subcmd, const void *payload, uint16_t payload_len)
+/*
+ * 拼装一条 notify 消息（4 字节消息头 + payload）到 s_notify_payload。
+ * 返回总长；0 表示参数非法。
+ *
+ * 注意：s_notify_payload 是共享缓冲，异步出口在返回前已经把它拷进 rotcc
+ * 的发送槽，所以调用者返回后可以安全复用。目前只有 calib 线程用，不存在并发。
+ */
+static uint16_t _notify_prepare(uint8_t cmd, uint8_t subcmd, const void *payload, uint16_t payload_len)
 {
     uint16_t total = (uint16_t)(ROTCC_MSG_HEADER_SIZE + payload_len);
 
     if ((payload_len > rotcc_proto_payload_max()) || (total > sizeof(s_notify_payload))) {
-        return rotsta_invalid_argument;
+        return 0U;
     }
     if ((payload == NULL) && (payload_len != 0U)) {
-        return rotsta_invalid_argument;
+        return 0U;
     }
 
     s_notify_payload[0] = cmd;
@@ -128,7 +135,17 @@ rotsta_t rotcc_proto_notify(uint8_t cmd, uint8_t subcmd, const void *payload, ui
     if (payload_len != 0U) {
         memcpy(&s_notify_payload[ROTCC_MSG_HEADER_SIZE], payload, payload_len);
     }
-    return rotcc_send_frame(0U, s_notify_payload, total);
+    return total;
+}
+
+rotsta_t rotcc_proto_notify_async(uint8_t cmd, uint8_t subcmd, const void *payload, uint16_t payload_len)
+{
+    uint16_t total = _notify_prepare(cmd, subcmd, payload, payload_len);
+
+    if (total == 0U) {
+        return rotsta_invalid_argument;
+    }
+    return rotcc_send_notify_async(s_notify_payload, total);
 }
 
 static rotsta_t _reply_status(const rotcc_msg_t *msg, rotsta_t state)

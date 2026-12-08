@@ -4,8 +4,10 @@
 
 - `rotgen_proto.c`：通用协议层。只负责 Rot-Gen 帧的组帧、CRC8/CRC16、
   流式拆包与重同步，收发都通过回调交给上层，不依赖 USB。
-- `../cc/rotcc.c`：CC 传输与收发任务。OUT 中断只把字节写进环形缓冲并唤醒
-  CC 线程；线程把字节喂给协议层。发送没有队列，直接交给 IN 端点。
+- `../cc/rotcc.c`：CC 传输与收发任务。OUT 中断只把字节写进环形缓冲，再用
+  任务通知（仅索引 0，不带数据）唤醒 CC 线程；线程把字节喂给协议层。
+  发送没有锁也没有信号量：只有 CC 线程碰 IN 端点，其它线程只把帧放进发送队列
+  （reply / notify 两条 `rotpkg` 环）并唤醒它；完成中断只清 in-flight 标志并再次唤醒。
 - `rotcc_proto.c`：Rot-CC 设备协议解析。解析 `cmd/subcmd/reserve/payload`，
   分发到系统信息、键码和升级处理。
 

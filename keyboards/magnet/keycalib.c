@@ -9,6 +9,9 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "os_config.h"
+#include "hpm_csr_drv.h"
+
+extern uint32_t core_freq_mhz;      /* keycore.c 里初始化，mcycle -> us 用 */
 
 
 #define TAG "keycalib: "
@@ -81,9 +84,12 @@ static void _calib_accumulate(const uint16_t *p_buf)
         }
     }
 
-    /* 位图包含全部按键，上位机每次都能拿到完整状态。 */
+    /*
+     * 位图包含全部按键，上位机每次都能拿到完整状态；用异步出口，
+     * 不因为一次 USB 传输把 8kHz 的采样线程拖住。
+     */
     if (finished != 0) {
-        (void)rotcc_proto_notify(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_CALIB_STA, p_cal->finish_bit, (uint16_t)sizeof(p_cal->finish_bit));
+        (void)rotcc_proto_notify_async(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_CALIB_STA, p_cal->finish_bit, (uint16_t)sizeof(p_cal->finish_bit));
     }
 
     if (window_open != 0) {
@@ -152,12 +158,20 @@ static rotsta_t _calib_commit(void)
  * 校准线程只在 busy 时被唤醒：未校准且未开启上传时，线程永久阻塞在
  * 任务通知上，不消耗 CPU；不需要额外的挂起/恢复操作。
  * 任务通知值是当前帧缓冲区指针，后到的帧会覆盖旧值，线程总是处理最新帧。
+ *
+ * 通知值只有两种合法取值：帧指针（必然是 4 字节对齐）和下面的清帧哨兵。
+ * 用哨兵而不是 0 来表示"丢弃旧帧"，这样线程看到 0 只可能是等待超时，
+ * 不会把"被清空"误判成"数据源停了"。
  */
+#define KCALIB_NTF_FLUSH        (1UL)
+/* busy 期间超过这个时间没有新帧，说明 core 线程停了，报一次便于定位 */
+#define KCALIB_NOTIFY_TIMEOUT_MS (200U)
+
 static void _calib_events_clear(void)
 {
     if (thread_handle_calib != NULL) {
-        /* 把通知值清 0，等价于丢弃尚未处理的旧帧 */
-        (void)xTaskNotify(thread_handle_calib, 0U, eSetValueWithOverwrite);
+        /* 用哨兵覆盖旧帧指针，等价于丢弃尚未处理的旧帧 */
+        (void)xTaskNotify(thread_handle_calib, KCALIB_NTF_FLUSH, eSetValueWithOverwrite);
     }
 }
 
@@ -199,7 +213,16 @@ static rotsta_t _sensor_flush(uint16_t *p_offset)
     if (*p_offset == 0) {
         return rotsta_success;
     }
-    state = rotcc_proto_notify(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, sensor_pack_buf, *p_offset);
+
+    /*
+     * 异步发送：编码进 rotcc 的发送槽后立刻返回，不等 USB 完成。
+     *
+     * 同步版本每帧要"编码 30us + 等主机取走 125us 以上"，串行下来上限只有
+     * 6kHz 出头；异步后这一帧的传输与下一帧的打包并行，周期变成
+     * max(编码, 传输)，8kHz 才有戏。sensor_pack_buf 在返回后即可复用 ——
+     * rotcc 内部已经把它编码进自己的发送槽。
+     */
+    state = rotcc_proto_notify_async(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, sensor_pack_buf, *p_offset);
     *p_offset = 0;
     return state;
 }
@@ -229,74 +252,149 @@ static rotsta_t _sensor_append(uint16_t *p_offset, uint16_t max_payload, uint8_t
 /*
  * One report period: pack all keys into as few frames as the CC endpoint allows.
  * The period itself does not depend on calibration.
+ *
+ * 快慢两条路径：常见配置（80 键 x 6B = 480B）一帧装得下，走快速路径，
+ * 每条不再判断边界；键数增大到一帧装不下时才回到逐条 flush 的慢路径。
+ * 80 次边界判断 + 80 次函数调用在 8kHz 下是实打实的开销，能省就省。
  */
-static void _sensor_report(void)
+#define KCALIB_ALL_KEYS_FIT ((uint32_t)KBD_KEY_MAX * ROTCC_SENSOR_DATA_LEN)
+
+static rotsta_t _sensor_report(void)
 {
     keycal_sta_t *p_cal = &g_keycal_sta;
     uint16_t max_payload = rotcc_proto_payload_max();
     uint16_t offset = 0;
     uint8_t data_ty = p_cal->rpt_ty;
+    uint8_t tag = (uint8_t)(data_ty << 1);
 
     if (max_payload < ROTCC_SENSOR_DATA_LEN) {
-        return;
+        return rotsta_invalid_argument;
     }
     if (max_payload > sizeof(sensor_pack_buf)) {
         max_payload = (uint16_t)sizeof(sensor_pack_buf);
     }
 
-    for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
-        keyevt_t *p_evt = &g_keyevt[ki];
-        uint8_t flags = EVT_IS_HD(p_evt->trg) ? 0x01 : 0x00;
-        uint16_t raw_val = p_evt->raw;
-        uint16_t flt_val = p_evt->val;
-        uint16_t v1 = 0;
-        uint16_t v2 = 0;
+    if (max_payload >= KCALIB_ALL_KEYS_FIT) {
+        /* 快速路径：整表一帧装得下，省掉每条记录的边界判断和函数调用 */
+        uint8_t *p = sensor_pack_buf;
 
-        switch (data_ty) {
-            case ROTCC_SENSOR_DAT_VAL:
-                v1 = flt_val;
-                break;
-            case ROTCC_SENSOR_DAT_DIST:
-                v1 = (uint16_t)_sensor_um(p_evt->dst);
-                break;
-            case ROTCC_SENSOR_DAT_CMP_VAL:
-                v1 = raw_val;
-                v2 = flt_val;
-                break;
-            case ROTCC_SENSOR_DAT_CMP_DIST:
-                v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, raw_val));
-                v2 = (uint16_t)_sensor_um(p_evt->dst);
-                break;
-            default:
-                break;
+        for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+            const keyevt_t *p_evt = &g_keyevt[ki];
+            uint16_t v1 = 0;
+            uint16_t v2 = 0;
+
+            switch (data_ty) {
+                case ROTCC_SENSOR_DAT_VAL:
+                    v1 = p_evt->val;
+                    break;
+                case ROTCC_SENSOR_DAT_DIST:
+                    v1 = (uint16_t)_sensor_um(p_evt->dst);
+                    break;
+                case ROTCC_SENSOR_DAT_CMP_VAL:
+                    v1 = p_evt->raw;
+                    v2 = p_evt->val;
+                    break;
+                case ROTCC_SENSOR_DAT_CMP_DIST:
+                    v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, p_evt->raw));
+                    v2 = (uint16_t)_sensor_um(p_evt->dst);
+                    break;
+                default:
+                    break;
+            }
+
+            p[0] = ki;
+            p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
+            rotutil_put_le16(&p[2], v1);
+            rotutil_put_le16(&p[4], v2);
+            p += ROTCC_SENSOR_DATA_LEN;
         }
+        offset = (uint16_t)(p - sensor_pack_buf);
+    }
+    else {
+        /* 慢路径：键数超过一帧容量，按记录边界 flush */
+        for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+            keyevt_t *p_evt = &g_keyevt[ki];
+            uint8_t flags = EVT_IS_HD(p_evt->trg) ? 0x01 : 0x00;
+            uint16_t raw_val = p_evt->raw;
+            uint16_t flt_val = p_evt->val;
+            uint16_t v1 = 0;
+            uint16_t v2 = 0;
 
-        if (_sensor_append(&offset, max_payload, ki, (uint8_t)(flags | (data_ty << 1)), v1, v2) != rotsta_success) {
-            return;
+            switch (data_ty) {
+                case ROTCC_SENSOR_DAT_VAL:
+                    v1 = flt_val;
+                    break;
+                case ROTCC_SENSOR_DAT_DIST:
+                    v1 = (uint16_t)_sensor_um(p_evt->dst);
+                    break;
+                case ROTCC_SENSOR_DAT_CMP_VAL:
+                    v1 = raw_val;
+                    v2 = flt_val;
+                    break;
+                case ROTCC_SENSOR_DAT_CMP_DIST:
+                    v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, raw_val));
+                    v2 = (uint16_t)_sensor_um(p_evt->dst);
+                    break;
+                default:
+                    break;
+            }
+
+            if (_sensor_append(&offset, max_payload, ki, (uint8_t)(flags | tag), v1, v2) != rotsta_success) {
+                return rotsta_fail;
+            }
         }
     }
 
-    (void)_sensor_flush(&offset);
+    return _sensor_flush(&offset);
 }
 
 /*
  * Thread waits for one ADC frame event. Frames arrive at 8kHz; sensor upload
  * decimates them by rpt_div so any frequency up to the frame rate is possible.
+ *
+ * 平时永久阻塞（不耗 CPU）；busy 时限时等待，数据源真的停了就报一次，
+ * 而不是让校准/上报无声地卡住。
  */
-static void calib_thread_entry(void *arg)
+static void _thread_entry_calib(void *arg)
 {
     (void)arg;
     keycal_sta_t *p_cal = &g_keycal_sta;
+    uint64_t t_now;
+    uint8_t stalled = 0;
 
     for (;;) {
-        p_cal->frame = (uint16_t *)(uintptr_t)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        TickType_t wait = (p_cal->busy != 0U) ? pdMS_TO_TICKS(KCALIB_NOTIFY_TIMEOUT_MS) : portMAX_DELAY;
+        uint32_t ntf = ulTaskNotifyTake(pdTRUE, wait);
+
+        if (ntf == 0U) {
+            /* 只报第一次，避免数据源真的停掉后每 200ms 刷一行日志 */
+            if (stalled == 0U) {
+                stalled = 1U;
+                printf(TAG "no frame for %u ms, core thread stalled?\r\n", (unsigned)KCALIB_NOTIFY_TIMEOUT_MS);
+            }
+            continue;
+        }
+        stalled = 0U;
+        if (ntf == KCALIB_NTF_FLUSH) {
+            /* 会话开始/结束时丢弃旧帧，不是超时，也不是数据 */
+            p_cal->ntf_tick = hpm_csr_get_core_mcycle();   /* 别让空闲时长进 ntf_time_max */
+            continue;
+        }
+
+        p_cal->frame = (uint16_t *)(uintptr_t)ntf;
+
+        t_now = hpm_csr_get_core_mcycle();
+        p_cal->ntf_time = (uint32_t)(t_now - p_cal->ntf_tick) / core_freq_mhz;
+        if (p_cal->ntf_time > p_cal->ntf_time_max) {
+            p_cal->ntf_time_max = p_cal->ntf_time;
+        }
 
         if (_keycal_active()) {
             _calib_accumulate((const uint16_t *)p_cal->frame);
         }
         if ((p_cal->rpt_en != 0) && (++p_cal->rpt_cnt >= p_cal->rpt_div)) {
             p_cal->rpt_cnt = 0;
-            _sensor_report();
+            (void)_sensor_report();
         }
     }
 }
@@ -309,23 +407,27 @@ void keycal_post_data(uint16_t *p_buf)
      * calibration copy stays private to the consumer. Calibration and sensor
      * upload both consume frames, so signal when either one is active.
      */
-    if ((g_keycal_sta.busy == 0) || (thread_handle_calib == NULL) || (p_buf == NULL)) {
+
+    if ((NULL == thread_handle_calib) || (NULL == p_buf) || (0 == g_keycal_sta.busy)) {
         return;
     }
 
+    BaseType_t result;
     uint32_t ulValue = (uint32_t)(uintptr_t)p_buf;
+    g_keycal_sta.ntf_tick = hpm_csr_get_core_mcycle();
 
     if (xPortIsInsideInterrupt() != pdFALSE) {
         BaseType_t higherPriorityTaskWoken = pdFALSE;
-        if (pdPASS != xTaskNotifyFromISR(thread_handle_calib, ulValue, eSetValueWithOverwrite, &higherPriorityTaskWoken)) {
-            portYIELD_FROM_ISR(higherPriorityTaskWoken);
-            printf("failed to notify calib task in interrupt\r\n");
-        }
+        result = xTaskNotifyFromISR(thread_handle_calib, ulValue, eSetValueWithOverwrite, &higherPriorityTaskWoken);
+        portYIELD_FROM_ISR(higherPriorityTaskWoken);
     }
     else {
-        if (pdPASS != xTaskNotify(thread_handle_calib, ulValue, eSetValueWithOverwrite)) {
-            printf("failed to notify calib task in thread\r\n");
-        }
+        result = xTaskNotify(thread_handle_calib, ulValue, eSetValueWithOverwrite);
+    }
+    
+    if (pdPASS != result) {
+        // TODO: error frame count
+        // printf("failed to notify calib task in thread\r\n");
     }
 }
 
@@ -448,13 +550,16 @@ rotsta_t keycal_init(void)
     p_cal->cal_frames = 0;
     
     result = keymag_init();
-    if (result != rotsta_success) {
+    if (rotsta_success != result) {
         printf(TAG "keymag init failed: 0x%08x, using defaults\r\n", (unsigned)result);
     }
 
-    if (xTaskCreate(calib_thread_entry, "thread_handle_calib", THREAD_STACK_CALIB, NULL, THREAD_PRIORITY_CALIB, &thread_handle_calib) != pdPASS) {
-        printf(TAG "thread create failed\r\n");
-        return rotsta_fail;
+    if (NULL == thread_handle_calib) {
+        if (pdPASS != xTaskCreate(_thread_entry_calib, "thread_calib", THREAD_STACK_CALIB, NULL, THREAD_PRIORITY_CALIB, &thread_handle_calib)) {
+            thread_handle_calib = NULL;
+            printf(TAG "thread create failed\r\n");
+            return rotsta_fail;
+        }
     }
     printf(TAG "task ready\r\n");
 

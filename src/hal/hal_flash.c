@@ -6,6 +6,7 @@
 #include "board.h"
 #include "hpm_romapi.h"
 #include "hpm_l1c_drv.h"
+#include "rotatomic.h"
 
 #define TAG "hal_flash: "
 #define NOR_XPI_BASE  BOARD_APP_XPI_NOR_XPI_BASE
@@ -39,29 +40,20 @@ typedef struct {
 } hal_flash_msg_t;
 
 
-static bool mutex_locked = false;
+static volatile uint8_t flash_busy;
 static uint8_t _write_buffer[HAL_FLASH_WRITE_BUFFER_SIZE] __attribute__((aligned(4)));
 static hal_flash_msg_t hal_fm = {0u};
 
 ROT_ATTR_USED
 static bool _mutex_get(void)
 {
-    uint32_t irq_state = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    bool acquired = false;
-    if (!mutex_locked) {
-        mutex_locked = true;
-        acquired = true;
-    }
-    restore_global_irq(irq_state);
-    return acquired;
+    return rotaomc_try_claim(&flash_busy);
 }
 
 ROT_ATTR_USED
 static bool _mutex_put(void)
 {
-    uint32_t irq_state = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    mutex_locked = false;
-    restore_global_irq(irq_state);
+    rotaomc_unclaim(&flash_busy);
     return true;
 }
 

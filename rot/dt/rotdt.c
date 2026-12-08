@@ -8,6 +8,7 @@
 #include "queue.h"
 #include "task.h"
 #include "os_config.h"
+#include "rotatomic.h"
 
 #include "usb/diagnostic_tracking/hal_dt.h"
 
@@ -16,7 +17,8 @@
 
 /* 单条日志消息上限：控制栈内临时缓冲不超过 128B */
 #define ROTDT_TX_MSG_SIZE       ((HAL_DT_PACKET_SIZE < 128U) ? HAL_DT_PACKET_SIZE : 128U)
-#define ROTDT_TX_Q_DEPTH        (4U)
+/* 诊断通道是调试用途，主机慢一点就丢日志，不值得用内存换深度 */
+#define ROTDT_TX_Q_DEPTH        (2U)
 #define ROTDT_RX_Q_DEPTH        (2U)
 #define ROTDT_TX_TIMEOUT_MS     (100U)
 
@@ -34,7 +36,7 @@ typedef struct {
     uint8_t buf[HAL_DT_RX_PACKET_SIZE];
 } rotdt_rx_msg_t;
 
-static TaskHandle_t dt_thread;
+static TaskHandle_t thread_handle_rotdt = NULL;
 static QueueHandle_t s_tx_q;
 static QueueHandle_t s_rx_q;
 
@@ -48,10 +50,10 @@ static void _dt_tx_complete(void *ctx)
 {
     (void)ctx;
 
-    if (dt_thread != NULL) {
+    if (NULL != thread_handle_rotdt) {
         BaseType_t woken = pdFALSE;
 
-        vTaskNotifyGiveIndexedFromISR(dt_thread, ROTDT_NOTIFY_IDX_TX, &woken);
+        vTaskNotifyGiveIndexedFromISR(thread_handle_rotdt, ROTDT_NOTIFY_IDX_TX, &woken);
         portYIELD_FROM_ISR(woken);
     }
 }
@@ -60,10 +62,10 @@ static void _dt_configured(void *ctx)
 {
     (void)ctx;
 
-    if (dt_thread != NULL) {
+    if (NULL != thread_handle_rotdt) {
         BaseType_t woken = pdFALSE;
 
-        vTaskNotifyGiveIndexedFromISR(dt_thread, ROTDT_NOTIFY_IDX_CFG, &woken);
+        vTaskNotifyGiveIndexedFromISR(thread_handle_rotdt, ROTDT_NOTIFY_IDX_CFG, &woken);
         portYIELD_FROM_ISR(woken);
     }
 }
@@ -82,13 +84,13 @@ static void _dt_rx(const uint8_t *data, uint16_t len, void *ctx)
     msg.len = len;
     memcpy(msg.buf, data, len);
     if (xQueueSendFromISR(s_rx_q, &msg, &woken) != pdPASS) {
-        (void)__atomic_fetch_add(&s_dropped, len, __ATOMIC_RELAXED);
+        rotaomc_add(&s_dropped, len);
     }
     portYIELD_FROM_ISR(woken);
 }
 
 /* 发送线程：从队列取一包诊断数据，交给 hal_dt 发送并等待完成 */
-static void rotdt_thread_entry(void *arg)
+static void _thread_entry_rotdt(void *arg)
 {
     (void)arg;
 
@@ -109,33 +111,33 @@ static void rotdt_thread_entry(void *arg)
         if (st == -2) {
             /* 主机未配置：放回队首，等配置事件或超时后重试 */
             if (xQueueSendToFront(s_tx_q, &msg, 0) != pdPASS) {
-                (void)__atomic_fetch_add(&s_dropped, msg.len, __ATOMIC_RELAXED);
+                rotaomc_add(&s_dropped, msg.len);
             }
             (void)ulTaskNotifyTakeIndexed(ROTDT_NOTIFY_IDX_CFG, pdTRUE, pdMS_TO_TICKS(ROTDT_TX_TIMEOUT_MS));
             continue;
         }
 
         if (st != 0) {
-            (void)__atomic_fetch_add(&s_dropped, msg.len, __ATOMIC_RELAXED);
+            rotaomc_add(&s_dropped, msg.len);
             continue;
         }
 
         if (ulTaskNotifyTakeIndexed(ROTDT_NOTIFY_IDX_TX, pdTRUE, pdMS_TO_TICKS(ROTDT_TX_TIMEOUT_MS)) == 0U) {
             /* 主机长时间不取数据，丢弃这一包，避免整个通道卡死 */
-            (void)__atomic_fetch_add(&s_dropped, msg.len, __ATOMIC_RELAXED);
+            rotaomc_add(&s_dropped, msg.len);
         }
     }
 }
 
 rotsta_t rotdt_init(void)
 {
-    if (s_tx_q == NULL) {
+    if (NULL == s_tx_q) {
         s_tx_q = xQueueCreate(ROTDT_TX_Q_DEPTH, sizeof(rotdt_tx_msg_t));
     }
-    if (s_rx_q == NULL) {
+    if (NULL == s_rx_q) {
         s_rx_q = xQueueCreate(ROTDT_RX_Q_DEPTH, sizeof(rotdt_rx_msg_t));
     }
-    if ((s_tx_q == NULL) || (s_rx_q == NULL)) {
+    if ((NULL == s_tx_q) || (NULL == s_rx_q)) {
         return rotsta_rotdt_init_fail;
     }
 
@@ -146,8 +148,9 @@ rotsta_t rotdt_init(void)
     };
     hal_dt_set_callbacks(&cbs, NULL);
 
-    if (dt_thread == NULL) {
-        if (xTaskCreate(rotdt_thread_entry, "dt_thread", THREAD_STACK_DT / sizeof(StackType_t), NULL, THREAD_PRIORITY_DT, &dt_thread) != pdPASS) {
+    if (NULL == thread_handle_rotdt) {
+        if (pdPASS != xTaskCreate(_thread_entry_rotdt, "thread_rotdt", THREAD_STACK_ROTDT, NULL, THREAD_PRIORITY_ROTDT, &thread_handle_rotdt)) {
+            thread_handle_rotdt = NULL;
             return rotsta_rotdt_init_fail;
         }
     }
@@ -181,7 +184,7 @@ void rotdt_write(const void *data, uint32_t len)
         }
 
         if (ok != pdPASS) {
-            (void)__atomic_fetch_add(&s_dropped, len, __ATOMIC_RELAXED);
+            rotaomc_add(&s_dropped, len);
             break;
         }
 
@@ -221,7 +224,7 @@ void rotdt_printf(const char *fmt, ...)
 
 uint32_t rotdt_dropped(void)
 {
-    return __atomic_load_n(&s_dropped, __ATOMIC_RELAXED);
+    return rotaomc_read_relaxed(&s_dropped);
 }
 
 int rotdt_read(void *buf, uint32_t len, uint32_t timeout_ms)

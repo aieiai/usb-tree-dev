@@ -16,7 +16,8 @@ const vm = require('vm');
 const zlib = require('zlib');
 
 const WEB_ROOT = path.resolve(__dirname, '..');
-const PROJECT_ROOT = path.resolve(WEB_ROOT, '..', '..', '..');
+/* 项目根 = 仓库根（web/rotcc/tests -> web/rotcc -> web -> 仓库根） */
+const PROJECT_ROOT = path.resolve(WEB_ROOT, '..', '..');
 
 /* ------------------------------------------------------------ 加载上位机 */
 

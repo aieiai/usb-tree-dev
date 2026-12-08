@@ -130,37 +130,55 @@ void rotgen_feed(rotgen_t *g, const void *data, uint16_t len)
     }
 }
 
+uint16_t rotgen_encode(rotgen_t *g, uint8_t options, uint8_t dst,
+                       const void *payload, uint16_t payload_len,
+                       uint8_t *out, uint16_t out_cap)
+{
+    uint16_t total = (uint16_t)(ROTGEN_HEADER_SIZE + payload_len);
+    uint16_t crc;
+
+    if ((g == NULL) || (out == NULL)) {
+        return 0U;
+    }
+    if ((payload == NULL) && (payload_len != 0U)) {
+        return 0U;
+    }
+    if ((total > out_cap) || (total > ROTGEN_MAX_FRAME_SIZE) || (total > g->rx_cap)) {
+        return 0U;
+    }
+
+    out[ROTGEN_SOF_IDX] = ROTGEN_SOF;
+    out[ROTGEN_VER_IDX] = ROTGEN_VER;
+    out[ROTGEN_OPT_IDX] = options;
+    out[ROTGEN_SRC_IDX] = g->addr;
+    out[ROTGEN_DST_IDX] = dst;
+    rotutil_put_le16(&out[ROTGEN_KEK_IDX], ROTGEN_KEK);
+    rotutil_put_le16(&out[ROTGEN_PLD_LEN_IDX], payload_len);
+    out[ROTGEN_HDR_CRC8_IDX] = rotcrc8_update(0, out, ROTGEN_HDR_CRC8_IDX);
+    if (payload_len != 0U) {
+        memcpy(&out[ROTGEN_PLD_IDX], payload, payload_len);
+    }
+
+    crc = rotcrc16_update(0U, out, (ROTGEN_HEADER_SIZE - ROTGEN_PKG_CRC16_SIZ));
+    crc = rotcrc16_update(crc, &out[ROTGEN_PLD_IDX], payload_len);
+    rotutil_put_le16(&out[ROTGEN_PKG_CRC16_IDX], crc);
+
+    return total;
+}
+
 rotsta_t rotgen_send(rotgen_t *g, uint8_t options, uint8_t dst, const void *payload, uint16_t payload_len)
 {
     uint8_t frame[ROTGEN_MAX_FRAME_SIZE];
-    uint16_t total = (uint16_t)(ROTGEN_HEADER_SIZE + payload_len);
-    uint16_t crc;
+    uint16_t total;
 
     if ((g == NULL) || (g->send == NULL)) {
         return rotsta_invalid_argument;
     }
-    if ((payload == NULL) && (payload_len != 0U)) {
+
+    total = rotgen_encode(g, options, dst, payload, payload_len, frame, (uint16_t)sizeof(frame));
+    if (total == 0U) {
         return rotsta_invalid_argument;
     }
-    if ((total > ROTGEN_MAX_FRAME_SIZE) || (total > g->rx_cap)) {
-        return rotsta_invalid_argument;
-    }
-
-    frame[ROTGEN_SOF_IDX] = ROTGEN_SOF;
-    frame[ROTGEN_VER_IDX] = ROTGEN_VER;
-    frame[ROTGEN_OPT_IDX] = options;
-    frame[ROTGEN_SRC_IDX] = g->addr;
-    frame[ROTGEN_DST_IDX] = dst;
-    rotutil_put_le16(&frame[ROTGEN_KEK_IDX], ROTGEN_KEK);
-    rotutil_put_le16(&frame[ROTGEN_PLD_LEN_IDX], payload_len);
-    frame[ROTGEN_HDR_CRC8_IDX] = rotcrc8_update(0, frame, ROTGEN_HDR_CRC8_IDX);
-    if (payload_len != 0U) {
-        memcpy(&frame[ROTGEN_PLD_IDX], payload, payload_len);
-    }
-
-    crc = rotcrc16_update(0U, frame, (ROTGEN_HEADER_SIZE - ROTGEN_PKG_CRC16_SIZ));
-    crc = rotcrc16_update(crc, &frame[ROTGEN_PLD_IDX], payload_len);
-    rotutil_put_le16(&frame[ROTGEN_PKG_CRC16_IDX], crc);
 
     return g->send(frame, total, g->ctx);
 }

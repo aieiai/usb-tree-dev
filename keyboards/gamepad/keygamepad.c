@@ -36,7 +36,7 @@ static uint8_t s_rs_ref[4];
 
 static QueueHandle_t s_state_q;
 static QueueHandle_t s_out_q;
-static TaskHandle_t s_task;
+static TaskHandle_t thread_handle_gp = NULL;
 
 /* 主机震动强度，仅手柄线程读写 */
 static uint8_t s_rumble_big;
@@ -153,10 +153,10 @@ static void _gp_publish(void)
     state.rx      = _gp_axis(&s_rs_ref[0]);
     state.ry      = _gp_axis(&s_rs_ref[2]);
 
-    if (s_state_q != NULL) {
+    if (NULL != s_state_q) {
         (void)xQueueOverwrite(s_state_q, &state);
-        if (s_task != NULL) {
-            (void)xTaskNotifyGiveIndexed(s_task, 0U);
+        if (NULL != thread_handle_gp) {
+            (void)xTaskNotifyGiveIndexed(thread_handle_gp, 0U);
         }
     }
 }
@@ -236,10 +236,10 @@ static void _gp_tx_complete(void *ctx)
 {
     (void)ctx;
 
-    if (s_task != NULL) {
+    if (NULL != thread_handle_gp) {
         BaseType_t woken = pdFALSE;
 
-        vTaskNotifyGiveIndexedFromISR(s_task, 1U, &woken);
+        vTaskNotifyGiveIndexedFromISR(thread_handle_gp, 1U, &woken);
         portYIELD_FROM_ISR(woken);
     }
 }
@@ -281,7 +281,7 @@ static void _gp_log_out(void)
     }
 }
 
-static void _gp_thread_entry(void *arg)
+static void _thread_entry_gp(void *arg)
 {
     hal_gamepad_state_t state;
 
@@ -329,7 +329,7 @@ rotsta_t keygamepad_init(void)
     /* 只影响本次枚举；运行中改模式需要重启 */
     hal_usb_gamepad_select_mode(mode);
 
-    if (mode == HAL_GAMEPAD_MODE_OFF) {
+    if (HAL_GAMEPAD_MODE_OFF == mode) {
         rotdt_puts(TAG "disabled\r\n");
         return rotsta_success;
     }
@@ -343,14 +343,14 @@ rotsta_t keygamepad_init(void)
 
     hal_gamepad_set_callbacks(&cbs, NULL);
 
-    if (xTaskCreate(_gp_thread_entry, "thread_handle_gp",
-                    THREAD_STACK_GP / sizeof(StackType_t), NULL,
-                    THREAD_PRIORITY_GP, &s_task) != pdPASS) {
-        rotdt_puts(TAG "thread create failed\r\n");
-        return rotsta_fail;
+    if (NULL == thread_handle_gp) {
+        if (pdPASS != xTaskCreate(_thread_entry_gp, "thread_gp", THREAD_STACK_GP, NULL, THREAD_PRIORITY_GP, &thread_handle_gp)) {
+            thread_handle_gp = NULL;
+            rotdt_puts(TAG "thread create failed\r\n");
+            return rotsta_fail;
+        }
     }
 
-    rotdt_printf(TAG "mode=%s\r\n",
-                 (mode == HAL_GAMEPAD_MODE_XBOX) ? "xbox" : "hid");
+    rotdt_printf(TAG "mode=%s\r\n", (mode == HAL_GAMEPAD_MODE_XBOX) ? "xbox" : "hid");
     return rotsta_success;
 }
