@@ -31,13 +31,13 @@
 #define OBKP_DFT_ACT_DCLT           400
 #define OBKP_DFT_ACT_DCLTO          200
 
-#define OBKP_DFT_DZ_DST_T           MM2UM(0.0f)
-#define OBKP_DFT_DZ_DST_B           MM2UM(0.0f)
-#define OBKP_DFT_NOM_DST_P          MM2UM(2.5f)
-#define OBKP_DFT_NOM_DST_R_OFFSET   MM2UM(-0.1f)
+#define OBKP_DFT_DZ_DST_T           KBD_MM2UM(0.0f)
+#define OBKP_DFT_DZ_DST_B           KBD_MM2UM(0.0f)
+#define OBKP_DFT_NOM_DST_P          KBD_MM2UM(2.5f)
+#define OBKP_DFT_NOM_DST_R_OFFSET   KBD_MM2UM(-0.1f)
 #define OBKP_DFT_NOM_DST_R          (OBKP_DFT_NOM_DST_P + OBKP_DFT_NOM_DST_R_OFFSET)
-#define OBKP_DFT_RT_DST_P           MM2UM(0.2f)
-#define OBKP_DFT_RT_DST_R           MM2UM(0.2f)
+#define OBKP_DFT_RT_DST_P           KBD_MM2UM(0.2f)
+#define OBKP_DFT_RT_DST_R           KBD_MM2UM(0.2f)
 
 
 typedef enum {

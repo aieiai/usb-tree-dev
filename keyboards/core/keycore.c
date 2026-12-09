@@ -435,7 +435,6 @@ static void _thread_entry_core(void *arg)
         }
 
         if (__builtin_expect(_keycal_busy(), 0)) {
-            keycal_post_data(p_buf);
             if (_keycal_active()) {
                 // 校准期间不可以处理发送键码
                 if (!p_core->cal_susp) {
@@ -444,6 +443,7 @@ static void _thread_entry_core(void *arg)
                 }
                 continue;
             }
+            keycal_fetch_notify(p_buf);
         }
 
         p_core->cal_susp = 0;

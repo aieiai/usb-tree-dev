@@ -8,30 +8,6 @@
 #include "rotsta.h"
 #include "kbd_config.h"
 
-// Distance unit: um
-#ifndef DD
-#   ifdef KBD_DD
-#       define DD   (KBD_DD)
-#   else
-#       define DD   (1)
-#   endif
-#endif
-
-#ifndef UM2MM
-#   ifdef KBD_UM2MM
-#       define UM2MM(um)    (KBD_UM2MM(um))
-#   else
-#       define UM2MM(um)    ((float)(um) * 0.001f)
-#   endif
-#endif
-
-#ifndef MM2UM
-#   ifdef KBD_MM2UM
-#       define MM2UM(mm)    (KBD_MM2UM(mm))
-#   else
-#       define MM2UM(mm)    ((float)(mm) * 1000.0f)
-#   endif
-#endif
 
 #define MAGIC_OBMAG 0x47414D5FU /* "_MAG" */
 #define OBMAG_VER   0U

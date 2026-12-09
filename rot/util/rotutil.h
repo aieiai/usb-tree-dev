@@ -5,10 +5,10 @@
 extern "C" {
 #endif
 
-#define ROT_DIV_CEIL(size, align)           (((size) + (align) - 1) / (align))
-#define ROT_DIV_ROUND_NEAREST(size, align)  (((size) + (align)/2) / (align) ) /* round to nearest integer */
-#define ROT_ALIGN_UP(size, align)           (((size) + (align)-1) & ~((align)-1))
-#define ROT_ALIGN_DOWN(size, align)         ((size) & ~((align)-1))
+#define ROT_DIV_CEIL(size, align)           (((size) +  (align) - 1) /   (align))
+#define ROT_DIV_ROUND_NEAREST(size, align)  (((size) +  (align) / 2) /   (align)) /* round to nearest integer */
+#define ROT_ALIGN_UP(size, align)           (((size) +  (align) - 1) & ~((align) - 1))
+#define ROT_ALIGN_DOWN(size, align)         ((size) & ~((align) - 1))
 
 #define ROT_ATTR_ALIGNED(byte)              __attribute__((aligned(byte)))
 #define ROT_ATTR_SECTION(sec_name)          __attribute__((section(#sec_name)))
