@@ -135,7 +135,7 @@ void keyevt_reload(void);
 #define _keyevt_act_detect(p_evt, p_attr) {                                         \
     switch ((p_evt)->sta) {                                                         \
         case KEVT_ACT_IDLE:                                                         \
-            if (EVT_IS_HU((p_evt)->trg)) {                                           \
+            if (EVT_IS_HU((p_evt)->trg)) {                                          \
                 (p_evt)->act = KEVT_ACT_IDLE;                                       \
             }                                                                       \
             else {                                                                  \
@@ -144,12 +144,12 @@ void keyevt_reload(void);
             }                                                                       \
         break;                                                                      \
         case KEVT_ACT_SC:                                                           \
-            if (EVT_IS_HU((p_evt)->trg)) {                                           \
+            if (EVT_IS_HU((p_evt)->trg)) {                                          \
                 (p_evt)->cnt = 0;                                                   \
                 (p_evt)->sta = KEVT_ACT_SCLTO; /* KEVT_ACT_SCN */                   \
             }                                                                       \
             else {                                                                  \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.sclt)) {                    \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.sclt)) {              \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_SCL;                                    \
                 }                                                                   \
@@ -159,12 +159,12 @@ void keyevt_reload(void);
             }                                                                       \
         break;                                                                      \
         case KEVT_ACT_SCLTO: /* KEVT_ACT_SCN */                                     \
-            if (EVT_IS_HD((p_evt)->trg)) {                                           \
+            if (EVT_IS_HD((p_evt)->trg)) {                                          \
                 (p_evt)->cnt = 0;                                                   \
                 (p_evt)->sta = KEVT_ACT_DC;                                         \
             }                                                                       \
             else {                                                                  \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.dclt)) {                    \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.dclt)) {              \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_IDLE;                                   \
                     (p_evt)->act = KEVT_ACT_SC; /* click */                         \
@@ -175,13 +175,13 @@ void keyevt_reload(void);
             }                                                                       \
         break;                                                                      \
         case KEVT_ACT_DC:                                                           \
-            if (EVT_IS_HU((p_evt)->trg)) {                                           \
+            if (EVT_IS_HU((p_evt)->trg)) {                                          \
                 (p_evt)->cnt = 0;                                                   \
                 (p_evt)->sta = KEVT_ACT_IDLE;                                       \
                 (p_evt)->act = KEVT_ACT_DC; /* double click */                      \
             }                                                                       \
             else {                                                                  \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.dclt)) {                    \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.dclt)) {              \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_DCL;                                    \
                 }                                                                   \
@@ -191,8 +191,8 @@ void keyevt_reload(void);
             }                                                                       \
         break;                                                                      \
         case KEVT_ACT_SCL:                                                          \
-            if (EVT_IS_HD((p_evt)->trg)) {                                           \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.sclto)) {                   \
+            if (EVT_IS_HD((p_evt)->trg)) {                                          \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.sclto)) {             \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_UP;                                     \
                     (p_evt)->act = KEVT_ACT_SCLTO; /* click long timeout */         \
@@ -202,7 +202,7 @@ void keyevt_reload(void);
                 }                                                                   \
             }                                                                       \
             else {                                                                  \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.sclto)) {                   \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.sclto)) {             \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_IDLE;                                   \
                 }                                                                   \
@@ -214,8 +214,8 @@ void keyevt_reload(void);
             }                                                                       \
         break;                                                                      \
         case KEVT_ACT_DCL:                                                          \
-            if (EVT_IS_HD((p_evt)->trg)) {                                           \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.dclto)) {                   \
+            if (EVT_IS_HD((p_evt)->trg)) {                                          \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.dclto)) {             \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_UP;                                     \
                     (p_evt)->act = KEVT_ACT_DCLTO; /* double click long timeout */  \
@@ -225,7 +225,7 @@ void keyevt_reload(void);
                 }                                                                   \
             }                                                                       \
             else {                                                                  \
-                if ((p_evt)->cnt >= MS2TK((p_attr)->act.dclto)) {                   \
+                if ((p_evt)->cnt >= KBD_MS2TICK((p_attr)->act.dclto)) {             \
                     (p_evt)->cnt = 0;                                               \
                     (p_evt)->sta = KEVT_ACT_IDLE;                                   \
                 }                                                                   \
@@ -237,7 +237,7 @@ void keyevt_reload(void);
             }                                                                       \
         break;                                                                      \
         case KEVT_ACT_UP:                                                           \
-            if (EVT_IS_HU((p_evt)->trg)) {                                           \
+            if (EVT_IS_HU((p_evt)->trg)) {                                          \
                 (p_evt)->sta = KEVT_ACT_IDLE;                                       \
                 (p_evt)->act = KEVT_ACT_UP; /* up */                                \
             }                                                                       \

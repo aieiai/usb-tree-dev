@@ -10,7 +10,7 @@
 #endif
 
 #define TAG "keymonitor: "
-#define WAIT_TICK MS2TK(2000)
+#define WAIT_TICK KBD_MS2TICK(2000)
 
 typedef struct {
     uint8_t  rst;

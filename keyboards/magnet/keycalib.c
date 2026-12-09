@@ -522,8 +522,7 @@ rotsta_t keycal_sensor_freq_set(uint16_t freq)
     p_cal->rpt_freq = freq;
     p_cal->rpt_div = _sensor_div(freq);
     p_cal->rpt_cnt = (uint16_t)(p_cal->rpt_div - 1);
-    printf(TAG "sensor report freq=%u Hz, frame div=%u\r\n",
-           (unsigned)freq, (unsigned)p_cal->rpt_div);
+    printf(TAG "sensor report freq=%u Hz, frame div=%u\r\n", (unsigned)freq, (unsigned)p_cal->rpt_div);
     return rotsta_success;
 }
 
