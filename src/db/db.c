@@ -122,21 +122,21 @@ static void _notify(uint32_t bits)
 /* 置脏标记：更新方只做这一件事，写 flash 全部由持有落盘权的上下文完成 */
 static void _dirty_mark(db_item_ty type)
 {
-    rotaomc_write(&db.item[type].dirty, 1U);
+    rotaomc_write(db.item[type].dirty, 1U);
 }
 
 /* 取出并清零脏标记。写的过程中应用再改会重新置 1，下一轮落盘再写一遍，
  * 所以不需要像原来那样额外维护代际号来判断"写期间有没有新改动"。 */
 static bool _dirty_take(db_item_ty type)
 {
-    return (rotaomc_swap(&db.item[type].dirty, 0U) != 0U);
+    return (rotaomc_swap(db.item[type].dirty, 0U) != 0U);
 }
 
 static bool _flush_claim(uint32_t timeout_ms)
 {
     TickType_t start;
 
-    if (rotaomc_try_claim(&db_flush_busy)) {
+    if (rotaomc_try_claim(db_flush_busy)) {
         return true;
     }
     /* 调度器没跑（开机初始化）、中断里不能阻塞、或者明确不等待：抢不到就算失败 */
@@ -150,7 +150,7 @@ static bool _flush_claim(uint32_t timeout_ms)
     while ((TickType_t)(xTaskGetTickCount() - start) < pdMS_TO_TICKS(timeout_ms)) {
         /* 持有者一定跑得动（它在写 flash，不会反过来等本上下文），让出 CPU 等它写完 */
         vTaskDelay(1U);
-        if (rotaomc_try_claim(&db_flush_busy)) {
+        if (rotaomc_try_claim(db_flush_busy)) {
             return true;
         }
     }
@@ -159,7 +159,7 @@ static bool _flush_claim(uint32_t timeout_ms)
 
 static void _flush_unclaim(void)
 {
-    rotaomc_unclaim(&db_flush_busy);
+    rotaomc_unclaim(db_flush_busy);
 }
 
 static rotsta_t _item_read(db_item_ty type)

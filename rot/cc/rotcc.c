@@ -141,7 +141,7 @@ static void _rx_callback(const uint8_t *data, uint16_t len, void *ctx)
 
     /* Each callback is one complete USB data block; rotpkg preserves its boundary. */
     if (!rotpkg_put(&cc_msg.rx_rb, data, len)) {
-        rotaomc_add(&cc_msg.rx_dropped, len);
+        rotaomc_add(cc_msg.rx_dropped, len);
         return;
     }
 
@@ -157,7 +157,7 @@ static void _configured_callback(void *ctx)
      * （中断里清队列会打断线程/生产者正在进行的操作），只加一个代数让
      * 线程自己去收尾。
      */
-    rotaomc_inc(&s_usb_gen);
+    rotaomc_inc(s_usb_gen);
     _cc_wake();
 }
 
@@ -234,16 +234,16 @@ static void _tx_pump(void)
             return;
         }
         /* 端点没准备好：这一帧发不出去，丢掉并记账 */
-        rotaomc_add(&cc_msg.tx_dropped, len);
-        rotaomc_add(&cc_msg.tx_reply_drop, 1U);
+        rotaomc_add(cc_msg.tx_dropped, len);
+        rotaomc_add(cc_msg.tx_reply_drop, 1U);
     }
 
     if (rotpkg_get(&s_ntf_q, s_tx_buf, (rotpkg_len_t)sizeof(s_tx_buf), &len)) {
         if (_tx_submit(s_tx_buf, (uint16_t)len, false)) {
             return;
         }
-        rotaomc_add(&cc_msg.tx_dropped, len);
-        rotaomc_add(&cc_msg.tx_notify_drop, 1U);
+        rotaomc_add(cc_msg.tx_dropped, len);
+        rotaomc_add(cc_msg.tx_notify_drop, 1U);
     }
 }
 
@@ -272,8 +272,8 @@ static rotsta_t rotcc_send(const uint8_t *data, uint16_t len, void *ctx)
 
     if (!rotpkg_put(&s_rep_q, data, (rotpkg_len_t)len)) {
         /* 队列满：正常的命令一问一答不会到这里，出现就是上位机超时 */
-        rotaomc_add(&cc_msg.tx_dropped, len);
-        rotaomc_add(&cc_msg.tx_reply_drop, 1U);
+        rotaomc_add(cc_msg.tx_dropped, len);
+        rotaomc_add(cc_msg.tx_reply_drop, 1U);
         rotdt_printf(TAG "reply queue full\r\n");
         return rotsta_rotcc_tx_lock_fail;
     }
@@ -308,8 +308,8 @@ rotsta_t rotcc_send_notify_async(const void *payload, uint16_t payload_len)
 
     /* 先看空间再编码：队列满时省掉这次编码 */
     if (rotrb_get_free(&s_ntf_q) < need) {
-        rotaomc_add(&cc_msg.tx_notify_drop, 1U);
-        rotaomc_add(&cc_msg.tx_dropped, payload_len);
+        rotaomc_add(cc_msg.tx_notify_drop, 1U);
+        rotaomc_add(cc_msg.tx_dropped, payload_len);
         return rotsta_rotcc_tx_lock_fail;
     }
 
@@ -319,8 +319,8 @@ rotsta_t rotcc_send_notify_async(const void *payload, uint16_t payload_len)
     }
 
     if (!rotpkg_put(&s_ntf_q, s_ntf_frame, (rotpkg_len_t)total)) {
-        rotaomc_add(&cc_msg.tx_notify_drop, 1U);
-        rotaomc_add(&cc_msg.tx_dropped, payload_len);
+        rotaomc_add(cc_msg.tx_notify_drop, 1U);
+        rotaomc_add(cc_msg.tx_dropped, payload_len);
         return rotsta_rotcc_tx_lock_fail;
     }
 
@@ -351,7 +351,7 @@ static void _rx_process(void)
         uint32_t dropped = cc_msg.proto.dropped;
 
         cc_msg.proto.dropped = 0U;
-        rotaomc_add(&cc_msg.rx_dropped, dropped);
+        rotaomc_add(cc_msg.rx_dropped, dropped);
 #if ROTCC_RX_LOG_ENABLE
         rotdt_printf(TAG "resync dropped %u byte(s)\r\n", (unsigned)dropped);
 #endif
@@ -363,8 +363,8 @@ static void _thread_entry_rotcc(void *arg)
     (void)arg;
 
     for (;;) {
-        if (rotaomc_read(&s_usb_gen) != s_usb_gen_seen) {
-            s_usb_gen_seen = rotaomc_read(&s_usb_gen);
+        if (rotaomc_read(s_usb_gen) != s_usb_gen_seen) {
+            s_usb_gen_seen = rotaomc_read(s_usb_gen);
             _tx_reset();
         }
 
@@ -440,7 +440,7 @@ rotsta_t rotcc_send_frame(uint8_t options, const void *payload, uint16_t payload
 
 bool rotcc_is_busy(void)
 {
-    return rotaomc_read_relaxed(&tx_in_flight);
+    return rotaomc_read_relaxed(tx_in_flight);
 }
 
 /*
@@ -469,22 +469,22 @@ bool rotcc_wait_idle(uint32_t timeout_ms)
 
 uint32_t rotcc_dropped(void)
 {
-    return rotaomc_read(&cc_msg.rx_dropped);
+    return rotaomc_read(cc_msg.rx_dropped);
 }
 
 uint32_t rotcc_tx_dropped(void)
 {
-    return rotaomc_read(&cc_msg.tx_dropped);
+    return rotaomc_read(cc_msg.tx_dropped);
 }
 
 uint32_t rotcc_tx_reply_dropped(void)
 {
     /* 非 0 说明仍有 reply 被丢，这是上位机超时的直接原因 */
-    return rotaomc_read(&cc_msg.tx_reply_drop);
+    return rotaomc_read(cc_msg.tx_reply_drop);
 }
 
 uint32_t rotcc_tx_notify_dropped(void)
 {
     /* 8kHz 上报下持续增长是正常的：notify 给 reply 让路 */
-    return rotaomc_read(&cc_msg.tx_notify_drop);
+    return rotaomc_read(cc_msg.tx_notify_drop);
 }

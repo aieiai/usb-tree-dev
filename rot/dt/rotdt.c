@@ -84,7 +84,7 @@ static void _dt_rx(const uint8_t *data, uint16_t len, void *ctx)
     msg.len = len;
     memcpy(msg.buf, data, len);
     if (xQueueSendFromISR(s_rx_q, &msg, &woken) != pdPASS) {
-        rotaomc_add(&s_dropped, len);
+        rotaomc_add(s_dropped, len);
     }
     portYIELD_FROM_ISR(woken);
 }
@@ -111,20 +111,20 @@ static void _thread_entry_rotdt(void *arg)
         if (st == -2) {
             /* 主机未配置：放回队首，等配置事件或超时后重试 */
             if (xQueueSendToFront(s_tx_q, &msg, 0) != pdPASS) {
-                rotaomc_add(&s_dropped, msg.len);
+                rotaomc_add(s_dropped, msg.len);
             }
             (void)ulTaskNotifyTakeIndexed(ROTDT_NOTIFY_IDX_CFG, pdTRUE, pdMS_TO_TICKS(ROTDT_TX_TIMEOUT_MS));
             continue;
         }
 
         if (st != 0) {
-            rotaomc_add(&s_dropped, msg.len);
+            rotaomc_add(s_dropped, msg.len);
             continue;
         }
 
         if (ulTaskNotifyTakeIndexed(ROTDT_NOTIFY_IDX_TX, pdTRUE, pdMS_TO_TICKS(ROTDT_TX_TIMEOUT_MS)) == 0U) {
             /* 主机长时间不取数据，丢弃这一包，避免整个通道卡死 */
-            rotaomc_add(&s_dropped, msg.len);
+            rotaomc_add(s_dropped, msg.len);
         }
     }
 }
@@ -184,7 +184,7 @@ void rotdt_write(const void *data, uint32_t len)
         }
 
         if (ok != pdPASS) {
-            rotaomc_add(&s_dropped, len);
+            rotaomc_add(s_dropped, len);
             break;
         }
 
@@ -224,7 +224,7 @@ void rotdt_printf(const char *fmt, ...)
 
 uint32_t rotdt_dropped(void)
 {
-    return rotaomc_read_relaxed(&s_dropped);
+    return rotaomc_read_relaxed(s_dropped);
 }
 
 int rotdt_read(void *buf, uint32_t len, uint32_t timeout_ms)

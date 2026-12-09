@@ -47,13 +47,13 @@ static hal_flash_msg_t hal_fm = {0u};
 ROT_ATTR_USED
 static bool _mutex_get(void)
 {
-    return rotaomc_try_claim(&flash_busy);
+    return rotaomc_try_claim(flash_busy);
 }
 
 ROT_ATTR_USED
 static bool _mutex_put(void)
 {
-    rotaomc_unclaim(&flash_busy);
+    rotaomc_unclaim(flash_busy);
     return true;
 }
 

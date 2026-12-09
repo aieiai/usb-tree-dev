@@ -76,14 +76,14 @@ bool keyhid_send(const uint8_t *buf, uint16_t len)
     }
 
     /* 单生产者：先看记录数，再看字节余量，任一不足就丢弃本包 */
-    if ((rotaomc_read_relaxed(&s_txq_cnt) >= KEYHID_TXQ_LEN) ||
+    if ((rotaomc_read_relaxed(s_txq_cnt) >= KEYHID_TXQ_LEN) ||
         (rotrb_get_free(&s_txq) < (ROTPKG_HDR_SIZE + (rotrb_siz_t)len))) {
         return false;
     }
 
     queued = rotpkg_put(&s_txq, buf, len);
     if (queued) {
-        rotaomc_inc(&s_txq_cnt);
+        rotaomc_inc(s_txq_cnt);
         if (thread_handle_hid != NULL) {
             (void)xTaskNotifyGiveIndexed(thread_handle_hid, 0U);
         }
@@ -106,7 +106,7 @@ static bool _hid_dequeue(keyhid_txq_item_t *item)
         return false;
     }
     item->len = (uint16_t)len;
-    rotaomc_dec(&s_txq_cnt);
+    rotaomc_dec(s_txq_cnt);
 
     if ((len == sizeof(keyrpt_ms_t)) && (item->buf[0] == KRPT_ID_MS)) {
         keyrpt_ms_t cur;
@@ -117,7 +117,7 @@ static bool _hid_dequeue(keyhid_txq_item_t *item)
         while (rotpkg_peek(&s_txq, &next, sizeof(next), &next_len) &&
                (next_len == sizeof(next)) && (next.id == KRPT_ID_MS) &&
                rotpkg_drop(&s_txq)) {
-            rotaomc_dec(&s_txq_cnt);
+            rotaomc_dec(s_txq_cnt);
             /* 按键状态用最新值，位移量累加 */
             cur.btn = next.btn;
             cur.x   = _clamp_i16((int32_t)cur.x + next.x);
@@ -135,8 +135,8 @@ void keyhid_queue_clear(void)
 {
     /* 快照生产游标：它是包边界，消费者丢到该位置为止。
      * 先写游标再置请求，release 保证消费者看到请求时游标一定是最新的。 */
-    rotaomc_write(&s_clear_upto, s_txq.in);
-    rotaomc_write(&s_clear_req, 1U);
+    rotaomc_write(s_clear_upto, s_txq.in);
+    rotaomc_write(s_clear_req, 1U);
     if (thread_handle_hid != NULL) {
         (void)xTaskNotifyGiveIndexed(thread_handle_hid, 0U);
     }
@@ -164,13 +164,13 @@ static void _thread_entry_hid(void *arg)
 
         (void)ulTaskNotifyTakeIndexed(0U, pdTRUE, portMAX_DELAY);
 
-        if (rotaomc_read(&s_clear_req) != 0U) {
-            rotrb_siz_t upto = rotaomc_read(&s_clear_upto);
+        if (rotaomc_read(s_clear_req) != 0U) {
+            rotrb_siz_t upto = rotaomc_read(s_clear_upto);
 
-            rotaomc_write(&s_clear_req, 0U);
+            rotaomc_write(s_clear_req, 0U);
             /* 丢掉清空点之前的残留包；之后的报告（如重新枚举后的归零报告）保留 */
             while ((s_txq.out != upto) && rotpkg_drop(&s_txq)) {
-                rotaomc_dec(&s_txq_cnt);
+                rotaomc_dec(s_txq_cnt);
             }
         }
 
@@ -191,9 +191,9 @@ void keyhid_init(void)
         printf(TAG "tx queue init failed\r\n");
         return;
     }
-    rotaomc_write(&s_txq_cnt, 0U);
-    rotaomc_write(&s_clear_req, 0U);
-    rotaomc_write(&s_clear_upto, 0U);
+    rotaomc_write(s_txq_cnt, 0U);
+    rotaomc_write(s_clear_req, 0U);
+    rotaomc_write(s_clear_upto, 0U);
 
     static const hal_kbd_cbs_t kbd_cbs = {
         .tx_complete = _kbd_tx_complete,

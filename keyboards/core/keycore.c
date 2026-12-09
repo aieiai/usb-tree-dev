@@ -392,7 +392,7 @@ static void _thread_entry_core(void *arg)
 
         /* 与 ISR 竞争，取出上一次处理之后累积的帧数。
          * 单写者（ISR）+ 单读者（本线程），原子交换即可，不用关中断。 */
-        frames = (uint16_t)rotaomc_swap(&p_core->frame_ntf_cnt, 0U);
+        frames = (uint16_t)rotaomc_swap(p_core->frame_ntf_cnt, 0U);
         if (frames == 0U) {
             frames = 1U;
         }
@@ -464,7 +464,7 @@ static void keycore_recv_cb(uint32_t *p_buf)
 
     BaseType_t result;
     uint32_t ulValue = (uint32_t)(uintptr_t)p_buf;
-    rotaomc_inc(&g_keycore.frame_ntf_cnt);
+    rotaomc_inc(g_keycore.frame_ntf_cnt);
     g_keycore.ntf_tick = hpm_csr_get_core_mcycle();
 
     if (xPortIsInsideInterrupt() != pdFALSE) {
@@ -487,6 +487,8 @@ rotsta_t keycore_init(void)
     rotsta_t result = rotsta_success;
     keycore_t *p_core = &g_keycore;
     
+    core_freq_mhz = hpm_core_clock / 1000000;
+    
     memset(p_core, 0, sizeof(keycore_t));
 
     result = keymap_init();
@@ -500,7 +502,6 @@ rotsta_t keycore_init(void)
     }
     
     keyevt_init();
-
     keyref_init();
     keysnap_init();
     keyrpt_kbd_mode_set(keyprop_is_6kro() == false);
@@ -514,7 +515,6 @@ rotsta_t keycore_init(void)
     sensor_matrix_init();
     sensor_matrix_recv_cb(keycore_recv_cb);
 
-    core_freq_mhz = hpm_core_clock / 1000000;
 
     if (NULL == thread_handle_core) {
         if (pdPASS != xTaskCreate(_thread_entry_core, "thread_core", THREAD_STACK_CORE, NULL, THREAD_PRIORITY_CORE, &thread_handle_core)) {
