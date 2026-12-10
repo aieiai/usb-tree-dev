@@ -584,9 +584,13 @@ _Static_assert((KCT_MAX-1) <= (0x01 << KCT_MRG), "KCT_MAX must be 'KCT_MRG' bits
 
 // advanced type
 enum {
-    ADV_MT = 0x00, 
+    ADV_COMBO = 0x00,
+    ADV_SHORTCUT,
+    ADV_REPLACE,
+    ADV_MACRO,
+    ADV_MT,
     ADV_TGL,
-    ADV_MPT,
+
     ADV_SOCD,
     ADV_RS,
     ADV_DKS,

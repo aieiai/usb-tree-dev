@@ -38,6 +38,14 @@
 #define rotaomc_read(var)           __atomic_load_n(&(var), __ATOMIC_ACQUIRE)
 #define rotaomc_write(var, dat)     __atomic_store_n(&(var), (dat), __ATOMIC_RELEASE)
 
+/*
+ * 顺序一致读写：用于 seqlock 这类要求“第一次读 → 数据访问 → 第二次读”
+ * 不被编译器/CPU 重排的场景。普通队列的 head/tail 用上面的 ACQUIRE/RELEASE
+ * 就够了，不要滥用 SEQ_CST，它会多出 fence。
+ */
+#define rotaomc_read_seqcst(var)        __atomic_load_n(&(var), __ATOMIC_SEQ_CST)
+#define rotaomc_write_seqcst(var, dat)  __atomic_store_n(&(var), (dat), __ATOMIC_SEQ_CST)
+
 /* 计数器读取：不需要内存序，用在中断/热路径上 */
 /**
  * @brief:  Read the value of an atomic variable without memory ordering.
@@ -86,20 +94,22 @@
 
 #else
 
-#define rotaomc_read(var)           (var)
-#define rotaomc_write(var, dat)     (var) = (dat)
+#define rotaomc_read(var)               (var)
+#define rotaomc_write(var, dat)         (var) = (dat)
+#define rotaomc_read_seqcst(var)        (var)
+#define rotaomc_write_seqcst(var, dat)  ((var) = (dat))
 
-#define rotaomc_read_relaxed(var)   (var)
+#define rotaomc_read_relaxed(var)       (var)
 
-#define rotaomc_add(var, dat)       ((var) += (dat))
-#define rotaomc_inc(var)            ((var)++)
-#define rotaomc_dec(var)            ((var)--)
+#define rotaomc_add(var, dat)           ((var) += (dat))
+#define rotaomc_inc(var)                ((var)++)
+#define rotaomc_dec(var)                ((var)--)
 
-#define rotaomc_swap(var, dat)      __atomic_exchange_n(&(var), (dat), __ATOMIC_ACQ_REL)
+#define rotaomc_swap(var, dat)          __atomic_exchange_n(&(var), (dat), __ATOMIC_ACQ_REL)
 
-#define rotaomc_try_claim(var)      (__atomic_exchange_n(&(var), 1U, __ATOMIC_ACQUIRE) == 0U)
-#define rotaomc_unclaim(var)        __atomic_store_n(&(var), 0U, __ATOMIC_RELEASE)
-#define rotaomc_is_claimed(var)     (__atomic_load_n(&(var), __ATOMIC_ACQUIRE) != 0U)
+#define rotaomc_try_claim(var)          (__atomic_exchange_n(&(var), 1U, __ATOMIC_ACQUIRE) == 0U)
+#define rotaomc_unclaim(var)            __atomic_store_n(&(var), 0U, __ATOMIC_RELEASE)
+#define rotaomc_is_claimed(var)         (__atomic_load_n(&(var), __ATOMIC_ACQUIRE) != 0U)
 
 #endif /* ROTATOMIC_USE */
 

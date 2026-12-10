@@ -132,22 +132,6 @@ static inline void _core_ms_report_enqueue(void)
     keymouse_tx_result(keyhid_send(buf, len) ? 0 : -1);
 }
 
-/* 高级键输出的报告需要与普通按键一起在帧末刷新 */
-static inline void _core_adv_dirty(uint8_t dirty)
-{
-    keycore_t *p_core = &g_keycore;
-
-    if ((dirty & KADV_DIRTY_KBD) != 0U) {
-        p_core->dirty_kbd = true;
-    }
-    if ((dirty & KADV_DIRTY_CSM) != 0U) {
-        p_core->dirty_csm = true;
-    }
-    if ((dirty & KADV_DIRTY_SYS) != 0U) {
-        p_core->dirty_sys = true;
-    }
-}
-
 static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
 {
     keycore_t *p_core = &g_keycore;
@@ -157,17 +141,10 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
     switch (pkc->ty) {
         case KCT_KBD: {
             uint8_t co = (uint8_t)pkc->kbd.co;
-
             if ((co == KC_NONE) || (co == KC_UNDEFINED)) {
                 break;
             }
             keysnap_give(ki, pkc->code);
-
-            /* SOCD 规则命中时把事件交给高级键线程处理 */
-            if (keyadv_socd_owns(ki)) {
-                _core_adv_dirty(keyadv_post_socd_press(ki, pkc));
-                break;
-            }
 
             if (keyref_inc(co)) {
                 keyrpt_kbd_add(co);
@@ -194,8 +171,6 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
             break;
 
         case KCT_ADV:
-            keysnap_give(ki, pkc->code);
-            _core_adv_dirty(keyadv_post_slot_press(ki, pkc));
             break;
 
         case KCT_GP:
@@ -222,12 +197,6 @@ static inline void _core_release(uint8_t ki)
     switch (pkc->ty) {
         case KCT_KBD: {
             uint8_t co = (uint8_t)pkc->kbd.co;
-
-            if (keyadv_socd_owns(ki)) {
-                _core_adv_dirty(keyadv_post_socd_release(ki));
-                break;
-            }
-
             if (keyref_dec(co)) {
                 keyrpt_kbd_del(co);
                 p_core->dirty_kbd = true;
@@ -250,7 +219,6 @@ static inline void _core_release(uint8_t ki)
             break;
 
         case KCT_ADV:
-            _core_adv_dirty(keyadv_post_slot_release(ki));
             break;
 
         case KCT_GP:
@@ -282,7 +250,6 @@ static void core_process(uint32_t frames)
     uint32_t usb_gen = hal_kbd_usb_generation();
     if (usb_gen != p_core->usb_gen) {
         p_core->usb_gen = usb_gen;
-        _core_adv_dirty(keyadv_reset());
         _core_ms_state_clear();
         keyhid_queue_clear();
         _core_report_enqueue_id(KRPT_ID_MS);
@@ -298,9 +265,6 @@ static void core_process(uint32_t frames)
             _core_press(ki, (const rotkc_t *)&_keymap_get_kc(pobm, ki));
         }
     }
-
-    /* 应用高级键线程产生的输出动作 */
-    _core_adv_dirty(keyadv_apply_actions());
 
 #if KEYHID_EN
     /* 键盘报告先行，保证打字延迟不受鼠标周期上报影响。 */
@@ -336,9 +300,6 @@ static void core_report_clr(void)
 {
     keycore_t *p_core = &g_keycore;
     bool active = keymouse_active();
-
-    /* 高级键状态先整体清掉，避免释放过程中再触发单击/切换逻辑 */
-    _core_adv_dirty(keyadv_reset());
 
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         _core_release(ki);

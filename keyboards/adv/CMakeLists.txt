@@ -2,7 +2,15 @@ sdk_inc(./)
 
 sdk_app_src(
     keyadv.c
+
+    keyadv_combo.c
+    keyadv_shortcut.c
+    keyadv_replace.c
+    keyadv_macro.c
     keyadv_mt.c
     keyadv_tgl.c
+
     keyadv_socd.c
+    keyadv_rs.c
+    keyadv_dks.c
 )
