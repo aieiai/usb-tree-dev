@@ -29,6 +29,9 @@ function refreshControls() {
   refreshGamepadControls();
   refreshCalibControls();
   refreshParamControls();
+  if (typeof refreshAdvControls === 'function') {
+    refreshAdvControls();
+  }
 }
 
 function refreshFirmwareControls() {

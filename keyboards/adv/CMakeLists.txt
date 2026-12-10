@@ -2,6 +2,7 @@ sdk_inc(./)
 
 sdk_app_src(
     keyadv.c
+    keyadv_tab.c
 
     keyadv_combo.c
     keyadv_shortcut.c

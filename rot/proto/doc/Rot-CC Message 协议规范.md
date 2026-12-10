@@ -342,6 +342,53 @@
 
 # 高级键
 
+参数区 `g_oba`：版本 2，最多 `ADV_DEF_MAX=64` 个定义槽位、`ADV_MACRO_STEP_MAX=256` 个宏步骤。
+键位映射使用 `rotkc.adv.sy`（类型）和 `rotkc.adv.co`（槽位下标），定义内容通过下列命令读写。
+
+|cmd|subcmd|reserve|payload|response|
+|---|---|---|---|---|
+|0x07|0x00|0x0000||16 byte 信息：`{u16 version; u8 def_max; u8 def_cnt; u16 step_max; u16 step_cnt; u32 feature_mask; u16 combo_term_ms; u16 tap_hold_ms}`|
+|0x07|0x01|0x0000|`{u8 idx; u8 rsv[3]}`|32 byte 定义条目（布局见下）|
+|0x07|0x08|0x0000|`{u8 start; u8 count; u8 rsv[2]}`|`count * 32` byte 定义条目（单帧最多 15 条）|
+|0x07|0x09|0x0000|`{u8 idx; u8 rsv[3]}`|删除定义；后续定义前移，键位映射同步更新|
+|0x07|0x02|0x0000|`{u8 idx; u8 rsv[3]; 32 byte 定义条目}`|0x00: succeed|
+|0x07|0x03|0x0000|`{u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤|
+|0x07|0x04|0x0000|`{u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
+|0x07|0x05|0x0000||0x00: succeed（整表校验 + 落盘）|
+|0x07|0x06|0x0000||0x00: succeed（恢复默认值，破坏性）|
+|0x07|0x07|0x0000|`{u32 feature_mask; u16 combo_term_ms; u16 tap_hold_ms}`|0x00: succeed|
+
+定义条目固定 32 byte，前 28 byte 为 `kadv_def_t`，其余填 0（小端）：
+
+|偏移|字段|
+|---|---|
+|0|`u8 ty`：0 COMBO / 1 SHORTCUT / 2 REPLACE / 3 MACRO / 4 MT / 5 TGL / 6 SOCD / 7 RS / 8 DKS|
+|1|`u8 flags`（按类型解释：combo bit0 one-shot；mt bit0 permissive hold；macro bit0 stop-on-release）|
+|2|`u16 term_ms`（MT/TGL 判定时长，0 用默认值）|
+|4|union，24 byte|
+
+union 布局：
+
+|类型|内容|
+|---|---|
+|COMBO|`u8 n` @4；`u8 keys[4]` @5；`u8 out_n` @9；pad @10；`rotkc_t out[4]` @12|
+|SHORTCUT|`u8 n` @4；pad @5；`rotkc_t key[4]` @8|
+|REPLACE|`rotkc_t target` @4|
+|MACRO|`u16 off` @4；`u16 n` @6|
+|MT|`rotkc_t tap` @4；`rotkc_t hold` @8|
+|TGL|`rotkc_t code` @4|
+
+宏步骤固定 8 byte：`{u16 delay_ms; u8 op; u8 rsv; rotkc_t code}`。
+`op`：0 TAP（按下后自动抬起）、1 DOWN、2 UP；`code` 为 0 表示纯延时。
+
+说明：
+
+- `SET_DEF` / `SET_STEP` 只做边界检查并写入 `g_oba`，不立即做整表语义校验；`COMMIT` 才校验整表（类型、键数、宏偏移、时间范围等）。建议上位机按“SET 宏步骤 → SET 定义 → COMMIT”的顺序写入。
+- `SET_DEF` 会自动把 `feature_mask` 中对应类型的位置 1；`0x07/0x07` 可以显式覆盖 `feature_mask`、combo 窗口和最小保持时间。
+- `SET_DEF` 写 `idx >= def_cnt` 时会自动把 `def_cnt` 扩到 `idx+1`，因此前面不能留空槽。
+- `RESET` 会释放所有高级键输出并恢复默认参数，建议在没有按键时执行。
+- 设备启动时如果 `g_oba` 校验失败，会自动恢复默认值并落盘。
+
 ---
 
 # 灯光

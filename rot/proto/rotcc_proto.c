@@ -8,6 +8,7 @@
 #include "kbd_config.h"
 #include "keyprop.h"
 #include "keymap.h"
+#include "keyadv.h"
 #include "keycalib.h"
 #include "keymagnet.h"
 #include "keyevt.h"
@@ -52,6 +53,7 @@ _Static_assert(sizeof(rotcc_device_info_t) == 61U, "device info payload layout c
 _Static_assert(sizeof(rotcc_gp_mode_t) == ROTCC_GP_MODE_LEN, "gp mode payload layout changed");
 _Static_assert(sizeof(upgrade_info_t) == ROTCC_UPGRADE_INFO_LEN, "upgrade info payload layout changed");
 _Static_assert(sizeof(rotkc_t) == ROTCC_KC_CODE_LEN, "key code payload layout changed");
+_Static_assert(sizeof(kadv_def_t) <= ROTCC_ADV_DEF_WIRE_LEN, "adv def exceeds wire entry");
 
 
 typedef enum {
@@ -610,6 +612,308 @@ static void _handle_kc_set(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+static void _adv_def_to_wire(const kadv_def_t *p_def, uint8_t *wire)
+{
+    memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
+    memcpy(wire, p_def, sizeof(*p_def));
+}
+
+static void _handle_adv_info(const rotcc_msg_t *msg)
+{
+    uint8_t info[ROTCC_ADV_INFO_LEN] = {0};
+
+    if (msg->payload_len != 0U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    rotutil_put_le16(&info[0], OBA_VER);
+    info[2] = (uint8_t)ADV_DEF_MAX;
+    info[3] = g_oba.def_cnt;
+    rotutil_put_le16(&info[4], ADV_MACRO_STEP_MAX);
+    rotutil_put_le16(&info[6], g_oba.step_cnt);
+    rotutil_put_le32(&info[8], g_oba.feature_mask);
+    rotutil_put_le16(&info[12], g_oba.combo_term_ms);
+    rotutil_put_le16(&info[14], g_oba.tap_hold_ms);
+    (void)rotcc_proto_reply(msg, info, sizeof(info));
+}
+
+static void _handle_adv_def_get(const rotcc_msg_t *msg)
+{
+    uint8_t wire[ROTCC_ADV_DEF_WIRE_LEN];
+    uint8_t idx;
+
+    if (msg->payload_len != 4U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    idx = msg->payload[0];
+    if (idx >= g_oba.def_cnt) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    _adv_def_to_wire(&g_oba.def[idx], wire);
+    (void)rotcc_proto_reply(msg, wire, sizeof(wire));
+}
+
+static void _handle_adv_def_list(const rotcc_msg_t *msg)
+{
+    uint8_t start;
+    uint8_t count;
+    uint32_t size;
+
+    if (msg->payload_len != 4U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    start = msg->payload[0];
+    count = msg->payload[1];
+    if ((count == 0U) || ((uint32_t)start + count > g_oba.def_cnt)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    size = (uint32_t)count * ROTCC_ADV_DEF_WIRE_LEN;
+    if (size > sizeof(s_key_payload)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    memset(s_key_payload, 0, size);
+    for (uint8_t i = 0U; i < count; i++) {
+        memcpy(&s_key_payload[i * ROTCC_ADV_DEF_WIRE_LEN],
+               &g_oba.def[start + i], sizeof(g_oba.def[0]));
+    }
+    (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)size);
+}
+
+static void _handle_adv_def_set(const rotcc_msg_t *msg)
+{
+    uint8_t idx;
+    rotsta_t state;
+
+    if (msg->payload_len != (4U + ROTCC_ADV_DEF_WIRE_LEN)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    idx = msg->payload[0];
+    if (idx >= ADV_DEF_MAX) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    keyadv_cfg_begin();
+    memcpy(&g_oba.def[idx], &msg->payload[4], sizeof(g_oba.def[idx]));
+    if (idx >= g_oba.def_cnt) {
+        g_oba.def_cnt = (uint8_t)(idx + 1U);
+    }
+    if (g_oba.def[idx].ty < ADV_MAX) {
+        g_oba.feature_mask |= (1UL << g_oba.def[idx].ty);
+    }
+    keyadv_cfg_end();
+
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
+    if (state == rotsta_success) {
+        keyadv_reload();
+    }
+    _reply_status(msg, state);
+}
+
+static void _handle_adv_def_del(const rotcc_msg_t *msg)
+{
+    uint8_t idx;
+    rotsta_t state;
+    rotsta_t map_state = rotsta_success;
+    bool map_changed = false;
+
+    if (msg->payload_len != 4U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    idx = msg->payload[0];
+    if (idx >= g_oba.def_cnt) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    /* Definitions are contiguous: shift later slots down and drop the tail. */
+    keyadv_cfg_begin();
+    for (uint8_t i = idx; (uint8_t)(i + 1U) < g_oba.def_cnt; i++) {
+        g_oba.def[i] = g_oba.def[i + 1U];
+    }
+    memset(&g_oba.def[g_oba.def_cnt - 1U], 0, sizeof(g_oba.def[0]));
+    g_oba.def_cnt--;
+    keyadv_cfg_end();
+
+    /* Keep key mappings consistent: clear mappings to the deleted slot and
+     * decrement slots after it. */
+    for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
+        for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
+            for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+                rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+
+                if (pkc->ty != KCT_ADV) {
+                    continue;
+                }
+                if (pkc->adv.co == idx) {
+                    pkc->code = 0U;
+                    map_changed = true;
+                }
+                else if (pkc->adv.co > idx) {
+                    pkc->adv.co = (uint8_t)(pkc->adv.co - 1U);
+                    map_changed = true;
+                }
+            }
+        }
+    }
+
+    if (map_changed) {
+        map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
+    }
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    if ((state == rotsta_success) && (map_state != rotsta_success)) {
+        state = map_state;
+    }
+
+    keyadv_reset_request();
+    keyadv_reload();
+    _reply_status(msg, state);
+}
+
+static void _handle_adv_step_get(const rotcc_msg_t *msg)
+{
+    uint16_t start;
+    uint16_t cnt;
+    uint32_t size;
+
+    if (msg->payload_len != 4U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    start = rotutil_get_le16(&msg->payload[0]);
+    cnt = rotutil_get_le16(&msg->payload[2]);
+    if ((cnt == 0U) || ((uint32_t)start + cnt > g_oba.step_cnt)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    size = (uint32_t)cnt * sizeof(kadv_step_t);
+    if (size > sizeof(s_key_payload)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    memcpy(s_key_payload, &g_oba.step[start], size);
+    (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)size);
+}
+
+static void _handle_adv_step_set(const rotcc_msg_t *msg)
+{
+    uint16_t start;
+    uint16_t cnt;
+    uint32_t size;
+    rotsta_t state;
+
+    if (msg->payload_len < 4U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    start = rotutil_get_le16(&msg->payload[0]);
+    cnt = rotutil_get_le16(&msg->payload[2]);
+    size = (uint32_t)cnt * sizeof(kadv_step_t);
+    if ((cnt == 0U) || (size > sizeof(s_key_payload)) ||
+        ((uint32_t)start + cnt > ADV_MACRO_STEP_MAX) ||
+        (msg->payload_len != (4U + size))) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    keyadv_cfg_begin();
+    memcpy(&g_oba.step[start], &msg->payload[4], size);
+    if ((uint16_t)(start + cnt) > g_oba.step_cnt) {
+        g_oba.step_cnt = (uint16_t)(start + cnt);
+    }
+    keyadv_cfg_end();
+
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
+    if (state == rotsta_success) {
+        keyadv_reload();
+    }
+    _reply_status(msg, state);
+}
+
+static void _handle_adv_commit(const rotcc_msg_t *msg)
+{
+    rotsta_t state;
+
+    if (msg->payload_len != 0U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    if (!keyadv_oba_valid()) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    if (state == rotsta_success) {
+        keyadv_reload();
+    }
+    _reply_status(msg, state);
+}
+
+static void _handle_adv_reset(const rotcc_msg_t *msg)
+{
+    rotsta_t state;
+
+    if (msg->payload_len != 0U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    keyadv_cfg_begin();
+    keyadv_oba_load_defaults();
+    keyadv_cfg_end();
+
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    keyadv_reset_request();
+    keyadv_reload();
+    _reply_status(msg, state);
+}
+
+static void _handle_adv_config_set(const rotcc_msg_t *msg)
+{
+    uint32_t mask;
+    uint16_t combo_term;
+    uint16_t tap_hold;
+    rotsta_t state;
+
+    if (msg->payload_len != 8U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    mask = rotutil_get_le32(&msg->payload[0]);
+    combo_term = rotutil_get_le16(&msg->payload[4]);
+    tap_hold = rotutil_get_le16(&msg->payload[6]);
+
+    if ((mask & ~((1UL << ADV_MAX) - 1UL)) != 0U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    if ((combo_term < 5U) || (combo_term > 200U) ||
+        (tap_hold < 2U) || (tap_hold > 100U)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    keyadv_cfg_begin();
+    g_oba.feature_mask = mask;
+    g_oba.combo_term_ms = combo_term;
+    g_oba.tap_hold_ms = tap_hold;
+    keyadv_cfg_end();
+
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
+    if (state == rotsta_success) {
+        keyadv_reload();
+    }
+    _reply_status(msg, state);
+}
+
 static void _handle_kc_layer_count(const rotcc_msg_t *msg)
 {
     uint8_t count[sizeof(uint32_t)];
@@ -1138,6 +1442,17 @@ static const rotcc_cmd_entry_t cmd_table[] = {
 
     { ROTCC_CMD_GP,      ROTCC_GP_MODE_GET,         _handle_gp_mode_get          },
     { ROTCC_CMD_GP,      ROTCC_GP_MODE_SET,         _handle_gp_mode_set          },
+
+    { ROTCC_CMD_ADV,     ROTCC_ADV_INFO,            _handle_adv_info             },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_GET,         _handle_adv_def_get          },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_LIST,        _handle_adv_def_list         },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_SET,         _handle_adv_def_set          },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_DEL,         _handle_adv_def_del          },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_STEP_GET,        _handle_adv_step_get         },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_STEP_SET,        _handle_adv_step_set         },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_COMMIT,          _handle_adv_commit           },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_RESET,           _handle_adv_reset            },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_CONFIG_SET,      _handle_adv_config_set       },
 
     { ROTCC_CMD_UPGRADE, ROTCC_UPGRADE_INFO,        _handle_upgrade_info         },
     { ROTCC_CMD_UPGRADE, ROTCC_UPGRADE_REQUEST,     _handle_upgrade_request      },

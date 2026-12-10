@@ -209,10 +209,12 @@ const KC_MS_BTN_NAMES = {
   0x20: '键6', 0x40: '键7', 0x80: '键8',
 };
 
-/* 高级键类型（sy 位域），与 keycode.h 的 ADV_* 枚举一致。 */
+/* 高级键类型（sy 位域），与 keycode.h 的 ADV_* 枚举顺序一致。 */
+const ADV_DEF_MAX = 64;
 const KC_ADV_NAMES = {
-  0x00: 'MT 长按点按', 0x01: 'TGL 切换', 0x02: 'MPT 多击',
-  0x03: 'SOCD 方向净化', 0x04: 'RS 快速切换', 0x05: 'DKS 动态按键',
+  0x00: 'COMBO 组合键', 0x01: 'SHORTCUT 快捷键', 0x02: 'REPLACE 替换',
+  0x03: 'MACRO 宏', 0x04: 'MT 长按点按', 0x05: 'TGL 切换',
+  0x06: 'SOCD 方向净化', 0x07: 'RS 快速切换', 0x08: 'DKS 动态按键',
 };
 
 /* 游戏手柄类型（sy 位域），按经典/Xbox 两种模式（md 位域）区分。 */
@@ -285,7 +287,7 @@ const KC_BUILDERS = {
   CSM: usage => ((usage << 16) | (2 << 1)) >>> 0,
   MS: sy => ((sy << 6) | (4 << 1)) >>> 0,
   MS_BTN: btn => (((btn & 0xffff) << 16) | (0 << 6) | (4 << 1)) >>> 0,
-  ADV: sy => (((sy & 0x1f) << 6) | (3 << 1)) >>> 0,
+  ADV: (sy, co = 0) => ((((co & 0xff) << 24) | ((sy & 0x1f) << 6) | (3 << 1)) >>> 0),
   GP_CLASSIC: sy => (((sy & 0x1f) << 6) | (5 << 1)) >>> 0,
   GP_XBOX: sy => ((1 << 11) | ((sy & 0x1f) << 6) | (5 << 1)) >>> 0,
   FN_KEY: usage => ((usage << 16) | (0 << 6) | (6 << 1)) >>> 0,
@@ -538,8 +540,9 @@ const KC_PICKER = [
     name: '高级键',
     groups: [
       ['高级功能', 'ADV', [
-        ['MT 长按点按', 0x00], ['TGL 切换', 0x01], ['MPT 多击', 0x02],
-        ['SOCD 方向净化', 0x03], ['RS 快速切换', 0x04], ['DKS 动态按键', 0x05],
+        ['COMBO 组合键', 0x00], ['SHORTCUT 快捷键', 0x01], ['REPLACE 替换', 0x02],
+        ['MACRO 宏', 0x03], ['MT 长按点按', 0x04], ['TGL 切换', 0x05],
+        ['SOCD 方向净化', 0x06], ['RS 快速切换', 0x07], ['DKS 动态按键', 0x08],
       ]],
     ],
   },

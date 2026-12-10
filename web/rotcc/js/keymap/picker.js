@@ -35,14 +35,20 @@ function renderPicker() {
 
     const wrap = document.createElement('div');
     wrap.className = 'picker-keys';
-    for (const [name, value] of keys) {
-      const code = KC_BUILDERS[type](value);
-      const btn = document.createElement('button');
-      btn.className = 'pick-key';
-      btn.textContent = name;
-      btn.title = `0x${code.toString(16).padStart(8, '0')}`;
-      btn.addEventListener('click', () => assignKeycode(code, name));
-      wrap.appendChild(btn);
+
+    if (type === 'ADV') {
+      /* 高级键列表由 adv.js 根据设备里已创建的定义动态渲染。 */
+      renderAdvPicker(wrap);
+    } else {
+      for (const [name, value] of keys) {
+        const code = KC_BUILDERS[type](value);
+        const btn = document.createElement('button');
+        btn.className = 'pick-key';
+        btn.textContent = name;
+        btn.title = `0x${code.toString(16).padStart(8, '0')}`;
+        btn.addEventListener('click', () => assignKeycode(code, name));
+        wrap.appendChild(btn);
+      }
     }
     group.appendChild(wrap);
     $pickerGroups.appendChild(group);

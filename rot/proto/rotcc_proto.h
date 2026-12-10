@@ -45,6 +45,7 @@ enum {
     ROTCC_CMD_CALIB = 0x04,
     ROTCC_CMD_NOTIFY = 0x05,
     ROTCC_CMD_GP = 0x06,
+    ROTCC_CMD_ADV = 0x07,
 };
 
 enum {
@@ -107,6 +108,22 @@ enum {
     ROTCC_GP_MODE_GET = 0x00,
     ROTCC_GP_MODE_SET = 0x01,
 };
+
+enum {
+    ROTCC_ADV_INFO = 0x00,
+    ROTCC_ADV_DEF_GET = 0x01,
+    ROTCC_ADV_DEF_SET = 0x02,
+    ROTCC_ADV_STEP_GET = 0x03,
+    ROTCC_ADV_STEP_SET = 0x04,
+    ROTCC_ADV_COMMIT = 0x05,
+    ROTCC_ADV_RESET = 0x06,
+    ROTCC_ADV_CONFIG_SET = 0x07,
+    ROTCC_ADV_DEF_LIST = 0x08,
+    ROTCC_ADV_DEF_DEL = 0x09,
+};
+
+#define ROTCC_ADV_DEF_WIRE_LEN  (32U)
+#define ROTCC_ADV_INFO_LEN      (16U)
 
 /* sensor_data_t.dat_ty: which union member the record carries.
  * CMP_* records hold two values: raw (before filter) then filtered. */

@@ -696,3 +696,44 @@
     .gp-workspace { display: block; }
     .gp-workspace > .interface { margin-bottom: 10px; }
   }
+
+/* advanced key page */
+.adv-steps {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 150px;
+  padding: 8px;
+  color: var(--text);
+  background: #0a0e12;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+#view-adv {
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+#view-adv > .interface { flex: none; }
+/* advanced key list */
+.adv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.adv-item {
+  text-align: left;
+  padding: 8px 10px;
+  color: var(--text);
+  background: #111820;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.adv-item:hover { border-color: var(--accent); }
+.adv-item.selected { border-color: var(--accent); background: #143038; }

@@ -32,6 +32,8 @@ function autoReadView(name) {
     refreshCalibSettings();
   } else if (name === 'axis') {
     scheduleAxisTypeRead();
+  } else if (name === 'adv') {
+    advRefreshAll();
   }
 }
 
@@ -42,7 +44,7 @@ function selectView(name) {
   for (const btn of navButtons) {
     btn.classList.toggle('active', btn.dataset.view === name);
   }
-  for (const view of ['remap', 'param', 'axis', 'calib', 'upgrade', 'gamepad', 'system', 'debug']) {
+  for (const view of ['remap', 'param', 'axis', 'calib', 'upgrade', 'gamepad', 'adv', 'system', 'debug']) {
     document.getElementById(`view-${view}`)
       .classList.toggle('active', view === name);
   }

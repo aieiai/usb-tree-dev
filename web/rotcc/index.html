@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 <title> USB Debug Tool </title>
-  <link rel="stylesheet" href="./css/app.css?v=7">
+  <link rel="stylesheet" href="./css/app.css?v=9">
 </head>
 <body>
 <header>
@@ -41,6 +41,7 @@
     <button class="nav-btn" data-view="calib">校准</button>
     <button class="nav-btn" data-view="upgrade">升级</button>
     <button class="nav-btn" data-view="gamepad">手柄模式</button>
+    <button class="nav-btn" data-view="adv">高级键</button>
     <button class="nav-btn" data-view="system">系统</button>
     <button class="nav-btn" data-view="debug">Debug</button>
   </nav>
@@ -245,6 +246,123 @@
       </section>
     </section>
 
+    <section id="view-adv" class="view">
+      <section class="interface">
+        <div class="interface-head">
+          <strong class="grow">已创建的高级键</strong>
+          <span id="advListInfo" class="muted">0 个</span>
+        </div>
+        <div class="upgrade-body">
+          <div class="upgrade-row">
+            <button id="btnAdvNew" class="secondary" disabled>新建高级键</button>
+            <button id="btnAdvDelete" class="danger" disabled>删除选中</button>
+            <span id="advSlotLabel" class="muted">未选择</span>
+          </div>
+          <div id="advList" class="adv-list">
+            <div class="hint">连接设备后读取。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="interface">
+        <div class="interface-head">
+          <strong class="grow">高级键定义</strong>
+          <span id="advInfo" class="muted">未读取</span>
+        </div>
+        <div class="hint">
+          点“新建高级键”自动分配下一个槽位；编辑后“保存并提交”。已创建的会显示在上方，
+          映射页直接按 MT0/MT1 这类名字选择，不需要记槽位。
+          删除会清空映射到该项的键，并把后面的定义和映射自动前移。
+          修改已有高级键的类型后，原来映射到它的按键需要重新映射。
+          宏需要先保存步骤。键码填 HID usage 十六进制：0x04=A、0xE1=左Shift、0x29=Esc。
+          物理键索引可在“按键映射”页悬停键帽查看。
+        </div>
+        <div class="upgrade-body">
+          <div class="upgrade-row">
+            <input id="advIdx" type="hidden" value="0">
+            <button id="btnAdvInfo" class="secondary" disabled>读取信息</button>
+            <button id="btnAdvRead" class="secondary" disabled>读取定义</button>
+            <button id="btnAdvSave" class="secondary" disabled>保存并提交</button>
+            <button id="btnAdvCommit" class="secondary" disabled>仅提交</button>
+            <button id="btnAdvReset" class="danger" disabled>恢复默认</button>
+          </div>
+          <div class="upgrade-row">
+            <label>类型
+              <select id="advType">
+                <option value="0">COMBO 组合键</option>
+                <option value="1">SHORTCUT 快捷键</option>
+                <option value="2">REPLACE 替换</option>
+                <option value="3">MACRO 宏</option>
+                <option value="4">MT 长按点按</option>
+                <option value="5">TGL 切换</option>
+                <option value="6">SOCD（未实现）</option>
+                <option value="7">RS（未实现）</option>
+                <option value="8">DKS（未实现）</option>
+              </select>
+            </label>
+            <label>flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；mt bit0=permissive；macro bit0=stop-on-release"></label>
+            <label>term_ms <input id="advTerm" type="number" min="0" max="1000" value="0"></label>
+            <button id="btnAdvMtDemo" class="secondary" disabled>MT 示例</button>
+            <button id="btnAdvComboDemo" class="secondary" disabled>Combo 示例</button>
+          </div>
+          <div id="advFields" class="upgrade-body">
+            <div class="upgrade-row adv-field" data-adv="0">
+              <label>物理键索引 <input id="advComboKeys" type="text" value="1,2" size="10"></label>
+              <label>输出键码 <input id="advComboOut" type="text" value="0x29" size="12"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="1">
+              <label>和弦键码 <input id="advChord" type="text" value="0xE0,0x06" size="16"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="2">
+              <label>目标键码 <input id="advReplace" type="text" value="0x05" size="12"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="3">
+              <label>步骤起始 <input id="advMacroOff" type="number" min="0" max="255" value="0"></label>
+              <label>步骤数 <input id="advMacroN" type="number" min="1" max="256" value="1"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="4">
+              <label>tap 键码 <input id="advMtTap" type="text" value="0x04" size="12"></label>
+              <label>hold 键码 <input id="advMtHold" type="text" value="0xE1" size="12"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="5">
+              <label>切换键码 <input id="advTglCode" type="text" value="0x04" size="12"></label>
+            </div>
+          </div>
+          <div id="advState" class="hint">连接设备后读取高级键信息。</div>
+        </div>
+      </section>
+
+      <section class="interface">
+        <div class="interface-head">
+          <strong class="grow">全局参数</strong>
+          <span id="advGlobalInfo" class="muted">--</span>
+        </div>
+        <div class="upgrade-body">
+          <div id="advMask" class="upgrade-row"></div>
+          <div class="upgrade-row">
+            <label>combo_term_ms <input id="advComboTerm" type="number" min="5" max="200" value="30"></label>
+            <label>tap_hold_ms <input id="advTapHold" type="number" min="2" max="100" value="10"></label>
+            <button id="btnAdvConfigSave" class="secondary" disabled>保存全局</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="interface">
+        <div class="interface-head">
+          <strong class="grow">宏步骤</strong>
+          <span id="advStepInfo" class="muted">--</span>
+        </div>
+        <div class="hint">每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 为 HID usage 十六进制，0 表示纯延时。</div>
+        <textarea id="advSteps" class="adv-steps" rows="8" spellcheck="false"></textarea>
+        <div class="upgrade-row">
+          <label>起始 <input id="advStepStart" type="number" min="0" max="255" value="0"></label>
+          <label>数量 <input id="advStepCount" type="number" min="1" max="61" value="1"></label>
+          <button id="btnAdvStepsRead" class="secondary" disabled>读取步骤</button>
+          <button id="btnAdvStepsSave" class="secondary" disabled>保存步骤</button>
+        </div>
+      </section>
+    </section>
+
     <section id="view-calib" class="view">
       <section class="interface keyboard-card">
         <div class="kc-panel">
@@ -346,7 +464,7 @@
 
   <script src="./js/core.js?v=6"></script>
   <script src="./js/protocol/rotgen.js?v=2"></script>
-  <script src="./js/protocol/rotcc.js?v=5"></script>
+  <script src="./js/protocol/rotcc.js?v=8"></script>
   <script src="./js/cc/client.js?v=1"></script>
   <script src="./js/cc/endpoint.js"></script>
   <script src="./js/cc/request.js?v=1"></script>
@@ -356,15 +474,16 @@
   <script src="./js/xlsx.js?v=1"></script>
   <script src="./js/cc/calib.js?v=18"></script>
   <script src="./js/cc/sensor.js?v=4"></script>
-  <script src="./js/keymap/data.js?v=2"></script>
-  <script src="./js/keymap/picker.js"></script>
+  <script src="./js/keymap/data.js?v=3"></script>
+  <script src="./js/keymap/picker.js?v=4"></script>
   <script src="./js/keymap/keyboard.js?v=3"></script>
   <script src="./js/keymap/params.js"></script>
   <script src="./js/keymap/axis.js?v=2"></script>
   <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/ui.js?v=4"></script>
+  <script src="./js/cc/adv.js?v=3"></script>
+  <script src="./js/ui.js?v=6"></script>
   <script src="./js/interfaces.js?v=4"></script>
   <script src="./js/keymap/layers.js"></script>
-  <script src="./js/app.js?v=8"></script>
+  <script src="./js/app.js?v=10"></script>
 </body>
 </html>

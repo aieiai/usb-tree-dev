@@ -35,7 +35,7 @@
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
-#define KEYHID_EN 0
+#define KEYHID_EN 01
 
 
 #define KEYCORE_FRAME_CATCHUP_MAX 4U
@@ -72,6 +72,24 @@ typedef struct {
 } __attribute__((aligned(4))) keycore_t;
 
 static keycore_t g_keycore = {0};
+
+/* Press-time snapshot of keys suppressed by the advanced-key engine. */
+static uint8_t adv_held[KBD_KEY_MAX];
+
+static inline void _core_adv_dirty(uint8_t mask)
+{
+    keycore_t *p_core = &g_keycore;
+
+    if ((mask & ADV_DIRTY_KBD) != 0U) {
+        p_core->dirty_kbd = true;
+    }
+    if ((mask & ADV_DIRTY_CSM) != 0U) {
+        p_core->dirty_csm = true;
+    }
+    if ((mask & ADV_DIRTY_SYS) != 0U) {
+        p_core->dirty_sys = true;
+    }
+}
 
 
 static inline void keycore_find_ki(uint8_t si, uint16_t data)
@@ -146,10 +164,22 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
             }
             keysnap_give(ki, pkc->code);
 
+            /* combo participants are held back until adv decides. */
+            if (keyadv_key_owns(ki)) {
+                if (keyadv_post_press(ki, pkc, ADV_EVT_F_WITHHELD)) {
+                    adv_held[ki] = 1U;
+                    break;
+                }
+                /* Event queue full: release adv outputs, then degrade to a
+                 * normal key so this press is not lost. */
+                _core_adv_dirty(keyadv_panic());
+            }
+
             if (keyref_inc(co)) {
                 keyrpt_kbd_add(co);
                 p_core->dirty_kbd = true;
             }
+            (void)keyadv_post_press(ki, pkc, 0U);
             break;
         }
 
@@ -157,25 +187,33 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
             keysnap_give(ki, pkc->code);
             keyrpt_sys_add((uint8_t)pkc->sys.co);
             p_core->dirty_sys = true;
+            (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
         case KCT_CSM:
             keysnap_give(ki, pkc->code);
             keyrpt_csm_add(pkc->csm.co);
             p_core->dirty_csm = true;
+            (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
         case KCT_MS:
             keysnap_give(ki, pkc->code);
             keymouse_press(ki, pkc);
+            (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
         case KCT_ADV:
+            keysnap_give(ki, pkc->code);
+            if (!keyadv_post_press(ki, pkc, ADV_EVT_F_ADV)) {
+                _core_adv_dirty(keyadv_panic());
+            }
             break;
 
         case KCT_GP:
             keysnap_give(ki, pkc->code);
             keygamepad_press(ki, pkc);
+            (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
         case KCT_FN:   /* Fn 逻辑由后续独立线程处理 */
@@ -191,6 +229,16 @@ static inline void _core_release(uint8_t ki)
     rotkc_t *pkc = &(rotkc_t){ .code = keysnap_take(ki) };
 
     if (pkc->code == 0U) {
+        return;
+    }
+
+    if (pkc->ty == KCT_ADV) {
+        (void)keyadv_post_release(ki, pkc, ADV_EVT_F_ADV);
+        return;
+    }
+    if (adv_held[ki] != 0U) {
+        adv_held[ki] = 0U;
+        (void)keyadv_post_release(ki, pkc, ADV_EVT_F_WITHHELD);
         return;
     }
 
@@ -218,9 +266,6 @@ static inline void _core_release(uint8_t ki)
             keymouse_release(ki, pkc);
             break;
 
-        case KCT_ADV:
-            break;
-
         case KCT_GP:
             keygamepad_release(ki, pkc);
             break;
@@ -228,6 +273,8 @@ static inline void _core_release(uint8_t ki)
         default:
             break;
     }
+
+    (void)keyadv_post_release(ki, pkc, 0U);
 }
 
 /* USB 断开/复位/重配置后清空鼠标状态，避免抬起沿对已清零计数递减。 */
@@ -250,9 +297,15 @@ static void core_process(uint32_t frames)
     uint32_t usb_gen = hal_kbd_usb_generation();
     if (usb_gen != p_core->usb_gen) {
         p_core->usb_gen = usb_gen;
+        _core_adv_dirty(keyadv_panic());
         _core_ms_state_clear();
         keyhid_queue_clear();
         _core_report_enqueue_id(KRPT_ID_MS);
+    }
+
+    /* 先应用 adv 动作，再处理本帧物理按键沿，保证因果顺序。 */
+    if (keyadv_actions_pending()) {
+        _core_adv_dirty(keyadv_apply_actions());
     }
 
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
@@ -260,9 +313,11 @@ static void core_process(uint32_t frames)
 
         if (EVT_IS_FU(trg)) {
             _core_release(ki);
+            printf(TAG "FU:%d\r\n", ki);
         }
         else if (EVT_IS_FD(trg)) {
             _core_press(ki, (const rotkc_t *)&_keymap_get_kc(pobm, ki));
+            printf(TAG "FD:%d\r\n", ki);
         }
     }
 
@@ -300,6 +355,9 @@ static void core_report_clr(void)
 {
     keycore_t *p_core = &g_keycore;
     bool active = keymouse_active();
+
+    /* 先释放 adv 已输出的所有键，避免校准期间残留。 */
+    _core_adv_dirty(keyadv_panic());
 
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         _core_release(ki);
@@ -453,6 +511,7 @@ rotsta_t keycore_init(void)
     core_freq_mhz = hpm_core_clock / 1000000;
     
     memset(p_core, 0, sizeof(keycore_t));
+    memset(adv_held, 0, sizeof(adv_held));
 
     result = keymap_init();
     if (rotsta_success != result) {
