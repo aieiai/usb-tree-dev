@@ -332,7 +332,7 @@ static void core_process(uint32_t frames)
 }
 
 /* 校准等禁止打字的场景：释放所有键并清空鼠标状态。 */
-static void core_suspend(void)
+static void core_report_clr(void)
 {
     keycore_t *p_core = &g_keycore;
     bool active = keymouse_active();
@@ -435,15 +435,15 @@ static void _thread_entry_core(void *arg)
         }
 
         if (__builtin_expect(_keycal_busy(), 0)) {
+            keycal_fetch_notify(p_buf);
             if (_keycal_active()) {
                 // 校准期间不可以处理发送键码
                 if (!p_core->cal_susp) {
                     p_core->cal_susp = 1;
-                    core_suspend();
+                    core_report_clr();
                 }
                 continue;
             }
-            keycal_fetch_notify(p_buf);
         }
 
         p_core->cal_susp = 0;

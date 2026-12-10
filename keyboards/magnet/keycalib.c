@@ -291,7 +291,7 @@ static rotsta_t _sensor_report(void)
                     v1 = p_evt->val;
                     break;
                 case ROTCC_SENSOR_DAT_DIST:
-                    v1 = (uint16_t)_sensor_um(p_evt->dst);
+                    v1 = (uint16_t)(int16_t)p_evt->dst;
                     break;
                 case ROTCC_SENSOR_DAT_CMP_VAL:
                     v1 = p_evt->raw;
@@ -299,7 +299,7 @@ static rotsta_t _sensor_report(void)
                     break;
                 case ROTCC_SENSOR_DAT_CMP_DIST:
                     v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, p_evt->raw));
-                    v2 = (uint16_t)_sensor_um(p_evt->dst);
+                    v2 = (uint16_t)(int16_t)p_evt->dst;
                     break;
                 default:
                     break;

@@ -50,6 +50,7 @@ sdk_compile_definitions("-DCHIP_SOC=${HPM_SOC}")
 sdk_compile_definitions("-DCHIP_SERIES_${HPM_SOC_SERIES}")
 sdk_compile_definitions("-DCHIP_BOARD_${BOARD}")
 sdk_compile_options("-O2")
+sdk_compile_options("-pipe")
 
 sdk_compile_definitions(-DUSE_NONVECTOR_MODE=1)
 sdk_compile_definitions(-DDISABLE_IRQ_PREEMPTIVE=1)

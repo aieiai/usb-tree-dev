@@ -24,24 +24,13 @@ extern "C" {
 #define rotutil_bit_not(val, bit)           ((val) ^= (bit))
 #define rotutil_bit_clr(val, bit)           ((val) &= ~(bit))
 #define rotutil_bit_mod(val, cbit, sbit)    ((val) = (((val) & (~(cbit))) | (sbit)))
-#define rotutil_swap(a, b)                  do { (a) ^= (b); (b) ^= (a); (a) ^= (b); } while(0)
+#define rotutil_swap(a, b)                  ((a) ^= (b), (b) ^= (a), (a) ^= (b))
 
-static inline uint16_t rotutil_get_le16(const uint8_t *data) {
-    return (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
-}
-static inline void rotutil_put_le16(uint8_t *data, uint16_t value) {
-    data[0] = (uint8_t)value;
-    data[1] = (uint8_t)(value >> 8);
-}
-static inline uint32_t rotutil_get_le32(const uint8_t *data) {
-    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-}
-static inline void rotutil_put_le32(uint8_t *data, uint32_t value) {
-    data[0] = (uint8_t)value;
-    data[1] = (uint8_t)(value >> 8);
-    data[2] = (uint8_t)(value >> 16);
-    data[3] = (uint8_t)(value >> 24);
-}
+#define rotutil_get_le16(pdata)             ((uint16_t)((uint16_t)(pdata)[0] | ((uint16_t)(pdata)[1] << 8)))
+#define rotutil_put_le16(pdata, val)        ((pdata)[0] = (uint8_t)(val), (pdata)[1] = (uint8_t)((val) >> 8))
+#define rotutil_get_le32(pdata)             ((uint32_t)(pdata)[0] | ((uint32_t)(pdata)[1] << 8) | ((uint32_t)(pdata)[2] << 16) | ((uint32_t)(pdata)[3] << 24))
+#define rotutil_put_le32(pdata, val)        ((pdata)[0] = (uint8_t)(val), (pdata)[1] = (uint8_t)((val) >> 8), (pdata)[2] = (uint8_t)((val) >> 16), (pdata)[3] = (uint8_t)((val) >> 24))
+
 
 
 #ifdef __cplusplus

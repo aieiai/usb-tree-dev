@@ -30,7 +30,7 @@
 
 /* Set to 1 to collect per-key path counters; set to 0 for zero hot-path overhead. */
 #ifndef KEY_FLT_DIAG_ENABLE
-#    define KEY_FLT_DIAG_ENABLE        (1u)
+#    define KEY_FLT_DIAG_ENABLE        (0u)
 #endif
 
 #ifndef KEY_FLT_STATIC_SHIFT

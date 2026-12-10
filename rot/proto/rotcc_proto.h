@@ -153,7 +153,7 @@ rotsta_t rotcc_proto_reply(const rotcc_msg_t *msg, const void *payload, uint16_t
 /*
  * 异步发送一条设备主动上报（0x05）。
  * 编码进 rotcc 的发送槽后立刻返回，不等 USB 完成：8kHz sensor 上报用它，
- * 打包与传输并行；任何失败都是丢这一帧，不阻塞调用者。单一生产者（calib 线程）。
+ * 打包与传输并行；任何失败都是丢这一帧，不阻塞调用者。单一生产者（xx 线程）。
  */
 rotsta_t rotcc_proto_notify_async(uint8_t cmd, uint8_t subcmd, const void *payload, uint16_t payload_len);
 // Largest Rot-CC payload one frame can carry on the current CC endpoint.
