@@ -422,7 +422,9 @@ static void _thread_entry_core(void *arg)
                 keycore_find_ks(ki, i, p_buf[ki]);
             #endif
 
-            keymonitor_lmt(ki, p_evt->val, p_evt->valp);
+            if (p_core->is_mon) {
+                keymonitor_lmt(ki, p_evt->val, p_evt->valp);
+            }
             _keymag_pt2du_lmt(p_evt, p_mag, p_axis);
             _keyevt_md_detect(p_evt);
             _keyevt_pos_detect(p_evt, p_axis);

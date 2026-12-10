@@ -17,8 +17,13 @@ extern uint32_t core_freq_mhz;      /* keycore.c 里初始化，mcycle -> us 用
 #define TAG "keycalib: "
 
 static TaskHandle_t thread_handle_calib = NULL;
+/*
+ * One report period: pack all keys into as few frames as the CC endpoint allows.
+ * The period itself does not depend on calibration.
+ */
+#define KCALIB_ALL_KEYS_FIT ((uint32_t)KBD_KEY_MAX * ROTCC_SENSOR_DATA_LEN)
 /* Packed sensor entries, split across frames when one frame cannot hold them all. */
-static uint8_t sensor_pack_buf[ROTCC_SENSOR_DATA_LEN * KBD_KEY_MAX] __attribute__((aligned(4)));
+static uint8_t sensor_pack_buf[KCALIB_ALL_KEYS_FIT] __attribute__((aligned(4)));
 
 keycal_sta_t g_keycal_sta = {0};
 
@@ -209,11 +214,11 @@ static int16_t _sensor_um(float dist)
     return (int16_t)((dist >= 0.0f) ? (dist + 0.5f) : (dist - 0.5f));
 }
 
-static rotsta_t _sensor_flush(uint16_t *p_offset)
+static rotsta_t _sensor_flush(const uint8_t *buf, uint16_t buf_size)
 {
     rotsta_t state;
 
-    if (*p_offset == 0) {
+    if (buf_size == 0) {
         return rotsta_success;
     }
 
@@ -222,51 +227,18 @@ static rotsta_t _sensor_flush(uint16_t *p_offset)
      *
      * 同步版本每帧要"编码 30us + 等主机取走 125us 以上"，串行下来上限只有
      * 6kHz 出头；异步后这一帧的传输与下一帧的打包并行，周期变成
-     * max(编码, 传输)，8kHz 才有戏。sensor_pack_buf 在返回后即可复用 ——
+     * max(编码, 传输)，8kHz 才有戏。缓冲在返回后即可复用 ——
      * rotcc 内部已经把它编码进自己的发送槽。
      */
-    state = rotcc_proto_notify_async(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, sensor_pack_buf, *p_offset);
-    *p_offset = 0;
+    state = rotcc_proto_notify_async(ROTCC_CMD_NOTIFY, ROTCC_NOTIFY_SENSOR, buf, buf_size);
     return state;
 }
-
-/* Append one sensor_data_t record, flushing first when the frame is full. */
-static rotsta_t _sensor_append(uint16_t *p_offset, uint16_t max_payload, uint8_t ki, uint8_t flags, uint16_t v1, uint16_t v2)
-{
-    uint8_t *p_rec;
-
-    if ((uint32_t)*p_offset + ROTCC_SENSOR_DATA_LEN > max_payload) {
-        rotsta_t state = _sensor_flush(p_offset);
-
-        if (state != rotsta_success) {
-            return state;
-        }
-    }
-
-    p_rec = &sensor_pack_buf[*p_offset];
-    p_rec[0] = ki;
-    p_rec[1] = flags;
-    rotutil_put_le16(&p_rec[2], v1);
-    rotutil_put_le16(&p_rec[4], v2);
-    *p_offset = (uint16_t)(*p_offset + ROTCC_SENSOR_DATA_LEN);
-    return rotsta_success;
-}
-
-/*
- * One report period: pack all keys into as few frames as the CC endpoint allows.
- * The period itself does not depend on calibration.
- *
- * 快慢两条路径：常见配置（80 键 x 6B = 480B）一帧装得下，走快速路径，
- * 每条不再判断边界；键数增大到一帧装不下时才回到逐条 flush 的慢路径。
- * 80 次边界判断 + 80 次函数调用在 8kHz 下是实打实的开销，能省就省。
- */
-#define KCALIB_ALL_KEYS_FIT ((uint32_t)KBD_KEY_MAX * ROTCC_SENSOR_DATA_LEN)
 
 static rotsta_t _sensor_report(void)
 {
     keycal_sta_t *p_cal = &g_keycal_sta;
     uint16_t max_payload = rotcc_proto_payload_max();
-    uint16_t offset = 0;
+    uint16_t len = 0;
     uint8_t data_ty = p_cal->rpt_ty;
     uint8_t tag = (uint8_t)(data_ty << 1);
 
@@ -278,40 +250,57 @@ static rotsta_t _sensor_report(void)
     }
 
     if (max_payload >= KCALIB_ALL_KEYS_FIT) {
-        /* 快速路径：整表一帧装得下，省掉每条记录的边界判断和函数调用 */
         uint8_t *p = sensor_pack_buf;
 
-        for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
-            const keyevt_t *p_evt = &g_keyevt[ki];
-            uint16_t v1 = 0;
-            uint16_t v2 = 0;
+        switch (data_ty) {
+            case ROTCC_SENSOR_DAT_VAL:
+                for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+                    const keyevt_t *p_evt = &g_keyevt[ki];
+                    p[0] = ki;
+                    p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
+                    rotutil_put_le16(&p[2], p_evt->val);
+                    rotutil_put_le16(&p[4], 0U);
+                    p += ROTCC_SENSOR_DATA_LEN;
+                }
+                break;
 
-            switch (data_ty) {
-                case ROTCC_SENSOR_DAT_VAL:
-                    v1 = p_evt->val;
-                    break;
-                case ROTCC_SENSOR_DAT_DIST:
-                    v1 = (uint16_t)(int16_t)p_evt->dst;
-                    break;
-                case ROTCC_SENSOR_DAT_CMP_VAL:
-                    v1 = p_evt->raw;
-                    v2 = p_evt->val;
-                    break;
-                case ROTCC_SENSOR_DAT_CMP_DIST:
-                    v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, p_evt->raw));
-                    v2 = (uint16_t)(int16_t)p_evt->dst;
-                    break;
-                default:
-                    break;
-            }
+            case ROTCC_SENSOR_DAT_DIST:
+                for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+                    const keyevt_t *p_evt = &g_keyevt[ki];
+                    p[0] = ki;
+                    p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
+                    rotutil_put_le16(&p[2], (uint16_t)(int16_t)p_evt->dst);
+                    rotutil_put_le16(&p[4], 0U);
+                    p += ROTCC_SENSOR_DATA_LEN;
+                }
+                break;
 
-            p[0] = ki;
-            p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
-            rotutil_put_le16(&p[2], v1);
-            rotutil_put_le16(&p[4], v2);
-            p += ROTCC_SENSOR_DATA_LEN;
+            case ROTCC_SENSOR_DAT_CMP_VAL:
+                for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+                    const keyevt_t *p_evt = &g_keyevt[ki];
+                    p[0] = ki;
+                    p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
+                    rotutil_put_le16(&p[2], p_evt->raw);
+                    rotutil_put_le16(&p[4], p_evt->val);
+                    p += ROTCC_SENSOR_DATA_LEN;
+                }
+                break;
+
+            case ROTCC_SENSOR_DAT_CMP_DIST:
+                for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+                    const keyevt_t *p_evt = &g_keyevt[ki];
+                    p[0] = ki;
+                    p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
+                    rotutil_put_le16(&p[2], (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, p_evt->raw)));
+                    rotutil_put_le16(&p[4], (uint16_t)(int16_t)p_evt->dst);
+                    p += ROTCC_SENSOR_DATA_LEN;
+                }
+                break;
+
+            default:
+                break;
         }
-        offset = (uint16_t)(p - sensor_pack_buf);
+        len = (uint16_t)(p - sensor_pack_buf);
     }
     else {
         /* 慢路径：键数超过一帧容量，按记录边界 flush */
@@ -342,13 +331,23 @@ static rotsta_t _sensor_report(void)
                     break;
             }
 
-            if (_sensor_append(&offset, max_payload, ki, (uint8_t)(flags | tag), v1, v2) != rotsta_success) {
-                return rotsta_fail;
+           if ((len + ROTCC_SENSOR_DATA_LEN) > max_payload) {
+                if (_sensor_flush(sensor_pack_buf, len) != rotsta_success) {
+                    return rotsta_fail;
+                }
+                len = 0;
             }
+
+            uint8_t *p_rec = &sensor_pack_buf[len];
+            p_rec[0] = ki;
+            p_rec[1] = (uint8_t)(flags | tag);
+            rotutil_put_le16(&p_rec[2], v1);
+            rotutil_put_le16(&p_rec[4], v2);
+            len = (uint16_t)(len + ROTCC_SENSOR_DATA_LEN);
+
         }
     }
-
-    return _sensor_flush(&offset);
+    return _sensor_flush(sensor_pack_buf, len);
 }
 
 /*
