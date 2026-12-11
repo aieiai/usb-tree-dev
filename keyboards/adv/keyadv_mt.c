@@ -22,7 +22,11 @@ typedef struct {
     rotkc_t  hold;
 } mt_key_t;
 
-static mt_key_t s_mt[KBD_KEY_MAX];
+typedef struct {
+    mt_key_t key[KBD_KEY_MAX];
+} mt_ctx_t;
+
+static mt_ctx_t mt_ctx;
 
 static void _next_at(uint32_t when, uint32_t *next)
 {
@@ -58,7 +62,7 @@ bool adv_mt_on_press(uint8_t ki, uint8_t idx, uint32_t now)
         return false;
     }
 
-    p_mt = &s_mt[ki];
+    p_mt = &mt_ctx.key[ki];
     if (p_mt->state == M_TAP_UP) {
         (void)adv_act_up(&p_mt->tap, ADV_SRC(ADV_MT, p_mt->def_idx));
         p_mt->state = M_IDLE;
@@ -85,7 +89,7 @@ void adv_mt_on_other_key(uint8_t ki, const rotkc_t *pkc, uint32_t now)
         return;
     }
     for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
-        mt_key_t *p_mt = &s_mt[i];
+        mt_key_t *p_mt = &mt_ctx.key[i];
 
         if ((i == ki) || (p_mt->state != M_PENDING)) {
             continue;
@@ -103,7 +107,7 @@ void adv_mt_on_release(uint8_t ki, uint32_t now)
     if (ki >= KBD_KEY_MAX) {
         return;
     }
-    p_mt = &s_mt[ki];
+    p_mt = &mt_ctx.key[ki];
 
     switch (p_mt->state) {
         case M_PENDING:
@@ -136,7 +140,7 @@ void adv_mt_on_release(uint8_t ki, uint32_t now)
 bool adv_mt_tick(uint32_t now, uint32_t *next)
 {
     for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
-        mt_key_t *p_mt = &s_mt[i];
+        mt_key_t *p_mt = &mt_ctx.key[i];
 
         if (p_mt->state == M_PENDING) {
             if ((int32_t)(now - (p_mt->press_tick + p_mt->term)) >= 0) {
@@ -162,7 +166,7 @@ bool adv_mt_tick(uint32_t now, uint32_t *next)
 bool adv_mt_busy(void)
 {
     for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
-        if ((s_mt[i].state == M_PENDING) || (s_mt[i].state == M_TAP_UP)) {
+        if ((mt_ctx.key[i].state == M_PENDING) || (mt_ctx.key[i].state == M_TAP_UP)) {
             return true;
         }
     }
@@ -174,8 +178,8 @@ bool adv_mt_need_ctx(void)
     /* Permissive hold decides on the next normal key press, so only that
      * combination needs the normal-key event stream. */
     for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
-        if ((s_mt[i].state == M_PENDING) &&
-            ((s_mt[i].flags & ADV_MT_F_PERMISSIVE_HOLD) != 0U)) {
+        if ((mt_ctx.key[i].state == M_PENDING) &&
+            ((mt_ctx.key[i].flags & ADV_MT_F_PERMISSIVE_HOLD) != 0U)) {
             return true;
         }
     }
@@ -184,5 +188,5 @@ bool adv_mt_need_ctx(void)
 
 void adv_mt_reset(void)
 {
-    memset(s_mt, 0, sizeof(s_mt));
+    memset(mt_ctx.key, 0, sizeof(mt_ctx.key));
 }

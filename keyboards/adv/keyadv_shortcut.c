@@ -13,7 +13,11 @@ typedef struct {
     rotkc_t down[ADV_CHORD_MAX];
 } sc_key_t;
 
-static sc_key_t s_sc[KBD_KEY_MAX];
+typedef struct {
+    sc_key_t sc[KBD_KEY_MAX];
+} shortcut_ctx_t;
+
+static shortcut_ctx_t shortcut_ctx;
 
 static bool _kbd_modifier(uint8_t co)
 {
@@ -45,7 +49,7 @@ bool adv_shortcut_on_press(uint8_t ki, uint8_t idx, uint32_t now)
         return false;
     }
 
-    p_sc = &s_sc[ki];
+    p_sc = &shortcut_ctx.sc[ki];
     _release(p_sc);
 
     p_sc->n = 0U;
@@ -72,11 +76,11 @@ void adv_shortcut_on_release(uint8_t ki, uint32_t now)
 {
     (void)now;
     if (ki < KBD_KEY_MAX) {
-        _release(&s_sc[ki]);
+        _release(&shortcut_ctx.sc[ki]);
     }
 }
 
 void adv_shortcut_reset(void)
 {
-    memset(s_sc, 0, sizeof(s_sc));
+    memset(shortcut_ctx.sc, 0, sizeof(shortcut_ctx.sc));
 }

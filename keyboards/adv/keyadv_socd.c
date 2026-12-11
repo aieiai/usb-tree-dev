@@ -1,5 +1,5 @@
 /**
- * @Brief:  瞬时释放（SOCD）：监测两个物理键，按设定模式决定输出。
+ * @Brief:  Snap Tappy, Monitor two physical keys and determine the output according to the set mode.
  * @Note:   支持后输入优先、按键 1 绝对优先、按键 2 绝对优先、中立四种模式。
  */
-#include "keyadv_socd.h"
+#include "keyadv.h"

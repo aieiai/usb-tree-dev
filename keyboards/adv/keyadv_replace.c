@@ -11,7 +11,11 @@ typedef struct {
     rotkc_t target;
 } rep_key_t;
 
-static rep_key_t s_rep[KBD_KEY_MAX];
+typedef struct {
+    rep_key_t rep[KBD_KEY_MAX];
+} replace_ctx_t;
+
+static replace_ctx_t replace_ctx;
 
 bool adv_replace_on_press(uint8_t ki, uint8_t idx, uint32_t now)
 {
@@ -22,27 +26,27 @@ bool adv_replace_on_press(uint8_t ki, uint8_t idx, uint32_t now)
         return false;
     }
 
-    if (s_rep[ki].active != 0U) {
-        (void)adv_act_up(&s_rep[ki].target, ADV_SRC(ADV_REPLACE, s_rep[ki].idx));
+    if (replace_ctx.rep[ki].active != 0U) {
+        (void)adv_act_up(&replace_ctx.rep[ki].target, ADV_SRC(ADV_REPLACE, replace_ctx.rep[ki].idx));
     }
-    s_rep[ki].active = 1U;
-    s_rep[ki].idx = idx;
-    s_rep[ki].target = def.u.replace.target;
-    (void)adv_act_down(&s_rep[ki].target, ADV_SRC(ADV_REPLACE, idx));
+    replace_ctx.rep[ki].active = 1U;
+    replace_ctx.rep[ki].idx = idx;
+    replace_ctx.rep[ki].target = def.u.replace.target;
+    (void)adv_act_down(&replace_ctx.rep[ki].target, ADV_SRC(ADV_REPLACE, idx));
     return true;
 }
 
 void adv_replace_on_release(uint8_t ki, uint32_t now)
 {
     (void)now;
-    if ((ki >= KBD_KEY_MAX) || (s_rep[ki].active == 0U)) {
+    if ((ki >= KBD_KEY_MAX) || (replace_ctx.rep[ki].active == 0U)) {
         return;
     }
-    (void)adv_act_up(&s_rep[ki].target, ADV_SRC(ADV_REPLACE, s_rep[ki].idx));
-    s_rep[ki].active = 0U;
+    (void)adv_act_up(&replace_ctx.rep[ki].target, ADV_SRC(ADV_REPLACE, replace_ctx.rep[ki].idx));
+    replace_ctx.rep[ki].active = 0U;
 }
 
 void adv_replace_reset(void)
 {
-    memset(s_rep, 0, sizeof(s_rep));
+    memset(replace_ctx.rep, 0, sizeof(replace_ctx.rep));
 }

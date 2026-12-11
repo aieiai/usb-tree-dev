@@ -29,9 +29,9 @@ typedef struct {
     uint8_t  held_cnt;
     uint8_t  rsv2[3];
     kadv_step_t steps[ADV_MACRO_STEP_MAX];
-} macro_t;
+} macro_ctx_t;
 
-static macro_t s_macro;
+static macro_ctx_t macro_ctx;
 
 static void _next_at(uint32_t when, uint32_t *next)
 {
@@ -42,9 +42,9 @@ static void _next_at(uint32_t when, uint32_t *next)
 
 static macro_held_t *_held_find(uint32_t code)
 {
-    for (uint8_t i = 0U; i < s_macro.held_cnt; i++) {
-        if (s_macro.held[i].code.code == code) {
-            return &s_macro.held[i];
+    for (uint8_t i = 0U; i < macro_ctx.held_cnt; i++) {
+        if (macro_ctx.held[i].code.code == code) {
+            return &macro_ctx.held[i];
         }
     }
     return NULL;
@@ -60,12 +60,12 @@ static bool _held_add(uint32_t code)
         }
         return true;
     }
-    if (s_macro.held_cnt >= MACRO_HELD_MAX) {
+    if (macro_ctx.held_cnt >= MACRO_HELD_MAX) {
         return false;
     }
-    s_macro.held[s_macro.held_cnt].code.code = code;
-    s_macro.held[s_macro.held_cnt].cnt = 1U;
-    s_macro.held_cnt++;
+    macro_ctx.held[macro_ctx.held_cnt].code.code = code;
+    macro_ctx.held[macro_ctx.held_cnt].cnt = 1U;
+    macro_ctx.held_cnt++;
     return true;
 }
 
@@ -81,9 +81,9 @@ static bool _held_del(uint32_t code, uint8_t *left)
         *left = p_held->cnt;
     }
     if (p_held->cnt == 0U) {
-        s_macro.held_cnt--;
-        *p_held = s_macro.held[s_macro.held_cnt];
-        memset(&s_macro.held[s_macro.held_cnt], 0, sizeof(s_macro.held[0]));
+        macro_ctx.held_cnt--;
+        *p_held = macro_ctx.held[macro_ctx.held_cnt];
+        memset(&macro_ctx.held[macro_ctx.held_cnt], 0, sizeof(macro_ctx.held[0]));
     }
     return true;
 }
@@ -93,7 +93,7 @@ static void _emit_down(const rotkc_t *pkc)
     if ((pkc->code == 0U) || !_held_add(pkc->code)) {
         return;
     }
-    (void)adv_act_down(pkc, ADV_SRC(ADV_MACRO, s_macro.def_idx));
+    (void)adv_act_down(pkc, ADV_SRC(ADV_MACRO, macro_ctx.def_idx));
 }
 
 static void _emit_up(const rotkc_t *pkc)
@@ -104,26 +104,26 @@ static void _emit_up(const rotkc_t *pkc)
         return;
     }
     if ((pkc->ty == KCT_KBD) || (left == 0U)) {
-        (void)adv_act_up(pkc, ADV_SRC(ADV_MACRO, s_macro.def_idx));
+        (void)adv_act_up(pkc, ADV_SRC(ADV_MACRO, macro_ctx.def_idx));
     }
 }
 
 static void _release_all(void)
 {
-    while (s_macro.held_cnt != 0U) {
-        rotkc_t kc = s_macro.held[s_macro.held_cnt - 1U].code;
-        uint8_t cnt = s_macro.held[s_macro.held_cnt - 1U].cnt;
+    while (macro_ctx.held_cnt != 0U) {
+        rotkc_t kc = macro_ctx.held[macro_ctx.held_cnt - 1U].code;
+        uint8_t cnt = macro_ctx.held[macro_ctx.held_cnt - 1U].cnt;
 
-        s_macro.held_cnt--;
-        memset(&s_macro.held[s_macro.held_cnt], 0, sizeof(s_macro.held[0]));
+        macro_ctx.held_cnt--;
+        memset(&macro_ctx.held[macro_ctx.held_cnt], 0, sizeof(macro_ctx.held[0]));
 
         if (kc.ty == KCT_KBD) {
             for (uint8_t i = 0U; i < cnt; i++) {
-                (void)adv_act_up(&kc, ADV_SRC(ADV_MACRO, s_macro.def_idx));
+                (void)adv_act_up(&kc, ADV_SRC(ADV_MACRO, macro_ctx.def_idx));
             }
         }
         else {
-            (void)adv_act_up(&kc, ADV_SRC(ADV_MACRO, s_macro.def_idx));
+            (void)adv_act_up(&kc, ADV_SRC(ADV_MACRO, macro_ctx.def_idx));
         }
     }
 }
@@ -131,21 +131,21 @@ static void _release_all(void)
 static void _finish(void)
 {
     _release_all();
-    s_macro.active = 0U;
-    s_macro.waiting_tap = 0U;
-    s_macro.step_idx = 0U;
-    s_macro.step_cnt = 0U;
+    macro_ctx.active = 0U;
+    macro_ctx.waiting_tap = 0U;
+    macro_ctx.step_idx = 0U;
+    macro_ctx.step_cnt = 0U;
 }
 
 static void _advance(uint32_t now)
 {
-    s_macro.step_idx++;
-    if (s_macro.step_idx >= s_macro.step_cnt) {
+    macro_ctx.step_idx++;
+    if (macro_ctx.step_idx >= macro_ctx.step_cnt) {
         _finish();
         return;
     }
 
-    uint16_t delay = s_macro.steps[s_macro.step_idx].delay_ms;
+    uint16_t delay = macro_ctx.steps[macro_ctx.step_idx].delay_ms;
     uint16_t min_delay = adv_tap_hold_ms();
 
     /* Keep at least one report interval between steps so a DOWN/UP pair is not
@@ -153,7 +153,7 @@ static void _advance(uint32_t now)
     if (delay < min_delay) {
         delay = min_delay;
     }
-    s_macro.next_tick = now + delay;
+    macro_ctx.next_tick = now + delay;
 }
 
 bool adv_macro_on_press(uint8_t ki, uint8_t idx, uint32_t now)
@@ -168,34 +168,34 @@ bool adv_macro_on_press(uint8_t ki, uint8_t idx, uint32_t now)
         return false;
     }
 
-    if (s_macro.active != 0U) {
+    if (macro_ctx.active != 0U) {
         _finish();
     }
 
     for (uint16_t i = 0U; i < def.u.macro.n; i++) {
-        if (!keyadv_step_read((uint16_t)(def.u.macro.off + i), &s_macro.steps[i])) {
+        if (!keyadv_step_read((uint16_t)(def.u.macro.off + i), &macro_ctx.steps[i])) {
             return false;
         }
     }
 
-    s_macro.active = 1U;
-    s_macro.waiting_tap = 0U;
-    s_macro.stop_on_release = (def.flags & ADV_MACRO_F_STOP_ON_RELEASE) != 0U;
-    s_macro.key = ki;
-    s_macro.def_idx = idx;
-    s_macro.step_idx = 0U;
-    s_macro.step_cnt = def.u.macro.n;
-    s_macro.next_tick = now + s_macro.steps[0].delay_ms;
-    s_macro.tap_up_tick = 0U;
-    s_macro.held_cnt = 0U;
-    memset(s_macro.held, 0, sizeof(s_macro.held));
+    macro_ctx.active = 1U;
+    macro_ctx.waiting_tap = 0U;
+    macro_ctx.stop_on_release = (def.flags & ADV_MACRO_F_STOP_ON_RELEASE) != 0U;
+    macro_ctx.key = ki;
+    macro_ctx.def_idx = idx;
+    macro_ctx.step_idx = 0U;
+    macro_ctx.step_cnt = def.u.macro.n;
+    macro_ctx.next_tick = now + macro_ctx.steps[0].delay_ms;
+    macro_ctx.tap_up_tick = 0U;
+    macro_ctx.held_cnt = 0U;
+    memset(macro_ctx.held, 0, sizeof(macro_ctx.held));
     return true;
 }
 
 void adv_macro_on_release(uint8_t ki, uint32_t now)
 {
     (void)now;
-    if ((s_macro.active != 0U) && (s_macro.stop_on_release != 0U) && (s_macro.key == ki)) {
+    if ((macro_ctx.active != 0U) && (macro_ctx.stop_on_release != 0U) && (macro_ctx.key == ki)) {
         _finish();
     }
 }
@@ -204,24 +204,24 @@ bool adv_macro_tick(uint32_t now, uint32_t *next)
 {
     uint8_t processed = 0U;
 
-    if (s_macro.active == 0U) {
+    if (macro_ctx.active == 0U) {
         return false;
     }
 
-    if (s_macro.waiting_tap != 0U) {
-        if ((int32_t)(now - s_macro.tap_up_tick) >= 0) {
-            _emit_up(&s_macro.tap_code);
-            s_macro.waiting_tap = 0U;
-            _advance(s_macro.tap_up_tick);
+    if (macro_ctx.waiting_tap != 0U) {
+        if ((int32_t)(now - macro_ctx.tap_up_tick) >= 0) {
+            _emit_up(&macro_ctx.tap_code);
+            macro_ctx.waiting_tap = 0U;
+            _advance(macro_ctx.tap_up_tick);
         }
         else {
-            _next_at(s_macro.tap_up_tick, next);
+            _next_at(macro_ctx.tap_up_tick, next);
         }
     }
 
-    while ((s_macro.active != 0U) && (s_macro.waiting_tap == 0U) &&
-           ((int32_t)(now - s_macro.next_tick) >= 0) && (processed < 8U)) {
-        const kadv_step_t *p_step = &s_macro.steps[s_macro.step_idx];
+    while ((macro_ctx.active != 0U) && (macro_ctx.waiting_tap == 0U) &&
+           ((int32_t)(now - macro_ctx.next_tick) >= 0) && (processed < 8U)) {
+        const kadv_step_t *p_step = &macro_ctx.steps[macro_ctx.step_idx];
 
         processed++;
 
@@ -238,9 +238,9 @@ bool adv_macro_tick(uint32_t now, uint32_t *next)
 
             case ADV_STEP_TAP:
                 _emit_down(&p_step->code);
-                s_macro.tap_code = p_step->code;
-                s_macro.tap_up_tick = now + adv_tap_hold_ms();
-                s_macro.waiting_tap = 1U;
+                macro_ctx.tap_code = p_step->code;
+                macro_ctx.tap_up_tick = now + adv_tap_hold_ms();
+                macro_ctx.waiting_tap = 1U;
                 break;
 
             default:
@@ -249,12 +249,12 @@ bool adv_macro_tick(uint32_t now, uint32_t *next)
         }
     }
 
-    if (s_macro.active != 0U) {
-        if (s_macro.waiting_tap != 0U) {
-            _next_at(s_macro.tap_up_tick, next);
+    if (macro_ctx.active != 0U) {
+        if (macro_ctx.waiting_tap != 0U) {
+            _next_at(macro_ctx.tap_up_tick, next);
         }
         else {
-            _next_at(s_macro.next_tick, next);
+            _next_at(macro_ctx.next_tick, next);
         }
     }
 
@@ -263,10 +263,10 @@ bool adv_macro_tick(uint32_t now, uint32_t *next)
 
 bool adv_macro_busy(void)
 {
-    return s_macro.active != 0U;
+    return macro_ctx.active != 0U;
 }
 
 void adv_macro_reset(void)
 {
-    memset(&s_macro, 0, sizeof(s_macro));
+    memset(&macro_ctx, 0, sizeof(macro_ctx));
 }

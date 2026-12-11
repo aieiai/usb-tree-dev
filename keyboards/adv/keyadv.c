@@ -29,32 +29,37 @@ typedef struct {
     uint8_t  rsv;
 } adv_out_t;
 
+
+typedef struct {
+    adv_evt_t evt_q[ADV_EVT_Q_LEN];
+    volatile uint32_t evt_head;
+    volatile uint32_t evt_tail;
+
+    adv_act_t act_q[ADV_ACT_Q_LEN];
+    volatile uint32_t act_head;
+    volatile uint32_t act_tail;
+    uint32_t act_seen;
+
+    volatile uint8_t reset_req;
+    volatile uint8_t fault;
+    volatile uint8_t cfg_req;
+    volatile uint8_t adv_alive;
+    /* core-visible: the adv thread currently needs normal-key context. */
+    volatile uint8_t ctx_need;
+
+    uint8_t epoch;
+    uint8_t owner[KBD_KEY_MAX];
+
+    /* core-only output tracking */
+    adv_out_t out[ADV_OUT_MAX];
+    uint8_t out_cnt;
+} adv_ctx_t;
+
+
 volatile uint8_t g_adv_epoch;
 
 static TaskHandle_t thread_handle_adv = NULL;
-
-static adv_evt_t s_evt_q[ADV_EVT_Q_LEN];
-static volatile uint32_t s_evt_head;
-static volatile uint32_t s_evt_tail;
-
-static adv_act_t s_act_q[ADV_ACT_Q_LEN];
-static volatile uint32_t s_act_head;
-static volatile uint32_t s_act_tail;
-static uint32_t s_act_seen;
-
-static volatile uint8_t s_reset_req;
-static volatile uint8_t s_fault;
-static volatile uint8_t s_cfg_req;
-static volatile uint8_t s_adv_alive;
-/* core-visible: the adv thread currently needs normal-key context. */
-static volatile uint8_t s_ctx_need;
-
-static uint8_t s_epoch;
-static uint8_t s_owner[KBD_KEY_MAX];
-
-/* core-only output tracking */
-static adv_out_t s_out[ADV_OUT_MAX];
-static uint8_t s_out_cnt;
+static adv_ctx_t adv_ctx;
 
 static uint8_t _emit_basic(const rotkc_t *pkc, bool down)
 {
@@ -115,9 +120,10 @@ static uint8_t _emit_basic(const rotkc_t *pkc, bool down)
 
 static adv_out_t *_out_find(uint32_t code)
 {
-    for (uint8_t i = 0U; i < s_out_cnt; i++) {
-        if (s_out[i].code == code) {
-            return &s_out[i];
+    adv_ctx_t *p_ctx = &adv_ctx;
+    for (uint8_t i = 0U; i < p_ctx->out_cnt; i++) {
+        if (p_ctx->out[i].code == code) {
+            return &p_ctx->out[i];
         }
     }
     return NULL;
@@ -125,6 +131,7 @@ static adv_out_t *_out_find(uint32_t code)
 
 static bool _out_track_down(uint32_t code)
 {
+    adv_ctx_t *p_ctx = &adv_ctx;
     adv_out_t *p_out = _out_find(code);
 
     if (p_out != NULL) {
@@ -133,17 +140,18 @@ static bool _out_track_down(uint32_t code)
         }
         return true;
     }
-    if (s_out_cnt >= ADV_OUT_MAX) {
+    if (p_ctx->out_cnt >= ADV_OUT_MAX) {
         return false;
     }
-    s_out[s_out_cnt].code = code;
-    s_out[s_out_cnt].cnt = 1U;
-    s_out_cnt++;
+    p_ctx->out[p_ctx->out_cnt].code = code;
+    p_ctx->out[p_ctx->out_cnt].cnt = 1U;
+    p_ctx->out_cnt++;
     return true;
 }
 
 static bool _out_track_up(uint32_t code, uint8_t *left)
 {
+    adv_ctx_t *p_ctx = &adv_ctx;
     adv_out_t *p_out = _out_find(code);
 
     if ((p_out == NULL) || (p_out->cnt == 0U)) {
@@ -155,9 +163,9 @@ static bool _out_track_up(uint32_t code, uint8_t *left)
         *left = p_out->cnt;
     }
     if (p_out->cnt == 0U) {
-        s_out_cnt--;
-        *p_out = s_out[s_out_cnt];
-        memset(&s_out[s_out_cnt], 0, sizeof(s_out[s_out_cnt]));
+        p_ctx->out_cnt--;
+        *p_out = p_ctx->out[p_ctx->out_cnt];
+        memset(&p_ctx->out[p_ctx->out_cnt], 0, sizeof(p_ctx->out[p_ctx->out_cnt]));
     }
     return true;
 }
@@ -165,7 +173,7 @@ static bool _out_track_up(uint32_t code, uint8_t *left)
 static uint8_t _apply_down(const rotkc_t *pkc)
 {
     if (!_out_track_down(pkc->code)) {
-        rotaomc_write(s_fault, 1U);
+        rotaomc_write(adv_ctx.fault, 1U);
         return 0U;
     }
     return _emit_basic(pkc, true);
@@ -199,12 +207,13 @@ static void _notify_adv(void)
 uint8_t keyadv_panic(void)
 {
     uint8_t dirty = 0U;
+    adv_ctx_t *p_ctx = &adv_ctx;
 
-    for (uint8_t i = 0U; i < s_out_cnt; i++) {
-        rotkc_t kc = { .code = s_out[i].code };
+    for (uint8_t i = 0U; i < p_ctx->out_cnt; i++) {
+        rotkc_t kc = { .code = p_ctx->out[i].code };
 
         if (kc.ty == KCT_KBD) {
-            for (uint8_t n = 0U; n < s_out[i].cnt; n++) {
+            for (uint8_t n = 0U; n < p_ctx->out[i].cnt; n++) {
                 dirty |= _emit_basic(&kc, false);
             }
         }
@@ -212,38 +221,41 @@ uint8_t keyadv_panic(void)
             dirty |= _emit_basic(&kc, false);
         }
     }
-    s_out_cnt = 0U;
+    p_ctx->out_cnt = 0U;
 
     rotaomc_write(g_adv_epoch, (uint8_t)(rotaomc_read(g_adv_epoch) + 1U));
-    rotaomc_write(s_reset_req, 0U);
-    rotaomc_write(s_fault, 0U);
+    rotaomc_write(p_ctx->reset_req, 0U);
+    rotaomc_write(p_ctx->fault, 0U);
     _notify_adv();
     return dirty;
 }
 
 bool keyadv_actions_pending(void)
 {
-    if (rotaomc_read(s_adv_alive) == 0U) {
+    adv_ctx_t *p_ctx = &adv_ctx;
+
+    if (rotaomc_read(p_ctx->adv_alive) == 0U) {
         return false;
     }
-    if ((rotaomc_read(s_reset_req) != 0U) || (rotaomc_read(s_fault) != 0U)) {
+    if ((rotaomc_read(p_ctx->reset_req) != 0U) || (rotaomc_read(p_ctx->fault) != 0U)) {
         return true;
     }
-    return rotaomc_read(s_act_head) != s_act_seen;
+    return rotaomc_read(p_ctx->act_head) != p_ctx->act_seen;
 }
 
 uint8_t keyadv_apply_actions(void)
 {
     uint8_t dirty = 0U;
     uint32_t tail;
+    adv_ctx_t *p_ctx = &adv_ctx;
 
-    if ((rotaomc_read(s_reset_req) != 0U) || (rotaomc_read(s_fault) != 0U)) {
+    if ((rotaomc_read(p_ctx->reset_req) != 0U) || (rotaomc_read(p_ctx->fault) != 0U)) {
         dirty |= keyadv_panic();
     }
 
-    tail = s_act_tail;
-    while (tail != rotaomc_read(s_act_head)) {
-        adv_act_t act = s_act_q[tail & (ADV_ACT_Q_LEN - 1U)];
+    tail = p_ctx->act_tail;
+    while (tail != rotaomc_read(p_ctx->act_head)) {
+        adv_act_t act = p_ctx->act_q[tail & (ADV_ACT_Q_LEN - 1U)];
 
         tail++;
         if (act.epoch != rotaomc_read(g_adv_epoch)) {
@@ -259,8 +271,8 @@ uint8_t keyadv_apply_actions(void)
             dirty |= _apply_up(&kc);
         }
     }
-    rotaomc_write(s_act_tail, tail);
-    s_act_seen = tail;
+    rotaomc_write(p_ctx->act_tail, tail);
+    p_ctx->act_seen = tail;
 
     return dirty;
 }
@@ -270,22 +282,23 @@ bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
     adv_evt_t evt;
     uint32_t head;
     uint32_t tail;
+    adv_ctx_t *p_ctx = &adv_ctx;
 
-    if (rotaomc_read(s_adv_alive) == 0U) {
+    if (rotaomc_read(p_ctx->adv_alive) == 0U) {
         /* Advanced-key thread is not running: ADV mappings degrade to no-op,
          * but core must not keep faulting on every press. */
         return true;
     }
     _ctx_hint(pkc, flags);
     if ((flags == 0U) &&
-        (!keyadv_cfg_active() || !keyadv_need_ctx() || (rotaomc_read(s_ctx_need) == 0U))) {
+        (!keyadv_cfg_active() || !keyadv_need_ctx() || (rotaomc_read(p_ctx->ctx_need) == 0U))) {
         return true;
     }
 
-    head = s_evt_head;
-    tail = rotaomc_read(s_evt_tail);
+    head = p_ctx->evt_head;
+    tail = rotaomc_read(p_ctx->evt_tail);
     if ((pkc == NULL) || (ki >= KBD_KEY_MAX) || ((head - tail) >= ADV_EVT_Q_LEN)) {
-        rotaomc_write(s_fault, 1U);
+        rotaomc_write(p_ctx->fault, 1U);
         return false;
     }
 
@@ -294,8 +307,8 @@ bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
     evt.act = ADV_EVT_DOWN;
     evt.flags = flags;
     evt.epoch = rotaomc_read(g_adv_epoch);
-    s_evt_q[head & (ADV_EVT_Q_LEN - 1U)] = evt;
-    rotaomc_write(s_evt_head, head + 1U);
+    p_ctx->evt_q[head & (ADV_EVT_Q_LEN - 1U)] = evt;
+    rotaomc_write(p_ctx->evt_head, head + 1U);
     _notify_adv();
     return true;
 }
@@ -305,8 +318,9 @@ bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
     adv_evt_t evt;
     uint32_t head;
     uint32_t tail;
+    adv_ctx_t *p_ctx = &adv_ctx;
 
-    if (rotaomc_read(s_adv_alive) == 0U) {
+    if (rotaomc_read(p_ctx->adv_alive) == 0U) {
         return true;
     }
     if (flags == 0U) {
@@ -316,10 +330,10 @@ bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
         return true;
     }
 
-    head = s_evt_head;
-    tail = rotaomc_read(s_evt_tail);
+    head = p_ctx->evt_head;
+    tail = rotaomc_read(p_ctx->evt_tail);
     if ((pkc == NULL) || (ki >= KBD_KEY_MAX) || ((head - tail) >= ADV_EVT_Q_LEN)) {
-        rotaomc_write(s_fault, 1U);
+        rotaomc_write(p_ctx->fault, 1U);
         return false;
     }
 
@@ -328,8 +342,8 @@ bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
     evt.act = ADV_EVT_UP;
     evt.flags = flags;
     evt.epoch = rotaomc_read(g_adv_epoch);
-    s_evt_q[head & (ADV_EVT_Q_LEN - 1U)] = evt;
-    rotaomc_write(s_evt_head, head + 1U);
+    p_ctx->evt_q[head & (ADV_EVT_Q_LEN - 1U)] = evt;
+    rotaomc_write(p_ctx->evt_head, head + 1U);
     _notify_adv();
     return true;
 }
@@ -337,55 +351,58 @@ bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
 bool adv_act_down(const rotkc_t *pkc, uint16_t src)
 {
     adv_act_t act;
-    uint32_t head = s_act_head;
-    uint32_t tail = rotaomc_read(s_act_tail);
+    adv_ctx_t *p_ctx = &adv_ctx;
+    uint32_t head = p_ctx->act_head;
+    uint32_t tail = rotaomc_read(p_ctx->act_tail);
 
     if ((pkc == NULL) || ((head - tail) >= ADV_ACT_Q_LEN)) {
-        rotaomc_write(s_fault, 1U);
+        rotaomc_write(p_ctx->fault, 1U);
         return false;
     }
 
     act.code = pkc->code;
     act.act = ADV_ACT_DOWN;
-    act.epoch = s_epoch;
+    act.epoch = p_ctx->epoch;
     act.src = src;
-    s_act_q[head & (ADV_ACT_Q_LEN - 1U)] = act;
-    rotaomc_write(s_act_head, head + 1U);
+    p_ctx->act_q[head & (ADV_ACT_Q_LEN - 1U)] = act;
+    rotaomc_write(p_ctx->act_head, head + 1U);
     return true;
 }
 
 bool adv_act_up(const rotkc_t *pkc, uint16_t src)
 {
     adv_act_t act;
-    uint32_t head = s_act_head;
-    uint32_t tail = rotaomc_read(s_act_tail);
+    adv_ctx_t *p_ctx = &adv_ctx;
+    uint32_t head = p_ctx->act_head;
+    uint32_t tail = rotaomc_read(p_ctx->act_tail);
 
     if ((pkc == NULL) || ((head - tail) >= ADV_ACT_Q_LEN)) {
-        rotaomc_write(s_fault, 1U);
+        rotaomc_write(p_ctx->fault, 1U);
         return false;
     }
 
     act.code = pkc->code;
     act.act = ADV_ACT_UP;
-    act.epoch = s_epoch;
+    act.epoch = p_ctx->epoch;
     act.src = src;
-    s_act_q[head & (ADV_ACT_Q_LEN - 1U)] = act;
-    rotaomc_write(s_act_head, head + 1U);
+    p_ctx->act_q[head & (ADV_ACT_Q_LEN - 1U)] = act;
+    rotaomc_write(p_ctx->act_head, head + 1U);
     return true;
 }
 
 static void _ctx_hint(const rotkc_t *pkc, uint8_t flags)
 {
+    adv_ctx_t *p_ctx = &adv_ctx;
     if ((flags & ADV_EVT_F_WITHHELD) != 0U) {
         /* Combo participant: a following normal key must flush it. */
-        rotaomc_write(s_ctx_need, 1U);
+        rotaomc_write(p_ctx->ctx_need, 1U);
         return;
     }
     if ((pkc != NULL) && (pkc->ty == KCT_ADV) &&
         ((pkc->adv.sy == ADV_COMBO) || (pkc->adv.sy == ADV_MT))) {
         /* Set immediately so a second key in the same scan is not skipped
          * before the adv thread gets a chance to run. */
-        rotaomc_write(s_ctx_need, 1U);
+        rotaomc_write(p_ctx->ctx_need, 1U);
     }
 }
 
@@ -396,7 +413,7 @@ static void _ctx_refresh(void)
     if (keyadv_cfg_active()) {
         need = adv_combo_need_ctx() || adv_mt_need_ctx();
     }
-    rotaomc_write(s_ctx_need, need ? 1U : 0U);
+    rotaomc_write(adv_ctx.ctx_need, need ? 1U : 0U);
 }
 
 static void _adv_reset_all(void)
@@ -407,7 +424,7 @@ static void _adv_reset_all(void)
     adv_macro_reset();
     adv_mt_reset();
     adv_tgl_reset();
-    memset(s_owner, ADV_OWNER_NONE, sizeof(s_owner));
+    memset(adv_ctx.owner, ADV_OWNER_NONE, sizeof(adv_ctx.owner));
     _ctx_refresh();
 }
 
@@ -415,6 +432,7 @@ static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
 {
     rotkc_t kc = { .code = evt->code };
     kadv_def_t def;
+    adv_ctx_t *p_ctx = &adv_ctx;
 
     adv_mt_on_other_key(evt->ki, &kc, now);
 
@@ -428,32 +446,32 @@ static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
         switch (def.ty) {
             case ADV_COMBO:
                 if (adv_combo_on_press(evt->ki, &kc, evt->flags, now)) {
-                    s_owner[evt->ki] = ADV_COMBO;
+                    p_ctx->owner[evt->ki] = ADV_COMBO;
                 }
                 break;
             case ADV_SHORTCUT:
                 if (adv_shortcut_on_press(evt->ki, (uint8_t)kc.adv.co, now)) {
-                    s_owner[evt->ki] = ADV_SHORTCUT;
+                    p_ctx->owner[evt->ki] = ADV_SHORTCUT;
                 }
                 break;
             case ADV_REPLACE:
                 if (adv_replace_on_press(evt->ki, (uint8_t)kc.adv.co, now)) {
-                    s_owner[evt->ki] = ADV_REPLACE;
+                    p_ctx->owner[evt->ki] = ADV_REPLACE;
                 }
                 break;
             case ADV_MACRO:
                 if (adv_macro_on_press(evt->ki, (uint8_t)kc.adv.co, now)) {
-                    s_owner[evt->ki] = ADV_MACRO;
+                    p_ctx->owner[evt->ki] = ADV_MACRO;
                 }
                 break;
             case ADV_MT:
                 if (adv_mt_on_press(evt->ki, (uint8_t)kc.adv.co, now)) {
-                    s_owner[evt->ki] = ADV_MT;
+                    p_ctx->owner[evt->ki] = ADV_MT;
                 }
                 break;
             case ADV_TGL:
                 if (adv_tgl_on_press(evt->ki, (uint8_t)kc.adv.co, now)) {
-                    s_owner[evt->ki] = ADV_TGL;
+                    p_ctx->owner[evt->ki] = ADV_TGL;
                 }
                 break;
             default:
@@ -462,7 +480,7 @@ static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
     }
     else if ((evt->flags & ADV_EVT_F_WITHHELD) != 0U) {
         if (adv_combo_on_press(evt->ki, &kc, evt->flags, now)) {
-            s_owner[evt->ki] = ADV_COMBO;
+            p_ctx->owner[evt->ki] = ADV_COMBO;
         }
     }
     else {
@@ -474,9 +492,10 @@ static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
 
 static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
 {
-    uint8_t owner = s_owner[evt->ki];
+    adv_ctx_t *p_ctx = &adv_ctx;
+    uint8_t owner = p_ctx->owner[evt->ki];
 
-    s_owner[evt->ki] = ADV_OWNER_NONE;
+    p_ctx->owner[evt->ki] = ADV_OWNER_NONE;
     switch (owner) {
         case ADV_COMBO:
             adv_combo_on_release(evt->ki, now);
@@ -502,14 +521,15 @@ static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
 
 static void _drain_events(uint32_t now)
 {
-    uint32_t tail = s_evt_tail;
-    uint32_t head = rotaomc_read(s_evt_head);
+    adv_ctx_t *p_ctx = &adv_ctx;
+    uint32_t tail = p_ctx->evt_tail;
+    uint32_t head = rotaomc_read(p_ctx->evt_head);
 
     while (tail != head) {
-        adv_evt_t evt = s_evt_q[tail & (ADV_EVT_Q_LEN - 1U)];
+        adv_evt_t evt = p_ctx->evt_q[tail & (ADV_EVT_Q_LEN - 1U)];
 
         tail++;
-        if (evt.epoch != s_epoch) {
+        if (evt.epoch != p_ctx->epoch) {
             continue;
         }
         if (evt.act == ADV_EVT_DOWN) {
@@ -519,7 +539,7 @@ static void _drain_events(uint32_t now)
             _dispatch_up(&evt, now);
         }
     }
-    rotaomc_write(s_evt_tail, tail);
+    rotaomc_write(p_ctx->evt_tail, tail);
 }
 
 static void _run_ticks(uint32_t now, uint32_t *next)
@@ -531,7 +551,7 @@ static void _run_ticks(uint32_t now, uint32_t *next)
 
 static bool _adv_busy(void)
 {
-    if (rotaomc_read(s_cfg_req) != 0U) {
+    if (rotaomc_read(adv_ctx.cfg_req) != 0U) {
         return true;
     }
     return adv_combo_busy() || adv_mt_busy() || adv_macro_busy();
@@ -540,8 +560,9 @@ static bool _adv_busy(void)
 static void _thread_entry_adv(void *arg)
 {
     (void)arg;
+    adv_ctx_t *p_ctx = &adv_ctx;
 
-    s_epoch = rotaomc_read(g_adv_epoch);
+    p_ctx->epoch = rotaomc_read(g_adv_epoch);
     keyadv_owns_build();
     _ctx_refresh();
 
@@ -549,8 +570,8 @@ static void _thread_entry_adv(void *arg)
         uint32_t now = (uint32_t)xTaskGetTickCount();
         uint32_t next = 0U;
 
-        if (s_epoch != rotaomc_read(g_adv_epoch)) {
-            s_epoch = rotaomc_read(g_adv_epoch);
+        if (p_ctx->epoch != rotaomc_read(g_adv_epoch)) {
+            p_ctx->epoch = rotaomc_read(g_adv_epoch);
             _adv_reset_all();
         }
 
@@ -558,14 +579,14 @@ static void _thread_entry_adv(void *arg)
         _run_ticks(now, &next);
         _ctx_refresh();
 
-        if (rotaomc_read(s_cfg_req) != 0U) {
+        if (rotaomc_read(p_ctx->cfg_req) != 0U) {
             uint32_t gen = rotaomc_read_seqcst(g_oba_cfg_gen);
 
             if ((gen & 1U) != 0U) {
                 next = now + 1U;
             }
             else {
-                rotaomc_write(s_cfg_req, 0U);
+                rotaomc_write(p_ctx->cfg_req, 0U);
                 keyadv_owns_build();
                 _ctx_refresh();
             }
@@ -592,13 +613,13 @@ static void _thread_entry_adv(void *arg)
 
 void keyadv_reload(void)
 {
-    rotaomc_write(s_cfg_req, 1U);
+    rotaomc_write(adv_ctx.cfg_req, 1U);
     _notify_adv();
 }
 
 void keyadv_reset_request(void)
 {
-    rotaomc_write(s_reset_req, 1U);
+    rotaomc_write(adv_ctx.reset_req, 1U);
 }
 
 /**
@@ -628,22 +649,23 @@ rotsta_t oba_db_register(void)
 
 rotsta_t keyadv_init(void)
 {
-    memset(s_owner, ADV_OWNER_NONE, sizeof(s_owner));
+    adv_ctx_t *p_ctx = &adv_ctx;
+    memset(p_ctx->owner, ADV_OWNER_NONE, sizeof(p_ctx->owner));
     keyadv_owns_clear();
 
-    s_evt_head = 0U;
-    s_evt_tail = 0U;
-    s_act_head = 0U;
-    s_act_tail = 0U;
-    s_act_seen = 0U;
-    s_out_cnt = 0U;
-    rotaomc_write(s_reset_req, 0U);
-    rotaomc_write(s_fault, 0U);
-    rotaomc_write(s_cfg_req, 0U);
-    rotaomc_write(s_adv_alive, 0U);
-    s_epoch = 0U;
+    p_ctx->evt_head = 0U;
+    p_ctx->evt_tail = 0U;
+    p_ctx->act_head = 0U;
+    p_ctx->act_tail = 0U;
+    p_ctx->act_seen = 0U;
+    p_ctx->out_cnt = 0U;
+    rotaomc_write(p_ctx->reset_req, 0U);
+    rotaomc_write(p_ctx->fault, 0U);
+    rotaomc_write(p_ctx->cfg_req, 0U);
+    rotaomc_write(p_ctx->adv_alive, 0U);
+    p_ctx->epoch = 0U;
     rotaomc_write(g_adv_epoch, 0U);
-    memset(s_out, 0, sizeof(s_out));
+    memset(p_ctx->out, 0, sizeof(p_ctx->out));
 
     _adv_reset_all();
     keyadv_owns_build();
@@ -658,7 +680,7 @@ rotsta_t keyadv_init(void)
             return rotsta_fail;
         }
     }
-    rotaomc_write(s_adv_alive, 1U);
+    rotaomc_write(p_ctx->adv_alive, 1U);
 
     return rotsta_success;
 }

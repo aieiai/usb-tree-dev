@@ -12,11 +12,15 @@ oba_t g_oba;
 
 volatile uint32_t g_oba_cfg_gen;
 
-static uint8_t s_owns[2][KBD_KEY_MAX];
-static uint8_t *volatile s_owns_pub = s_owns[0];
-static uint8_t s_owns_idx;
-static volatile uint8_t s_cfg_active;
-static volatile uint8_t s_cfg_need_ctx;
+typedef struct {
+    uint8_t  owns[2][KBD_KEY_MAX];
+    uint8_t *volatile owns_pub;
+    uint8_t  owns_idx;
+    volatile uint8_t cfg_active;
+    volatile uint8_t cfg_need_ctx;
+} tab_ctx_t;
+
+static tab_ctx_t tab_ctx;
 
 static bool _kbd_code_valid(uint32_t code)
 {
@@ -244,7 +248,8 @@ bool keyadv_step_read(uint16_t idx, kadv_step_t *out)
 
 void keyadv_owns_build(void)
 {
-    uint8_t next = (uint8_t)(s_owns_idx ^ 1U);
+    tab_ctx_t *p_ctx = &tab_ctx;
+    uint8_t next = (uint8_t)(p_ctx->owns_idx ^ 1U);
     kadv_def_t def;
     uint32_t mask = g_oba.feature_mask;
     bool active = (g_oba.def_cnt != 0U) && (mask != 0U);
@@ -255,8 +260,8 @@ void keyadv_owns_build(void)
          * to do; clear ownership before publishing the inactive flags so a
          * stale map can never swallow a normal key. */
         keyadv_owns_clear();
-        rotaomc_write(s_cfg_active, 0U);
-        rotaomc_write(s_cfg_need_ctx, 0U);
+        rotaomc_write(p_ctx->cfg_active, 0U);
+        rotaomc_write(p_ctx->cfg_need_ctx, 0U);
         return;
     }
 
@@ -276,10 +281,10 @@ void keyadv_owns_build(void)
         }
     }
 
-    rotaomc_write(s_cfg_active, 1U);
-    rotaomc_write(s_cfg_need_ctx, need_ctx ? 1U : 0U);
+    rotaomc_write(p_ctx->cfg_active, 1U);
+    rotaomc_write(p_ctx->cfg_need_ctx, need_ctx ? 1U : 0U);
 
-    memset(s_owns[next], 0, sizeof(s_owns[next]));
+    memset(p_ctx->owns[next], 0, sizeof(p_ctx->owns[next]));
 
     if ((mask & (1UL << ADV_COMBO)) != 0UL) {
         for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
@@ -295,33 +300,34 @@ void keyadv_owns_build(void)
                 uint8_t ki = def.u.combo.keys[k];
 
                 if (ki < KBD_KEY_MAX) {
-                    s_owns[next][ki] = 1U;
+                    p_ctx->owns[next][ki] = 1U;
                 }
             }
         }
     }
 
-    rotaomc_write(s_owns_pub, s_owns[next]);
-    s_owns_idx = next;
+    rotaomc_write(p_ctx->owns_pub, p_ctx->owns[next]);
+    p_ctx->owns_idx = next;
 }
 
 void keyadv_owns_clear(void)
 {
-    memset(s_owns, 0, sizeof(s_owns));
-    s_owns_idx = 0U;
-    rotaomc_write(s_owns_pub, s_owns[0]);
-    rotaomc_write(s_cfg_need_ctx, 0U);
-    rotaomc_write(s_cfg_active, 0U);
+    tab_ctx_t *p_ctx = &tab_ctx;
+    memset(p_ctx->owns, 0, sizeof(p_ctx->owns));
+    p_ctx->owns_idx = 0U;
+    rotaomc_write(p_ctx->owns_pub, p_ctx->owns[0]);
+    rotaomc_write(p_ctx->cfg_need_ctx, 0U);
+    rotaomc_write(p_ctx->cfg_active, 0U);
 }
 
 bool keyadv_cfg_active(void)
 {
-    return rotaomc_read(s_cfg_active) != 0U;
+    return rotaomc_read(tab_ctx.cfg_active) != 0U;
 }
 
 bool keyadv_need_ctx(void)
 {
-    return rotaomc_read(s_cfg_need_ctx) != 0U;
+    return rotaomc_read(tab_ctx.cfg_need_ctx) != 0U;
 }
 
 bool keyadv_key_owns(uint8_t ki)
@@ -331,7 +337,7 @@ bool keyadv_key_owns(uint8_t ki)
     if (ki >= KBD_KEY_MAX) {
         return false;
     }
-    p_map = rotaomc_read(s_owns_pub);
+    p_map = rotaomc_read(tab_ctx.owns_pub);
     return (p_map != NULL) && (p_map[ki] != 0U);
 }
 
