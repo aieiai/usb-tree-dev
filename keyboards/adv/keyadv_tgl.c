@@ -1,34 +1,25 @@
 /**
- * @Author:
- * @Brief:  Toggle, clicking is for continuous triggering, while long pressing is for normal triggering.
- * @Date:   2024/07/02
+ * @Brief:  Toggle：短按切换常驻，长按按普通键。
+ * @Note:   per-key 状态在 adv_keys[].tgl；on[]/busy[] 按定义槽位保存在 tgl_ctx。
+ *          常驻状态不持久化，掉电/复位后清零，避免上电卡键。
  */
 #include "keyadv_int.h"
 
 #define TGL_BUSY_NONE (0xFFU)
 
+/* TGL 全局状态：on 是每个定义槽位的常驻开关，busy 记录当前占用键。 */
 typedef struct {
-    uint8_t  active;
-    uint8_t  was_on;
-    uint8_t  idx;
-    uint8_t  rsv;
-    uint16_t term;
-    uint32_t press_tick;
-    rotkc_t  code;
-} tgl_key_t;
-
-typedef struct {
-    tgl_key_t key[KBD_KEY_MAX];
     uint8_t on[ADV_DEF_MAX];
     uint8_t busy[ADV_DEF_MAX];
 } tgl_ctx_t;
 
 static tgl_ctx_t tgl_ctx;
 
+/* 按下：记录按下时刻和 was_on；未常驻时先输出 down。 */
 bool adv_tgl_on_press(uint8_t ki, uint8_t idx, uint32_t now)
 {
     kadv_def_t def;
-    tgl_key_t *p_key;
+    adv_tgl_key_t *p_key;
     tgl_ctx_t *p_ctx = &tgl_ctx;
 
     if ((ki >= KBD_KEY_MAX) || (idx >= ADV_DEF_MAX) ||
@@ -38,8 +29,12 @@ bool adv_tgl_on_press(uint8_t ki, uint8_t idx, uint32_t now)
     if (p_ctx->busy[idx] != TGL_BUSY_NONE) {
         return false;
     }
+    if (adv_key_prepare(ki, ADV_TGL) == NULL) {
+        return false;
+    }
 
-    p_key = &p_ctx->key[ki];
+    /* union 槽位；on[] 常驻状态仍按定义槽位保存在 tgl_ctx。 */
+    p_key = &adv_keys[ki].tgl;
     p_key->active = 1U;
     p_key->was_on = p_ctx->on[idx];
     p_key->idx = idx;
@@ -54,15 +49,16 @@ bool adv_tgl_on_press(uint8_t ki, uint8_t idx, uint32_t now)
     return true;
 }
 
+/* 抬起：短按切换 on；长按只在未常驻时释放 down。 */
 void adv_tgl_on_release(uint8_t ki, uint32_t now)
 {
-    tgl_key_t *p_key;
+    adv_tgl_key_t *p_key;
     tgl_ctx_t *p_ctx = &tgl_ctx;
 
     if (ki >= KBD_KEY_MAX) {
         return;
     }
-    p_key = &p_ctx->key[ki];
+    p_key = &adv_keys[ki].tgl;
     if (p_key->active == 0U) {
         return;
     }
@@ -88,10 +84,10 @@ void adv_tgl_on_release(uint8_t ki, uint32_t now)
     p_key->active = 0U;
 }
 
+/* 复位 on/busy；per-key union 由 adv_key_reset_all() 清。 */
 void adv_tgl_reset(void)
 {
     tgl_ctx_t *p_ctx = &tgl_ctx;
-    memset(p_ctx->key, 0, sizeof(p_ctx->key));
     memset(p_ctx->on, 0, sizeof(p_ctx->on));
     memset(p_ctx->busy, TGL_BUSY_NONE, sizeof(p_ctx->busy));
 }

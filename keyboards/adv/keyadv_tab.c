@@ -22,6 +22,7 @@ typedef struct {
 
 static tab_ctx_t tab_ctx;
 
+/* 只接受可输出的 KBD usage：排除 NONE/UNDEFINED/ROLL_OVER/POST_FAIL。 */
 static bool _kbd_code_valid(uint32_t code)
 {
     rotkc_t kc = { .code = code };
@@ -35,6 +36,7 @@ static bool _kbd_code_valid(uint32_t code)
            (co != KC_ROLL_OVER) && (co != KC_POST_FAIL);
 }
 
+/* 输出码校验：KBD/SYS/CSM 分别检查范围；ADV 输出不允许嵌套。 */
 static bool _out_code_valid(uint32_t code)
 {
     rotkc_t kc = { .code = code };
@@ -51,6 +53,7 @@ static bool _out_code_valid(uint32_t code)
     }
 }
 
+/* combo 的物理键列表不能重复。 */
 static bool _keys_unique(const uint8_t *keys, uint8_t n)
 {
     for (uint8_t i = 0U; i < n; i++) {
@@ -63,6 +66,7 @@ static bool _keys_unique(const uint8_t *keys, uint8_t n)
     return true;
 }
 
+/* 单个定义的结构/范围校验；COMMIT 时对整表逐条调用。 */
 static bool _def_valid(const kadv_def_t *p_def)
 {
     uint16_t term = p_def->term_ms;
@@ -130,6 +134,7 @@ static bool _def_valid(const kadv_def_t *p_def)
     }
 }
 
+/* 整表校验：版本、数量、feature mask、term、定义、步骤池。 */
 bool keyadv_oba_valid(void)
 {
     if ((g_oba.magic != MAGIC_OBA) || (g_oba.version != OBA_VER) ||
@@ -176,6 +181,7 @@ bool keyadv_oba_valid(void)
     return true;
 }
 
+/* 恢复空的默认参数表；不删除 g_oba 的 flash 区。 */
 void keyadv_oba_load_defaults(void)
 {
     memset(&g_oba, 0, sizeof(g_oba));
@@ -189,6 +195,7 @@ void keyadv_oba_load_defaults(void)
     (void)strncpy((char *)g_oba.name, "Advanced", sizeof(g_oba.name) - 1U);
 }
 
+/* seqlock 读取定义：读 gen -> 读数据 -> 再读 gen，避免读到半更新条目。 */
 bool keyadv_def_read(uint8_t idx, kadv_def_t *out)
 {
     if (out == NULL) {
@@ -212,6 +219,7 @@ bool keyadv_def_read(uint8_t idx, kadv_def_t *out)
     return false;
 }
 
+/* 读取定义并校验 ty；feature 状态机统一通过它取参数。 */
 bool keyadv_def_get(uint8_t idx, uint8_t ty, kadv_def_t *out)
 {
     if ((ty >= ADV_MAX) || ((g_oba.feature_mask & (1UL << ty)) == 0UL)) {
@@ -223,6 +231,7 @@ bool keyadv_def_get(uint8_t idx, uint8_t ty, kadv_def_t *out)
     return out->ty == ty;
 }
 
+/* seqlock 读取宏步骤。 */
 bool keyadv_step_read(uint16_t idx, kadv_step_t *out)
 {
     if (out == NULL) {
@@ -246,6 +255,8 @@ bool keyadv_step_read(uint16_t idx, kadv_step_t *out)
     return false;
 }
 
+/* 重建 combo 物理键 ownership map 和 cfg_active/need_ctx 标志；
+ * 双缓冲发布，core 读取时不需要锁。 */
 void keyadv_owns_build(void)
 {
     tab_ctx_t *p_ctx = &tab_ctx;
@@ -310,6 +321,7 @@ void keyadv_owns_build(void)
     p_ctx->owns_idx = next;
 }
 
+/* 清空 ownership map 和配置标志。 */
 void keyadv_owns_clear(void)
 {
     tab_ctx_t *p_ctx = &tab_ctx;
@@ -320,16 +332,19 @@ void keyadv_owns_clear(void)
     rotaomc_write(p_ctx->cfg_active, 0U);
 }
 
+/* 是否存在启用的高级键定义；core 用于跳过无关的普通键事件。 */
 bool keyadv_cfg_active(void)
 {
     return rotaomc_read(tab_ctx.cfg_active) != 0U;
 }
 
+/* 配置中是否存在需要普通键上下文的 feature（COMBO/MT）。 */
 bool keyadv_need_ctx(void)
 {
     return rotaomc_read(tab_ctx.cfg_need_ctx) != 0U;
 }
 
+/* ki 是否被 combo 定义占用；core 据此 withhold 普通键输出。 */
 bool keyadv_key_owns(uint8_t ki)
 {
     const uint8_t *p_map;
@@ -341,6 +356,7 @@ bool keyadv_key_owns(uint8_t ki)
     return (p_map != NULL) && (p_map[ki] != 0U);
 }
 
+/* seqlock 写开始：gen 变为奇数。 */
 void keyadv_cfg_begin(void)
 {
     uint32_t gen = rotaomc_read_seqcst(g_oba_cfg_gen);
@@ -348,6 +364,7 @@ void keyadv_cfg_begin(void)
     rotaomc_write_seqcst(g_oba_cfg_gen, gen + 1U);
 }
 
+/* seqlock 写结束：gen 变回偶数，读者可重试成功。 */
 void keyadv_cfg_end(void)
 {
     uint32_t gen = rotaomc_read_seqcst(g_oba_cfg_gen);

@@ -18,7 +18,7 @@ void keyref_init(void);
 bool keyref_clr(void);
 bool keyref_inc(uint8_t code);
 bool keyref_dec(uint8_t code);
-uint8_t keyref_get_cnt(void);
+uint16_t keyref_get_cnt(void);
 const uint8_t *keyref_get_list(void);
 uint32_t keyref_get_edge(void);
 

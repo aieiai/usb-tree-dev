@@ -612,12 +612,14 @@ static void _handle_kc_set(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 定义条目固定 32 B 上线，避免结构体 padding/编译器差异。 */
 static void _adv_def_to_wire(const kadv_def_t *p_def, uint8_t *wire)
 {
     memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
     memcpy(wire, p_def, sizeof(*p_def));
 }
 
+/* 0x07/00：返回版本、定义/步骤容量和全局参数。 */
 static void _handle_adv_info(const rotcc_msg_t *msg)
 {
     uint8_t info[ROTCC_ADV_INFO_LEN] = {0};
@@ -637,6 +639,7 @@ static void _handle_adv_info(const rotcc_msg_t *msg)
     (void)rotcc_proto_reply(msg, info, sizeof(info));
 }
 
+/* 0x07/01：按槽位读取一条定义。 */
 static void _handle_adv_def_get(const rotcc_msg_t *msg)
 {
     uint8_t wire[ROTCC_ADV_DEF_WIRE_LEN];
@@ -655,6 +658,7 @@ static void _handle_adv_def_get(const rotcc_msg_t *msg)
     (void)rotcc_proto_reply(msg, wire, sizeof(wire));
 }
 
+/* 0x07/08：批量读取定义；单帧最多 (payload - 4) / 32 条。 */
 static void _handle_adv_def_list(const rotcc_msg_t *msg)
 {
     uint8_t start;
@@ -684,6 +688,7 @@ static void _handle_adv_def_list(const rotcc_msg_t *msg)
     (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)size);
 }
 
+/* 0x07/02：写入一条定义；新增槽位必须连续，并自动置 feature_mask。 */
 static void _handle_adv_def_set(const rotcc_msg_t *msg)
 {
     uint8_t idx;
@@ -716,6 +721,7 @@ static void _handle_adv_def_set(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 0x07/09：删除定义；后续定义前移，并同步修正所有键位映射。 */
 static void _handle_adv_def_del(const rotcc_msg_t *msg)
 {
     uint8_t idx;
@@ -777,6 +783,7 @@ static void _handle_adv_def_del(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 0x07/03：读取宏步骤；按帧大小分片。 */
 static void _handle_adv_step_get(const rotcc_msg_t *msg)
 {
     uint16_t start;
@@ -802,6 +809,7 @@ static void _handle_adv_step_get(const rotcc_msg_t *msg)
     (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)size);
 }
 
+/* 0x07/04：写入宏步骤；start + count 不能越过步骤池。 */
 static void _handle_adv_step_set(const rotcc_msg_t *msg)
 {
     uint16_t start;
@@ -837,6 +845,7 @@ static void _handle_adv_step_set(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 0x07/05：提交整表并做完整校验；失败时不落盘。 */
 static void _handle_adv_commit(const rotcc_msg_t *msg)
 {
     rotsta_t state;
@@ -857,6 +866,7 @@ static void _handle_adv_commit(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 0x07/06：恢复默认参数并请求 adv panic。 */
 static void _handle_adv_reset(const rotcc_msg_t *msg)
 {
     rotsta_t state;
@@ -876,6 +886,7 @@ static void _handle_adv_reset(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 0x07/07：写全局参数（feature mask / combo term / tap hold）。 */
 static void _handle_adv_config_set(const rotcc_msg_t *msg)
 {
     uint32_t mask;

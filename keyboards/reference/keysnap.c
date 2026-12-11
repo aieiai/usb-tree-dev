@@ -29,6 +29,11 @@ uint32_t keysnap_take(uint8_t ki)
     return code;
 }
 
+uint32_t keysnap_peek(uint8_t ki)
+{
+    return keysnapshot[ki];
+}
+
 void keysnap_clear_ms(void)
 {
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {

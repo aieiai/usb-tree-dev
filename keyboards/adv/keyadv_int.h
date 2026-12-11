@@ -7,26 +7,29 @@
 
 #include "keyadv.h"
 #include "kbd_config.h"
+#include "keyadv_key.h"
 
+/* adv 事件：core -> adv 线程，按物理键描述一次按下/抬起。 */
 #define ADV_EVT_DOWN (0U)
 #define ADV_EVT_UP   (1U)
 
 typedef struct {
-    uint32_t code;
-    uint8_t  ki;
-    uint8_t  act;
-    uint8_t  flags;
-    uint8_t  epoch;
+    uint32_t code;      /* 按下时 keysnap 的原始键码 */
+    uint8_t  ki;        /* 物理键索引 */
+    uint8_t  act;       /* ADV_EVT_DOWN/UP */
+    uint8_t  flags;     /* ADV_EVT_F_* */
+    uint8_t  epoch;     /* panic 版本；过期事件在 adv 侧丢弃 */
 } __attribute__((aligned(4))) adv_evt_t;
 
+/* adv 动作：adv 线程 -> core，真正输出由 keyadv_out 在 core 上下文应用。 */
 #define ADV_ACT_UP   (0U)
 #define ADV_ACT_DOWN (1U)
 
 typedef struct {
-    uint32_t code;
-    uint8_t  act;
-    uint8_t  epoch;
-    uint16_t src; /* ty << 8 | idx, debug only */
+    uint32_t code;      /* 要输出的键码 */
+    uint8_t  act;       /* ADV_ACT_DOWN/UP */
+    uint8_t  epoch;     /* panic 版本；过期动作不应用 */
+    uint16_t src;       /* ty << 8 | idx, debug only */
 } __attribute__((aligned(4))) adv_act_t;
 
 _Static_assert(sizeof(adv_evt_t) == 8U, "adv_evt_t must be 8 bytes");
@@ -64,6 +67,7 @@ void adv_combo_flush(uint32_t now);
 bool adv_combo_tick(uint32_t now, uint32_t *next);
 bool adv_combo_busy(void);
 bool adv_combo_need_ctx(void);
+void adv_combo_cancel_key(uint8_t ki);
 void adv_combo_reset(void);
 
 /* ---- shortcut ---- */
@@ -90,6 +94,7 @@ void adv_mt_on_other_key(uint8_t ki, const rotkc_t *pkc, uint32_t now);
 bool adv_mt_tick(uint32_t now, uint32_t *next);
 bool adv_mt_busy(void);
 bool adv_mt_need_ctx(void);
+void adv_mt_cancel_key(uint8_t ki);
 void adv_mt_reset(void);
 
 /* ---- toggle ---- */

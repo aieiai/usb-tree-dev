@@ -6,9 +6,7 @@
 #include "keyadv.h"
 #include "keyadv_int.h"
 #include "db.h"
-
-#include "keyref.h"
-#include "keyrpt.h"
+#include "keyadv_out.h"
 
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -20,39 +18,35 @@
 
 #define ADV_EVT_Q_LEN (512U)
 #define ADV_ACT_Q_LEN (128U)
-#define ADV_OUT_MAX   (64U)
 #define ADV_OWNER_NONE (0xFFU)
 
-typedef struct {
-    uint32_t code;
-    uint8_t  cnt;
-    uint8_t  rsv;
-} adv_out_t;
-
-
+/*
+ * adv 模块上下文。core 与 adv 线程通过这些字段通信：
+ * - evt_q/evt_head/evt_tail：core -> adv 的按键事件 SPSC 队列；
+ * - act_q/act_head/act_tail/act_seen：adv -> core 的输出动作 SPSC 队列；
+ * - reset_req/fault/cfg_req/adv_alive/ctx_need：跨线程标志；
+ * - epoch/owner：panic 版本和按下时的 feature 归属。
+ */
 typedef struct {
     adv_evt_t evt_q[ADV_EVT_Q_LEN];
-    volatile uint32_t evt_head;
-    volatile uint32_t evt_tail;
+    volatile uint32_t evt_head;     /* 生产者 core 写 */
+    volatile uint32_t evt_tail;     /* 消费者 adv 写 */
 
     adv_act_t act_q[ADV_ACT_Q_LEN];
-    volatile uint32_t act_head;
-    volatile uint32_t act_tail;
-    uint32_t act_seen;
+    volatile uint32_t act_head;     /* 生产者 adv 写 */
+    volatile uint32_t act_tail;     /* 消费者 core 写 */
+    uint32_t act_seen;              /* core 已消费到的位置 */
 
-    volatile uint8_t reset_req;
-    volatile uint8_t fault;
-    volatile uint8_t cfg_req;
-    volatile uint8_t adv_alive;
+    volatile uint8_t reset_req;     /* 请求 panic */
+    volatile uint8_t fault;         /* 队列/账本异常 */
+    volatile uint8_t cfg_req;       /* 请求重建 ownership/config */
+    volatile uint8_t adv_alive;     /* adv 线程已启动 */
     /* core-visible: the adv thread currently needs normal-key context. */
-    volatile uint8_t ctx_need;
+    volatile uint8_t ctx_need;      /* 仅 combo pending / MT permissive pending */
 
-    uint8_t epoch;
-    uint8_t owner[KBD_KEY_MAX];
+    uint8_t epoch;                  /* adv 侧看到的 panic 版本 */
+    uint8_t owner[KBD_KEY_MAX];     /* 物理键当前归属的 ADV_* */
 
-    /* core-only output tracking */
-    adv_out_t out[ADV_OUT_MAX];
-    uint8_t out_cnt;
 } adv_ctx_t;
 
 
@@ -61,142 +55,9 @@ volatile uint8_t g_adv_epoch;
 static TaskHandle_t thread_handle_adv = NULL;
 static adv_ctx_t adv_ctx;
 
-static uint8_t _emit_basic(const rotkc_t *pkc, bool down)
-{
-    switch (pkc->ty) {
-        case KCT_KBD: {
-            uint8_t co = (uint8_t)pkc->kbd.co;
-
-            if ((co == KC_NONE) || (co == KC_UNDEFINED)) {
-                return 0U;
-            }
-            if (down) {
-                if (keyref_inc(co)) {
-                    keyrpt_kbd_add(co);
-                    return ADV_DIRTY_KBD;
-                }
-            }
-            else if (keyref_dec(co)) {
-                keyrpt_kbd_del(co);
-                return ADV_DIRTY_KBD;
-            }
-            return 0U;
-        }
-
-        case KCT_SYS: {
-            uint8_t sc = (uint8_t)pkc->sys.co;
-
-            if (!_SYS_VALID(sc)) {
-                return 0U;
-            }
-            if (down) {
-                keyrpt_sys_add(sc);
-            }
-            else {
-                keyrpt_sys_del(sc);
-            }
-            return ADV_DIRTY_SYS;
-        }
-
-        case KCT_CSM: {
-            uint16_t cc = pkc->csm.co;
-
-            if (cc == 0U) {
-                return 0U;
-            }
-            if (down) {
-                keyrpt_csm_add(cc);
-            }
-            else {
-                keyrpt_csm_del(cc);
-            }
-            return ADV_DIRTY_CSM;
-        }
-
-        default:
-            return 0U;
-    }
-}
-
-static adv_out_t *_out_find(uint32_t code)
-{
-    adv_ctx_t *p_ctx = &adv_ctx;
-    for (uint8_t i = 0U; i < p_ctx->out_cnt; i++) {
-        if (p_ctx->out[i].code == code) {
-            return &p_ctx->out[i];
-        }
-    }
-    return NULL;
-}
-
-static bool _out_track_down(uint32_t code)
-{
-    adv_ctx_t *p_ctx = &adv_ctx;
-    adv_out_t *p_out = _out_find(code);
-
-    if (p_out != NULL) {
-        if (p_out->cnt < 0xFFU) {
-            p_out->cnt++;
-        }
-        return true;
-    }
-    if (p_ctx->out_cnt >= ADV_OUT_MAX) {
-        return false;
-    }
-    p_ctx->out[p_ctx->out_cnt].code = code;
-    p_ctx->out[p_ctx->out_cnt].cnt = 1U;
-    p_ctx->out_cnt++;
-    return true;
-}
-
-static bool _out_track_up(uint32_t code, uint8_t *left)
-{
-    adv_ctx_t *p_ctx = &adv_ctx;
-    adv_out_t *p_out = _out_find(code);
-
-    if ((p_out == NULL) || (p_out->cnt == 0U)) {
-        return false;
-    }
-
-    p_out->cnt--;
-    if (left != NULL) {
-        *left = p_out->cnt;
-    }
-    if (p_out->cnt == 0U) {
-        p_ctx->out_cnt--;
-        *p_out = p_ctx->out[p_ctx->out_cnt];
-        memset(&p_ctx->out[p_ctx->out_cnt], 0, sizeof(p_ctx->out[p_ctx->out_cnt]));
-    }
-    return true;
-}
-
-static uint8_t _apply_down(const rotkc_t *pkc)
-{
-    if (!_out_track_down(pkc->code)) {
-        rotaomc_write(adv_ctx.fault, 1U);
-        return 0U;
-    }
-    return _emit_basic(pkc, true);
-}
-
-static uint8_t _apply_up(const rotkc_t *pkc)
-{
-    uint8_t left = 0U;
-
-    if (!_out_track_up(pkc->code, &left)) {
-        return 0U;
-    }
-
-    /* KBD uses keyref: one up per adv source. SYS/CSM reports can only hold
-     * one value, so only the last adv source clears it. */
-    if ((pkc->ty == KCT_KBD) || (left == 0U)) {
-        return _emit_basic(pkc, false);
-    }
-    return 0U;
-}
-
 static void _ctx_hint(const rotkc_t *pkc, uint8_t flags);
 
+/* 唤醒 adv 线程；线程只处理队列/定时器，不直接输出。 */
 static void _notify_adv(void)
 {
     if (thread_handle_adv != NULL) {
@@ -204,24 +65,14 @@ static void _notify_adv(void)
     }
 }
 
+/**
+ * @Brief:  panic：释放 adv 已输出的全部键，并使旧动作失效。
+ * @Note:   输出账本在 keyadv_out 中维护；这里只负责 epoch 和唤醒 adv 线程。
+ */
 uint8_t keyadv_panic(void)
 {
-    uint8_t dirty = 0U;
+    uint8_t dirty = adv_out_panic();
     adv_ctx_t *p_ctx = &adv_ctx;
-
-    for (uint8_t i = 0U; i < p_ctx->out_cnt; i++) {
-        rotkc_t kc = { .code = p_ctx->out[i].code };
-
-        if (kc.ty == KCT_KBD) {
-            for (uint8_t n = 0U; n < p_ctx->out[i].cnt; n++) {
-                dirty |= _emit_basic(&kc, false);
-            }
-        }
-        else {
-            dirty |= _emit_basic(&kc, false);
-        }
-    }
-    p_ctx->out_cnt = 0U;
 
     rotaomc_write(g_adv_epoch, (uint8_t)(rotaomc_read(g_adv_epoch) + 1U));
     rotaomc_write(p_ctx->reset_req, 0U);
@@ -230,6 +81,7 @@ uint8_t keyadv_panic(void)
     return dirty;
 }
 
+/* 判断是否还有待应用动作或 panic 请求，core 每帧轮询。 */
 bool keyadv_actions_pending(void)
 {
     adv_ctx_t *p_ctx = &adv_ctx;
@@ -243,6 +95,12 @@ bool keyadv_actions_pending(void)
     return rotaomc_read(p_ctx->act_head) != p_ctx->act_seen;
 }
 
+/**
+ * @Brief:  在 core 上下文应用 adv 动作。
+ * @Note:   adv 线程只负责把动作写入 act_q；keyref/keyrpt 不是线程安全的，
+ *          所有真正的输出都必须在 core 这里完成。epoch 过滤用于丢弃 panic
+ *          之前入队、panic 之后才被消费的旧动作。
+ */
 uint8_t keyadv_apply_actions(void)
 {
     uint8_t dirty = 0U;
@@ -265,10 +123,15 @@ uint8_t keyadv_apply_actions(void)
         rotkc_t kc = { .code = act.code };
 
         if (act.act == ADV_ACT_DOWN) {
-            dirty |= _apply_down(&kc);
+            uint8_t d = 0U;
+
+            if (!adv_out_down(&kc, &d)) {
+                rotaomc_write(p_ctx->fault, 1U);
+            }
+            dirty |= d;
         }
         else {
-            dirty |= _apply_up(&kc);
+            (void)adv_out_up(&kc, &dirty);
         }
     }
     rotaomc_write(p_ctx->act_tail, tail);
@@ -277,6 +140,8 @@ uint8_t keyadv_apply_actions(void)
     return dirty;
 }
 
+/* core 投递按下事件：flags=0 的普通键只在 adv 确实需要上下文时入队，
+ * 避免配置了 combo/MT 就让 adv 被每次打字唤醒。 */
 bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
 {
     adv_evt_t evt;
@@ -313,6 +178,8 @@ bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
     return true;
 }
 
+/* core 投递抬起事件：普通键抬起对 combo/MT 无意义，直接丢弃；
+ * ADV/WITHHELD 必须投递，否则输出无法释放。 */
 bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
 {
     adv_evt_t evt;
@@ -348,6 +215,7 @@ bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
     return true;
 }
 
+/* adv 线程入队一个输出动作；真正的 keyref/keyrpt 在 core 上下文执行。 */
 bool adv_act_down(const rotkc_t *pkc, uint16_t src)
 {
     adv_act_t act;
@@ -369,6 +237,7 @@ bool adv_act_down(const rotkc_t *pkc, uint16_t src)
     return true;
 }
 
+/* adv 线程入队一个释放动作。 */
 bool adv_act_up(const rotkc_t *pkc, uint16_t src)
 {
     adv_act_t act;
@@ -390,6 +259,8 @@ bool adv_act_up(const rotkc_t *pkc, uint16_t src)
     return true;
 }
 
+/* 在 core 侧提前置 ctx_need：combo participant/MT 按下后，同一轮扫描里的
+ * 下一个普通键不能被漏掉。 */
 static void _ctx_hint(const rotkc_t *pkc, uint8_t flags)
 {
     adv_ctx_t *p_ctx = &adv_ctx;
@@ -406,6 +277,7 @@ static void _ctx_hint(const rotkc_t *pkc, uint8_t flags)
     }
 }
 
+/* 根据 combo pending / MT permissive pending 重新计算 ctx_need。 */
 static void _ctx_refresh(void)
 {
     bool need = false;
@@ -424,10 +296,13 @@ static void _adv_reset_all(void)
     adv_macro_reset();
     adv_mt_reset();
     adv_tgl_reset();
+    /* feature 的 reset 只清各自全局状态；per-key union 统一在这里清。 */
+    adv_key_reset_all();
     memset(adv_ctx.owner, ADV_OWNER_NONE, sizeof(adv_ctx.owner));
     _ctx_refresh();
 }
 
+/* 按下事件分发：ADV 按定义类型走 feature；WITHHELD 归 combo。 */
 static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
 {
     rotkc_t kc = { .code = evt->code };
@@ -490,6 +365,7 @@ static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
     return true;
 }
 
+/* 抬起事件分发：owner 记录按下时归属，避免切层后释放到错 feature。 */
 static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
 {
     adv_ctx_t *p_ctx = &adv_ctx;
@@ -519,6 +395,7 @@ static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
     adv_macro_on_release(evt->ki, now);
 }
 
+/* 取出事件队列并 dispatch；epoch 不匹配的事件直接丢弃。 */
 static void _drain_events(uint32_t now)
 {
     adv_ctx_t *p_ctx = &adv_ctx;
@@ -542,6 +419,7 @@ static void _drain_events(uint32_t now)
     rotaomc_write(p_ctx->evt_tail, tail);
 }
 
+/* 运行 combo/macro/MT 定时器；next 返回最早 deadline。 */
 static void _run_ticks(uint32_t now, uint32_t *next)
 {
     (void)adv_combo_tick(now, next);
@@ -611,12 +489,14 @@ static void _thread_entry_adv(void *arg)
     }
 }
 
+/* 请求重新加载配置；adv 线程在安全点重建 ownership map。 */
 void keyadv_reload(void)
 {
     rotaomc_write(adv_ctx.cfg_req, 1U);
     _notify_adv();
 }
 
+/* 请求一次 panic；实际释放由 core 在 keyadv_apply_actions 中完成。 */
 void keyadv_reset_request(void)
 {
     rotaomc_write(adv_ctx.reset_req, 1U);
@@ -647,6 +527,7 @@ rotsta_t oba_db_register(void)
     return result;
 }
 
+/* 初始化高级键模块：清状态、注册 g_oba、创建 adv 线程。 */
 rotsta_t keyadv_init(void)
 {
     adv_ctx_t *p_ctx = &adv_ctx;
@@ -658,16 +539,15 @@ rotsta_t keyadv_init(void)
     p_ctx->act_head = 0U;
     p_ctx->act_tail = 0U;
     p_ctx->act_seen = 0U;
-    p_ctx->out_cnt = 0U;
     rotaomc_write(p_ctx->reset_req, 0U);
     rotaomc_write(p_ctx->fault, 0U);
     rotaomc_write(p_ctx->cfg_req, 0U);
     rotaomc_write(p_ctx->adv_alive, 0U);
     p_ctx->epoch = 0U;
     rotaomc_write(g_adv_epoch, 0U);
-    memset(p_ctx->out, 0, sizeof(p_ctx->out));
 
     _adv_reset_all();
+    adv_out_reset();
     keyadv_owns_build();
     _ctx_refresh();
 

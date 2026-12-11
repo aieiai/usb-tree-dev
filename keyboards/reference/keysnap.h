@@ -17,6 +17,7 @@ extern "C" {
 void keysnap_init(void);
 void keysnap_give(uint8_t ki, uint32_t code);
 uint32_t keysnap_take(uint8_t ki);
+uint32_t keysnap_peek(uint8_t ki);
 void keysnap_clear_ms(void);
 
 #ifdef __cplusplus

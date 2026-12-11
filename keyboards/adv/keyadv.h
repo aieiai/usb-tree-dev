@@ -49,54 +49,56 @@ typedef enum {
 } adv_step_op;
 
 typedef struct {
-    uint16_t delay_ms;
-    uint8_t  op;
+    uint16_t delay_ms;  /* 相对上一步的等待时间 */
+    uint8_t  op;        /* ADV_STEP_TAP/DOWN/UP */
     uint8_t  rsv;
-    rotkc_t  code;
+    rotkc_t  code;      /* 输出的键码；0 表示纯延时 */
 } __attribute__((aligned(4))) kadv_step_t;
 
+/* 一个高级键定义；联合体按 ty 解释。 */
 typedef struct {
-    uint8_t  ty;
-    uint8_t  flags;
-    uint16_t term_ms;
+    uint8_t  ty;        /* ADV_COMBO/... */
+    uint8_t  flags;     /* 按 ty 解释的 ADV_*_F_* */
+    uint16_t term_ms;   /* 0 表示用全局默认 */
     union {
         struct {
-            uint8_t  n;
-            uint8_t  keys[ADV_COMBO_KEY_MAX];
-            uint8_t  out_n;
-            rotkc_t  out[ADV_CHORD_MAX];
+            uint8_t  n;                         /* 物理键数量 2..4 */
+            uint8_t  keys[ADV_COMBO_KEY_MAX];   /* 物理键索引 */
+            uint8_t  out_n;                     /* chord 输出数量 */
+            rotkc_t  out[ADV_CHORD_MAX];        /* 组合键输出 */
         } combo;
         struct {
-            uint8_t  n;
-            rotkc_t  key[ADV_CHORD_MAX];
+            uint8_t  n;                         /* 和弦键数量 */
+            rotkc_t  key[ADV_CHORD_MAX];        /* 和弦键码，modifiers first */
         } chord;
         struct {
-            rotkc_t target;
+            rotkc_t target;                     /* 替换目标 */
         } replace;
         struct {
-            uint16_t off;
-            uint16_t n;
+            uint16_t off;                       /* 步骤池起始 */
+            uint16_t n;                         /* 步骤数量 */
         } macro;
         struct {
-            rotkc_t tap;
-            rotkc_t hold;
+            rotkc_t tap;    /* 点按输出 */
+            rotkc_t hold;   /* 按住输出 */
         } mt;
         struct {
-            rotkc_t code;
+            rotkc_t code;   /* 切换输出 */
         } tgl;
     } u;
 } __attribute__((aligned(4))) kadv_def_t;
 
+/* 高级键参数区，独占一个 flash sector。 */
 typedef struct {
     uint32_t magic;
     uint32_t crc32;
-    uint16_t version;
-    uint8_t  def_cnt;
-    uint16_t step_cnt;
+    uint16_t version;       /* OBA_VER */
+    uint8_t  def_cnt;       /* 有效定义数，0..ADV_DEF_MAX */
+    uint16_t step_cnt;      /* 有效宏步骤数 */
     uint8_t  name[32];
-    uint32_t feature_mask;
-    uint16_t combo_term_ms;
-    uint16_t tap_hold_ms;
+    uint32_t feature_mask;  /* 启用的 ADV_* 位 */
+    uint16_t combo_term_ms; /* 0 -> 默认 */
+    uint16_t tap_hold_ms;   /* 0 -> 默认 */
     uint8_t  rsv[12];
     kadv_def_t  def[ADV_DEF_MAX];
     kadv_step_t step[ADV_MACRO_STEP_MAX];
