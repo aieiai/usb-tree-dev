@@ -26,6 +26,10 @@ typedef struct {
 
 void hal_usb_init(void);
 void hal_usb_reconfigure(void);
+
+/* 可选：应用层 USB 事件观察钩子（弱符号，默认空实现）。
+ * 参数为 USBD_EVENT_*，可用于主机 OS 检测等旁路逻辑。 */
+void hal_usb_event_observer(uint8_t event);
 /* 启动时选择手柄模式：只记录，不触发重新枚举；必须在 hal_usb_init() 之前调用。 */
 void hal_usb_gamepad_select_mode(gamepad_mode_ty mode);
 int  hal_usb_gamepad_set_mode(gamepad_mode_ty mode);

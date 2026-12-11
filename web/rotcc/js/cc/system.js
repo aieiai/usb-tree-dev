@@ -4,7 +4,19 @@
 
 const SYS_RESET_KC = 0x1;
 const SYS_RESET_RGB = 0x2;
-const SYS_RESET_ADV = 0x4;
+const SYS_RESET_ADV_MT = 0x4;
+const SYS_RESET_ADV_COMBO = 0x8;
+const SYS_RESET_ADV_SHORTCUT = 0x10;
+const SYS_RESET_ADV_REPLACE = 0x20;
+const SYS_RESET_ADV_MACRO = 0x40;
+const SYS_RESET_ADV_TGL = 0x80;
+const SYS_RESET_ADV_SOCD = 0x100;
+const SYS_RESET_ADV_RS = 0x200;
+const SYS_RESET_ADV_DKS = 0x400;
+const SYS_RESET_ADV_ALL =
+  SYS_RESET_ADV_MT | SYS_RESET_ADV_COMBO | SYS_RESET_ADV_SHORTCUT |
+  SYS_RESET_ADV_REPLACE | SYS_RESET_ADV_MACRO | SYS_RESET_ADV_TGL |
+  SYS_RESET_ADV_SOCD | SYS_RESET_ADV_RS | SYS_RESET_ADV_DKS;
 const SYS_RESET_ALL = 0xffffffff;
 
 function setSysState(text, className = '') {
@@ -228,11 +240,13 @@ async function resetDevice(options, label) {
     sysEnd();
   }
 
-  if (ok && (options & SYS_RESET_KC) !== 0) {
+  if (ok && (options & (SYS_RESET_KC | SYS_RESET_ADV_ALL)) !== 0) {
     kcValues.clear();
     kcSelected.clear();
     syncKeycaps();
-    await queryKeymapInfo();
+    if ((options & SYS_RESET_KC) !== 0) {
+      await queryKeymapInfo();
+    }
     autoReadKeymap();
   }
 }

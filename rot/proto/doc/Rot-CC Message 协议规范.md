@@ -48,7 +48,7 @@
 
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
-|0x00|0x04|0x0000|0\-3 byte|注：每个位都可单独恢复相应模块；0xFFFFFFFF则全局恢复出厂：<br>```C++<br>union {<br>    uint32_t options;<br>    struct {<br>        uint32_t bit_kc : 1;<br>        uint32_t bit_rgb : 1;<br>        uint32_t bit_adv_mt : 1;<br>    };<br>};<br>```|
+|0x00|0x04|0x0000|0\-3 byte|注：每个位都可单独恢复相应模块；0xFFFFFFFF则全局恢复出厂：<br>```C++<br>union {<br>    uint32_t options;<br>    struct {<br>        uint32_t bit_kc : 1;<br>        uint32_t bit_rgb : 1;<br>        uint32_t bit_adv_mt : 1;<br>        uint32_t bit_adv_combo : 1;<br>        uint32_t bit_adv_shortcut : 1;<br>        uint32_t bit_adv_replace : 1;<br>        uint32_t bit_adv_macro : 1;<br>        uint32_t bit_adv_tgl : 1;<br>        uint32_t bit_adv_socd : 1;<br>        uint32_t bit_adv_rs : 1;<br>        uint32_t bit_adv_dks : 1;<br>    };<br>};<br>```|
 |0x00|0x04|0x0000|0\-3 byte|0x00: succeed|
 
 ### 获取按键数量
@@ -351,11 +351,11 @@
 |0x07|0x01|0x0000|`{u8 idx; u8 rsv[3]}`|32 byte 定义条目（布局见下）|
 |0x07|0x08|0x0000|`{u8 start; u8 count; u8 rsv[2]}`|`count * 32` byte 定义条目（单帧最多 15 条）|
 |0x07|0x09|0x0000|`{u8 idx; u8 rsv[3]}`|删除定义；后续定义前移，键位映射同步更新|
+|0x07|0x06|0x0000||0x00: succeed（恢复全部高级键默认值，破坏性）|
 |0x07|0x02|0x0000|`{u8 idx; u8 rsv[3]; 32 byte 定义条目}`|0x00: succeed|
 |0x07|0x03|0x0000|`{u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤|
 |0x07|0x04|0x0000|`{u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
 |0x07|0x05|0x0000||0x00: succeed（整表校验 + 落盘）|
-|0x07|0x06|0x0000||0x00: succeed（恢复默认值，破坏性）|
 |0x07|0x07|0x0000|`{u32 feature_mask; u16 combo_term_ms; u16 tap_hold_ms}`|0x00: succeed|
 
 定义条目固定 32 byte，前 28 byte 为 `kadv_def_t`，其余填 0（小端）：

@@ -10,6 +10,11 @@ const ADV_TYPE_NAMES = [
 
 const ADV_SHORT_NAMES = ['COMBO', 'SHORTCUT', 'REPLACE', 'MACRO', 'MT', 'TGL', 'SOCD', 'RS', 'DKS'];
 
+/* 系统复位 0x00/0x04 的高级键类型位：顺序对应 ADV_COMBO..ADV_DKS。
+ * MT 使用原有的 bit_adv_mt (0x4)，其余类型从 bit3 开始。 */
+const ADV_RESET_OPTIONS = [0x8, 0x10, 0x20, 0x40, 0x4, 0x80, 0x100, 0x200, 0x400];
+const ADV_RESET_ALL_OPTIONS = 0x7fc; /* bit_adv_mt + bit3..bit10 */
+
 const $advList = document.getElementById('advList');
 const $advListInfo = document.getElementById('advListInfo');
 const $advSlotLabel = document.getElementById('advSlotLabel');
@@ -27,6 +32,8 @@ const $advMask = document.getElementById('advMask');
 const $advComboTerm = document.getElementById('advComboTerm');
 const $advTapHold = document.getElementById('advTapHold');
 const $advSteps = document.getElementById('advSteps');
+const $advResetType = document.getElementById('advResetType');
+const $btnAdvResetType = document.getElementById('btnAdvResetType');
 const $advStepInfo = document.getElementById('advStepInfo');
 const $advStepStart = document.getElementById('advStepStart');
 const $advStepCount = document.getElementById('advStepCount');
@@ -569,6 +576,15 @@ async function advSaveDef() {
   }
 }
 
+/* 类型恢复会改键位映射，清当前层缓存并重读。 */
+function advInvalidateKeymap() {
+  if (typeof kcValues !== 'undefined' && typeof autoReadKeymap === 'function') {
+    kcValues.clear();
+    if (typeof syncKeycaps === 'function') syncKeycaps();
+    autoReadKeymap();
+  }
+}
+
 async function advDeleteDef() {
   if (advBusy) return;
   const target = findCcTarget();
@@ -607,11 +623,7 @@ async function advDeleteDef() {
     await advRefreshAll();
 
     /* 删除会同时改键位映射，清掉前端键码缓存并重读当前层。 */
-    if (typeof kcValues !== 'undefined' && typeof autoReadKeymap === 'function') {
-      kcValues.clear();
-      if (typeof syncKeycaps === 'function') syncKeycaps();
-      autoReadKeymap();
-    }
+    advInvalidateKeymap();
     advSetState(`已删除 ${item.label}；后面的高级键和映射已前移。`);
   } catch (error) {
     advSetState(`删除失败：${error.message || error}`, 'err');
@@ -650,18 +662,69 @@ async function advReset() {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
-  if (!window.confirm('恢复默认会释放所有高级键输出并清空 g_oba，继续？')) {
+  if (!window.confirm('恢复全部高级键会释放所有高级键输出并清空全部定义/宏步骤，继续？')) {
     return;
   }
   advBusy = true;
   advRefreshControls();
   advSetState('正在恢复默认...');
   try {
-    await ccCall(target, client => client.statusRequest(CC.CMD_ADV, CC.ADV_RESET, {
-      label: '恢复默认高级键参数',
+    const payload = new Uint8Array(4);
+    writeLe32(payload, 0, ADV_RESET_ALL_OPTIONS);
+    await ccCall(target, client => client.statusRequest(CC.CMD_SYS, CC.SYS_RESET, {
+      payload,
+      label: '恢复全部高级键',
+      timeoutMs: 5000,
     }));
     advSetState('已恢复默认值。');
     await advRefreshAfterWrite();
+    $advSteps.value = '';
+    $advStepCount.value = '1';
+    $advStepInfo.textContent = '--';
+    advInvalidateKeymap();
+  } catch (error) {
+    advSetState(`恢复失败：${error.message || error}`, 'err');
+  } finally {
+    advBusy = false;
+    advRefreshControls();
+  }
+}
+
+async function advResetType() {
+  const target = findCcTarget();
+  if (!target) {
+    advSetState('没有找到 CC IN/OUT 端点。', 'err');
+    return;
+  }
+  const ty = Number($advResetType.value);
+  const label = ADV_TYPE_NAMES[ty] || `类型 ${ty}`;
+  if (!window.confirm(
+    `恢复 ${label} 出厂设置？\n该类型的定义会全部删除，映射到它的键会被清空，其他类型保留。`
+  )) {
+    return;
+  }
+
+  const payload = new Uint8Array(4);
+  writeLe32(payload, 0, ADV_RESET_OPTIONS[ty] >>> 0);
+
+  advBusy = true;
+  advRefreshControls();
+  advSetState(`正在恢复 ${label}...`);
+  try {
+    await ccCall(target, client => client.statusRequest(CC.CMD_SYS, CC.SYS_RESET, {
+      payload,
+      label: `恢复 ${label} 出厂设置`,
+      timeoutMs: 5000,
+    }));
+    advBusy = false;
+    await advRefreshAll();
+    if (ty === 3) {
+      $advSteps.value = '';
+      $advStepCount.value = '1';
+      $advStepInfo.textContent = '--';
+    }
+    advInvalidateKeymap();
+    advSetState(`已恢复 ${label} 出厂设置，其他类型保留。`);
   } catch (error) {
     advSetState(`恢复失败：${error.message || error}`, 'err');
   } finally {
@@ -867,13 +930,13 @@ function advRefreshControls() {
 
   for (const button of [
     $btnAdvNew, $btnAdvDelete, $btnAdvInfo, $btnAdvRead, $btnAdvSave, $btnAdvCommit, $btnAdvReset,
-    $btnAdvMtDemo, $btnAdvComboDemo, $btnAdvConfigSave,
+    $btnAdvResetType, $btnAdvMtDemo, $btnAdvComboDemo, $btnAdvConfigSave,
     $btnAdvStepsRead, $btnAdvStepsSave,
   ]) {
     if (button) button.disabled = busy || !ready;
   }
   for (const input of [$advIdx, $advType, $advFlags, $advTerm, $advComboTerm, $advTapHold,
-                       $advSteps, $advStepStart, $advStepCount]) {
+                       $advResetType, $advSteps, $advStepStart, $advStepCount]) {
     if (input) input.disabled = busy || !ready;
   }
   for (const input of $advMask.querySelectorAll('input')) {
@@ -904,6 +967,7 @@ $btnAdvRead.addEventListener('click', () => advReadDef());
 $btnAdvSave.addEventListener('click', () => advSaveDef());
 $btnAdvCommit.addEventListener('click', () => advCommit());
 $btnAdvReset.addEventListener('click', () => advReset());
+$btnAdvResetType.addEventListener('click', () => advResetType());
 $btnAdvConfigSave.addEventListener('click', () => advSaveConfig());
 $btnAdvStepsRead.addEventListener('click', () => advReadSteps());
 $btnAdvStepsSave.addEventListener('click', () => advSaveSteps());

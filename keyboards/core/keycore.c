@@ -16,6 +16,7 @@
 #include "keymouse.h"
 #include "keyhid.h"
 #include "keygamepad.h"
+#include "keyosd.h"
 
 
 #include "FreeRTOS.h"
@@ -387,6 +388,7 @@ static void core_report_clr(void)
     }
 }
 
+uint8_t read_os = 0;
 static void _thread_entry_core(void *arg)
 {
     (void)arg;
@@ -409,6 +411,10 @@ static void _thread_entry_core(void *arg)
             p_core->ntf_time_max =  p_core->ntf_time;
         }
 
+        if (read_os) {
+            read_os = 0;
+            detected_host_os();
+        }
         /* 与 ISR 竞争，取出上一次处理之后累积的帧数。
          * 单写者（ISR）+ 单读者（本线程），原子交换即可，不用关中断。 */
         frames = (uint16_t)rotaomc_swap(p_core->frame_ntf_cnt, 0U);

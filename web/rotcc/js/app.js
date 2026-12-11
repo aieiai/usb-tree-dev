@@ -104,7 +104,20 @@ $btnSysReset.addEventListener('click', () => {
   let options = 0;
   if ($chkResetKc.checked) options |= SYS_RESET_KC;
   if ($chkResetRgb.checked) options |= SYS_RESET_RGB;
-  if ($chkResetAdv.checked) options |= SYS_RESET_ADV;
+  const advResetBits = [
+    [$chkResetAdvCombo, SYS_RESET_ADV_COMBO],
+    [$chkResetAdvShortcut, SYS_RESET_ADV_SHORTCUT],
+    [$chkResetAdvReplace, SYS_RESET_ADV_REPLACE],
+    [$chkResetAdvMacro, SYS_RESET_ADV_MACRO],
+    [$chkResetAdv, SYS_RESET_ADV_MT],
+    [$chkResetAdvTgl, SYS_RESET_ADV_TGL],
+    [$chkResetAdvSocd, SYS_RESET_ADV_SOCD],
+    [$chkResetAdvRs, SYS_RESET_ADV_RS],
+    [$chkResetAdvDks, SYS_RESET_ADV_DKS],
+  ];
+  for (const [chk, bit] of advResetBits) {
+    if (chk.checked) options |= bit;
+  }
   if (options === 0) {
     setSysState('请至少选择一个模块。', 'warn');
     return;

@@ -30,9 +30,17 @@ static int hal_usb_function_present(const hal_usb_fn_t *fn)
     return (fn->present == NULL) || (fn->present() != 0U);
 }
 
+/* 可选：应用层 USB 事件观察（弱符号，keyosd 等模块可覆盖） */
+__attribute__((weak)) void hal_usb_event_observer(uint8_t event)
+{
+    (void)event;
+}
+
 static void hal_usb_event_dispatch(uint8_t busid, uint8_t event)
 {
     uint32_t i;
+
+    hal_usb_event_observer(event);
 
     switch (event) {
     // case USBD_EVENT_SOF:

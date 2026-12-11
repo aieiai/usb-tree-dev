@@ -59,7 +59,7 @@ function refreshSystemControls() {
                      $btnSysReset, $btnSysResetAll]) {
     btn.disabled = busy || !ready;
   }
-  for (const chk of [$chkResetKc, $chkResetRgb, $chkResetAdv]) {
+  for (const chk of [$chkResetKc, $chkResetRgb, ...sysResetAdvChecks]) {
     chk.disabled = busy || !ready;
   }
   $chkPopup.disabled = busy || !ready || !popupSupported;

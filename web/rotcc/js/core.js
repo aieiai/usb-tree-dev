@@ -101,6 +101,19 @@ const $btnSensorExport = document.getElementById('btnSensorExport');
 const $chkResetKc = document.getElementById('chkResetKc');
 const $chkResetRgb = document.getElementById('chkResetRgb');
 const $chkResetAdv = document.getElementById('chkResetAdv');
+const $chkResetAdvCombo = document.getElementById('chkResetAdvCombo');
+const $chkResetAdvShortcut = document.getElementById('chkResetAdvShortcut');
+const $chkResetAdvReplace = document.getElementById('chkResetAdvReplace');
+const $chkResetAdvMacro = document.getElementById('chkResetAdvMacro');
+const $chkResetAdvTgl = document.getElementById('chkResetAdvTgl');
+const $chkResetAdvSocd = document.getElementById('chkResetAdvSocd');
+const $chkResetAdvRs = document.getElementById('chkResetAdvRs');
+const $chkResetAdvDks = document.getElementById('chkResetAdvDks');
+const sysResetAdvChecks = [
+  $chkResetAdvCombo, $chkResetAdvShortcut, $chkResetAdvReplace,
+  $chkResetAdvMacro, $chkResetAdv, $chkResetAdvTgl,
+  $chkResetAdvSocd, $chkResetAdvRs, $chkResetAdvDks,
+];
 const $paramKeyboard = document.getElementById('paramKeyboard');
 const $paramTabs = document.getElementById('paramTabs');
 const $paramForm = document.getElementById('paramForm');

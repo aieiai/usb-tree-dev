@@ -159,7 +159,8 @@
         <div class="hint">
           系统命令：握手读取协议版本，按键数量用于校验当前键盘，驱动弹窗控制重新枚举时
           是否声明 WebUSB 跳转能力。弹窗状态在进入本页时自动读取，勾选变化后立即下发。
-          重置可分别恢复改键、灯光与高级键模块，恢复出厂等价于下发 0xFFFFFFFF。
+          重置可分别恢复改键、灯光与高级键各类型模块；高级键类型也可以只勾选其中一个。
+          恢复出厂等价于下发 0xFFFFFFFF。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
@@ -175,7 +176,18 @@
           <div class="upgrade-row">
             <label><input id="chkResetKc" type="checkbox" checked> 改键</label>
             <label><input id="chkResetRgb" type="checkbox"> 灯光</label>
-            <label><input id="chkResetAdv" type="checkbox"> 高级键</label>
+            <span class="muted">高级键：</span>
+            <label><input id="chkResetAdvCombo" type="checkbox"> COMBO</label>
+            <label><input id="chkResetAdvShortcut" type="checkbox"> SHORTCUT</label>
+            <label><input id="chkResetAdvReplace" type="checkbox"> REPLACE</label>
+            <label><input id="chkResetAdvMacro" type="checkbox"> MACRO</label>
+            <label><input id="chkResetAdv" type="checkbox"> MT</label>
+            <label><input id="chkResetAdvTgl" type="checkbox"> TGL</label>
+            <label><input id="chkResetAdvSocd" type="checkbox"> SOCD</label>
+            <label><input id="chkResetAdvRs" type="checkbox"> RS</label>
+            <label><input id="chkResetAdvDks" type="checkbox"> DKS</label>
+          </div>
+          <div class="upgrade-row">
             <button id="btnSysReset" class="secondary" disabled>恢复所选</button>
             <button id="btnSysResetAll" class="danger" disabled>恢复出厂</button>
           </div>
@@ -284,7 +296,7 @@
             <button id="btnAdvRead" class="secondary" disabled>读取定义</button>
             <button id="btnAdvSave" class="secondary" disabled>保存并提交</button>
             <button id="btnAdvCommit" class="secondary" disabled>仅提交</button>
-            <button id="btnAdvReset" class="danger" disabled>恢复默认</button>
+            <button id="btnAdvReset" class="danger" disabled>恢复全部高级键</button>
           </div>
           <div class="upgrade-row">
             <label>类型
@@ -343,6 +355,35 @@
             <label>combo_term_ms <input id="advComboTerm" type="number" min="5" max="200" value="30"></label>
             <label>tap_hold_ms <input id="advTapHold" type="number" min="2" max="100" value="10"></label>
             <button id="btnAdvConfigSave" class="secondary" disabled>保存全局</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="interface">
+        <div class="interface-head">
+          <strong class="grow">恢复出厂设置</strong>
+          <span class="muted">按高级键类型</span>
+        </div>
+        <div class="upgrade-body">
+          <div class="upgrade-row">
+            <label>类型
+              <select id="advResetType">
+                <option value="0">COMBO 组合键</option>
+                <option value="1">SHORTCUT 快捷键</option>
+                <option value="2">REPLACE 替换</option>
+                <option value="3">MACRO 宏</option>
+                <option value="4">MT 长按点按</option>
+                <option value="5">TGL 切换</option>
+                <option value="6">SOCD 方向净化</option>
+                <option value="7">RS 快速切换</option>
+                <option value="8">DKS 动态按键</option>
+              </select>
+            </label>
+            <button id="btnAdvResetType" class="danger" disabled>恢复该类型</button>
+          </div>
+          <div class="hint">
+            只恢复所选类型：删除该类型的全部定义；MACRO 同时清空步骤池；
+            映射到该类型的键会被清空，后续槽位自动前移，其他类型保留。
           </div>
         </div>
       </section>
@@ -462,14 +503,14 @@
   </main>
 </div>
 
-  <script src="./js/core.js?v=6"></script>
+  <script src="./js/core.js?v=7"></script>
   <script src="./js/protocol/rotgen.js?v=2"></script>
-  <script src="./js/protocol/rotcc.js?v=8"></script>
+  <script src="./js/protocol/rotcc.js?v=11"></script>
   <script src="./js/cc/client.js?v=1"></script>
   <script src="./js/cc/endpoint.js"></script>
   <script src="./js/cc/request.js?v=1"></script>
   <script src="./js/cc/device-info.js"></script>
-  <script src="./js/cc/system.js?v=4"></script>
+  <script src="./js/cc/system.js?v=5"></script>
   <script src="./js/cc/gamepad.js?v=6"></script>
   <script src="./js/xlsx.js?v=1"></script>
   <script src="./js/cc/calib.js?v=18"></script>
@@ -480,10 +521,10 @@
   <script src="./js/keymap/params.js"></script>
   <script src="./js/keymap/axis.js?v=2"></script>
   <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/cc/adv.js?v=3"></script>
-  <script src="./js/ui.js?v=6"></script>
+  <script src="./js/cc/adv.js?v=7"></script>
+  <script src="./js/ui.js?v=7"></script>
   <script src="./js/interfaces.js?v=4"></script>
   <script src="./js/keymap/layers.js"></script>
-  <script src="./js/app.js?v=10"></script>
+  <script src="./js/app.js?v=12"></script>
 </body>
 </html>

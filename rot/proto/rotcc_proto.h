@@ -143,10 +143,18 @@ enum {
 
 /* reset options, see the Rot-CC specification */
 enum {
-    ROTCC_RESET_KC      = (1UL << 0),
-    ROTCC_RESET_RGB     = (1UL << 1),
-    ROTCC_RESET_ADV_MT  = (1UL << 2),
-    ROTCC_RESET_ALL     = 0xFFFFFFFFUL,
+    ROTCC_RESET_KC          = (1UL << 0),
+    ROTCC_RESET_RGB         = (1UL << 1),
+    ROTCC_RESET_ADV_MT      = (1UL << 2),
+    ROTCC_RESET_ADV_COMBO   = (1UL << 3),
+    ROTCC_RESET_ADV_SHORTCUT= (1UL << 4),
+    ROTCC_RESET_ADV_REPLACE = (1UL << 5),
+    ROTCC_RESET_ADV_MACRO   = (1UL << 6),
+    ROTCC_RESET_ADV_TGL     = (1UL << 7),
+    ROTCC_RESET_ADV_SOCD    = (1UL << 8),
+    ROTCC_RESET_ADV_RS      = (1UL << 9),
+    ROTCC_RESET_ADV_DKS     = (1UL << 10),
+    ROTCC_RESET_ALL         = 0xFFFFFFFFUL,
 };
 
 

@@ -27,6 +27,10 @@
 #define ROTCC_GP_SAVE_TIMEOUT_MS        (2000U)
 #define ROTCC_EXT_CMD_MAX               (8U)
 
+/* 高级键恢复：按类型删除 / 全部恢复；系统 0x00/0x04 和 0x07/0x06 共用。 */
+static rotsta_t _adv_reset_types(uint32_t mask);
+static rotsta_t _adv_factory_reset(void);
+
 typedef struct {
     uint8_t cmd;
     uint8_t subcmd;
@@ -342,7 +346,9 @@ static void _handle_sys_reboot(const rotcc_msg_t *msg)
 static void _handle_sys_reset(const rotcc_msg_t *msg)
 {
     uint32_t options;
+    uint32_t adv_mask = 0U;
     rotsta_t state = rotsta_success;
+    rotsta_t adv_state = rotsta_success;
 
     if (msg->payload_len != sizeof(uint32_t)) {
         _reply_status(msg, rotsta_invalid_argument);
@@ -356,9 +362,49 @@ static void _handle_sys_reset(const rotcc_msg_t *msg)
             state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
         }
     }
-    /* RGB / advanced-matrix modules are not present on this device. */
-    if ((options & (ROTCC_RESET_RGB | ROTCC_RESET_ADV_MT)) != 0U) {
-        rotdt_printf(TAG "RGB/ADV reset ignored (module absent)\r\n");
+
+    /* 每个高级键类型一个 bit；bit2 沿用原 bit_adv_mt。 */
+    if ((options & ROTCC_RESET_ADV_MT) != 0U) {
+        adv_mask |= (1UL << ADV_MT);
+    }
+    if ((options & ROTCC_RESET_ADV_COMBO) != 0U) {
+        adv_mask |= (1UL << ADV_COMBO);
+    }
+    if ((options & ROTCC_RESET_ADV_SHORTCUT) != 0U) {
+        adv_mask |= (1UL << ADV_SHORTCUT);
+    }
+    if ((options & ROTCC_RESET_ADV_REPLACE) != 0U) {
+        adv_mask |= (1UL << ADV_REPLACE);
+    }
+    if ((options & ROTCC_RESET_ADV_MACRO) != 0U) {
+        adv_mask |= (1UL << ADV_MACRO);
+    }
+    if ((options & ROTCC_RESET_ADV_TGL) != 0U) {
+        adv_mask |= (1UL << ADV_TGL);
+    }
+    if ((options & ROTCC_RESET_ADV_SOCD) != 0U) {
+        adv_mask |= (1UL << ADV_SOCD);
+    }
+    if ((options & ROTCC_RESET_ADV_RS) != 0U) {
+        adv_mask |= (1UL << ADV_RS);
+    }
+    if ((options & ROTCC_RESET_ADV_DKS) != 0U) {
+        adv_mask |= (1UL << ADV_DKS);
+    }
+
+    if (options == ROTCC_RESET_ALL) {
+        /* 0xFFFFFFFF：键盘/高级键全部恢复出厂；RGB 模块当前不存在。 */
+        adv_state = _adv_factory_reset();
+    }
+    else if (adv_mask != 0U) {
+        adv_state = _adv_reset_types(adv_mask);
+    }
+    if ((options & ROTCC_RESET_RGB) != 0U) {
+        rotdt_printf(TAG "RGB reset ignored (module absent)\r\n");
+    }
+
+    if ((state == rotsta_success) && (adv_state != rotsta_success)) {
+        state = adv_state;
     }
     if (state != rotsta_success) {
         rotdt_printf(TAG "reset failed: 0x%08x\r\n", (unsigned)state);
@@ -783,6 +829,121 @@ static void _handle_adv_def_del(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
+/* 按类型恢复出厂：删除该类型全部定义并重排槽位。
+ * 键位映射同步处理：该类型映射清空，后续槽位自动前移。
+ * 若包含宏类型，同时清空步骤池；若包含 COMBO，重置 combo_term_ms。 */
+static rotsta_t _adv_reset_types(uint32_t mask)
+{
+    uint8_t old_cnt;
+    uint8_t new_cnt = 0U;
+    uint8_t map[ADV_DEF_MAX];
+    rotsta_t state;
+    rotsta_t map_state = rotsta_success;
+    bool map_changed = false;
+
+    old_cnt = g_oba.def_cnt;
+    keyadv_cfg_begin();
+    for (uint8_t i = 0U; i < old_cnt; i++) {
+        uint8_t ty = g_oba.def[i].ty;
+
+        if ((ty < ADV_MAX) && ((mask & (1UL << ty)) != 0UL)) {
+            map[i] = 0xFFU;
+            continue;
+        }
+        if (new_cnt != i) {
+            g_oba.def[new_cnt] = g_oba.def[i];
+        }
+        map[i] = new_cnt;
+        new_cnt++;
+    }
+    memset(&g_oba.def[new_cnt], 0, sizeof(g_oba.def[0]) * (uint32_t)(old_cnt - new_cnt));
+    g_oba.def_cnt = new_cnt;
+    g_oba.feature_mask &= ~mask;
+
+    if ((mask & (1UL << ADV_MACRO)) != 0UL) {
+        memset(g_oba.step, 0, sizeof(g_oba.step));
+        g_oba.step_cnt = 0U;
+    }
+    if ((mask & (1UL << ADV_COMBO)) != 0UL) {
+        g_oba.combo_term_ms = ADV_COMBO_TERM_MS;
+    }
+    keyadv_cfg_end();
+
+    for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
+        for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
+            for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+                rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+                uint8_t co;
+                uint8_t new_co;
+
+                if (pkc->ty != KCT_ADV) {
+                    continue;
+                }
+                co = (uint8_t)pkc->adv.co;
+                new_co = (co < old_cnt) ? map[co] : 0xFFU;
+                if (((pkc->adv.sy < ADV_MAX) &&
+                     ((mask & (1UL << pkc->adv.sy)) != 0UL)) ||
+                    (new_co == 0xFFU)) {
+                    pkc->code = 0U;
+                    map_changed = true;
+                }
+                else if (new_co != co) {
+                    pkc->adv.co = new_co;
+                    map_changed = true;
+                }
+            }
+        }
+    }
+
+    if (map_changed) {
+        map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
+    }
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    if ((state == rotsta_success) && (map_state != rotsta_success)) {
+        state = map_state;
+    }
+
+    keyadv_reset_request();
+    keyadv_reload();
+    return state;
+}
+
+/* 全部高级键恢复出厂：清 g_oba、清所有 ADV 键位映射并落盘。 */
+static rotsta_t _adv_factory_reset(void)
+{
+    rotsta_t state;
+    rotsta_t map_state = rotsta_success;
+    bool map_changed = false;
+
+    keyadv_cfg_begin();
+    keyadv_oba_load_defaults();
+    keyadv_cfg_end();
+
+    for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
+        for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
+            for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+                rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+
+                if (pkc->ty == KCT_ADV) {
+                    pkc->code = 0U;
+                    map_changed = true;
+                }
+            }
+        }
+    }
+    if (map_changed) {
+        map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
+    }
+
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    if ((state == rotsta_success) && (map_state != rotsta_success)) {
+        state = map_state;
+    }
+    keyadv_reset_request();
+    keyadv_reload();
+    return state;
+}
+
 /* 0x07/03：读取宏步骤；按帧大小分片。 */
 static void _handle_adv_step_get(const rotcc_msg_t *msg)
 {
@@ -866,7 +1027,7 @@ static void _handle_adv_commit(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
-/* 0x07/06：恢复默认参数并请求 adv panic。 */
+/* 0x07/06：全部高级键恢复默认。按类型恢复走系统 0x00/0x04 的 adv 位。 */
 static void _handle_adv_reset(const rotcc_msg_t *msg)
 {
     rotsta_t state;
@@ -876,13 +1037,7 @@ static void _handle_adv_reset(const rotcc_msg_t *msg)
         return;
     }
 
-    keyadv_cfg_begin();
-    keyadv_oba_load_defaults();
-    keyadv_cfg_end();
-
-    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
-    keyadv_reset_request();
-    keyadv_reload();
+    state = _adv_factory_reset();
     _reply_status(msg, state);
 }
 
