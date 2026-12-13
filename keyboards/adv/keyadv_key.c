@@ -25,6 +25,12 @@ static void _key_cancel_old(uint8_t ki)
         case ADV_MT:
             adv_mt_cancel_key(ki);
             break;
+        case ADV_SOCD:
+            adv_socd_cancel_key(ki);
+            break;
+        case ADV_RS:
+            adv_rs_cancel_key(ki);
+            break;
         default:
             break;
     }

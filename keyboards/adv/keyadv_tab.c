@@ -127,11 +127,79 @@ static bool _def_valid(const kadv_def_t *p_def)
             return _kbd_code_valid(p_def->u.tgl.code.code) &&
                    ((term == 0U) || ((term >= 10U) && (term <= 1000U)));
 
+        case ADV_SOCD:
+            return (p_def->u.socd.n == 2U) &&
+                   (p_def->u.socd.keys[0] != p_def->u.socd.keys[1]) &&
+                   (p_def->u.socd.keys[0] < KBD_KEY_MAX) &&
+                   (p_def->u.socd.keys[1] < KBD_KEY_MAX) &&
+                   (p_def->u.socd.md < ADV_SOCD_MD_MAX);
+
+        case ADV_RS:
+            return (p_def->u.rs.n == 2U) &&
+                   (p_def->u.rs.keys[0] != p_def->u.rs.keys[1]) &&
+                   (p_def->u.rs.keys[0] < KBD_KEY_MAX) &&
+                   (p_def->u.rs.keys[1] < KBD_KEY_MAX) &&
+                   (p_def->u.rs.md < ADV_RS_MD_MAX);
+
         default:
-            /* SOCD/RS/DKS are not implemented in this phase; allow the slot
-             * to exist as long as the feature mask does not enable it. */
+            /* DKS is not implemented in this phase; allow the slot to exist
+             * as long as the feature mask does not enable it. */
             return p_def->ty < ADV_MAX;
     }
+}
+
+/*
+ * SOCD/RS 的物理键不能重复出现在多条规则里，也不能被 combo 占用：
+ * core 对一个物理键只会投递一条 withheld 事件，重叠规则无法同时生效。
+ * combo 之间允许共享键（由 combo 的优先级逻辑处理），因此只检查 pair 规则。
+ */
+static bool _pair_keys_unique(void)
+{
+    uint8_t used[KBD_KEY_MAX] = {0};
+    uint32_t mask = g_oba.feature_mask;
+
+    for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
+        const kadv_def_t *p_def = &g_oba.def[i];
+        const uint8_t *keys;
+        bool pair;
+
+        pair = ((p_def->ty == ADV_SOCD) && ((mask & (1UL << ADV_SOCD)) != 0UL)) ||
+               ((p_def->ty == ADV_RS) && ((mask & (1UL << ADV_RS)) != 0UL));
+        if (!pair) {
+            continue;
+        }
+        keys = (p_def->ty == ADV_SOCD) ? p_def->u.socd.keys : p_def->u.rs.keys;
+        for (uint8_t k = 0U; k < 2U; k++) {
+            uint8_t ki = keys[k];
+
+            if ((ki >= KBD_KEY_MAX) || (used[ki] != 0U)) {
+                return false;
+            }
+            used[ki] = 1U;
+        }
+    }
+
+    if ((mask & (1UL << ADV_COMBO)) != 0UL) {
+        for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
+            const kadv_def_t *p_def = &g_oba.def[i];
+            uint8_t n;
+
+            if (p_def->ty != ADV_COMBO) {
+                continue;
+            }
+            n = p_def->u.combo.n;
+            if (n > ADV_COMBO_KEY_MAX) {
+                n = ADV_COMBO_KEY_MAX;
+            }
+            for (uint8_t k = 0U; k < n; k++) {
+                if (used[p_def->u.combo.keys[k]] != 0U) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
 }
 
 /* 整表校验：版本、数量、feature mask、term、定义、步骤池。 */
@@ -176,6 +244,11 @@ bool keyadv_oba_valid(void)
         if (p_step->delay_ms > 60000U) {
             return false;
         }
+    }
+
+    if (!_pair_keys_unique()) {
+        printf(TAG "socd/rs keys overlap\r\n");
+        return false;
     }
 
     return true;
@@ -255,8 +328,8 @@ bool keyadv_step_read(uint16_t idx, kadv_step_t *out)
     return false;
 }
 
-/* 重建 combo 物理键 ownership map 和 cfg_active/need_ctx 标志；
- * 双缓冲发布，core 读取时不需要锁。 */
+/* 重建被 core 抑制的物理键 ownership map 和 cfg_active/need_ctx 标志；
+ * 值存 ADV_* + 1，0 表示不抑制。双缓冲发布，core 读取时不需要锁。 */
 void keyadv_owns_build(void)
 {
     tab_ctx_t *p_ctx = &tab_ctx;
@@ -311,7 +384,37 @@ void keyadv_owns_build(void)
                 uint8_t ki = def.u.combo.keys[k];
 
                 if (ki < KBD_KEY_MAX) {
-                    p_ctx->owns[next][ki] = 1U;
+                    p_ctx->owns[next][ki] = (uint8_t)(ADV_COMBO + 1U);
+                }
+            }
+        }
+    }
+
+    if ((mask & (1UL << ADV_SOCD)) != 0UL) {
+        for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
+            if (!keyadv_def_read(i, &def) || (def.ty != ADV_SOCD) || (def.u.socd.n != 2U)) {
+                continue;
+            }
+            for (uint8_t k = 0U; k < 2U; k++) {
+                uint8_t ki = def.u.socd.keys[k];
+
+                if ((ki < KBD_KEY_MAX) && (p_ctx->owns[next][ki] == 0U)) {
+                    p_ctx->owns[next][ki] = (uint8_t)(ADV_SOCD + 1U);
+                }
+            }
+        }
+    }
+
+    if ((mask & (1UL << ADV_RS)) != 0UL) {
+        for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
+            if (!keyadv_def_read(i, &def) || (def.ty != ADV_RS) || (def.u.rs.n != 2U)) {
+                continue;
+            }
+            for (uint8_t k = 0U; k < 2U; k++) {
+                uint8_t ki = def.u.rs.keys[k];
+
+                if ((ki < KBD_KEY_MAX) && (p_ctx->owns[next][ki] == 0U)) {
+                    p_ctx->owns[next][ki] = (uint8_t)(ADV_RS + 1U);
                 }
             }
         }
@@ -344,7 +447,7 @@ bool keyadv_need_ctx(void)
     return rotaomc_read(tab_ctx.cfg_need_ctx) != 0U;
 }
 
-/* ki 是否被 combo 定义占用；core 据此 withhold 普通键输出。 */
+/* ki 是否被 SOCD/RS/combo 规则占用；core 据此 withhold 普通键输出。 */
 bool keyadv_key_owns(uint8_t ki)
 {
     const uint8_t *p_map;
@@ -354,6 +457,21 @@ bool keyadv_key_owns(uint8_t ki)
     }
     p_map = rotaomc_read(tab_ctx.owns_pub);
     return (p_map != NULL) && (p_map[ki] != 0U);
+}
+
+/* 返回 ki 归属的 ADV_*；0xFF 表示当前不被任何规则占用。 */
+uint8_t keyadv_key_owner(uint8_t ki)
+{
+    const uint8_t *p_map;
+
+    if (ki >= KBD_KEY_MAX) {
+        return 0xFFU;
+    }
+    p_map = rotaomc_read(tab_ctx.owns_pub);
+    if ((p_map == NULL) || (p_map[ki] == 0U)) {
+        return 0xFFU;
+    }
+    return (uint8_t)(p_map[ki] - 1U);
 }
 
 /* seqlock 写开始：gen 变为奇数。 */

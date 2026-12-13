@@ -542,7 +542,6 @@ const KC_PICKER = [
       ['高级功能', 'ADV', [
         ['COMBO 组合键', 0x00], ['SHORTCUT 快捷键', 0x01], ['REPLACE 替换', 0x02],
         ['MACRO 宏', 0x03], ['MT 长按点按', 0x04], ['TGL 切换', 0x05],
-        ['SOCD 方向净化', 0x06], ['RS 快速切换', 0x07], ['DKS 动态按键', 0x08],
       ]],
     ],
   },

@@ -55,7 +55,7 @@ volatile uint8_t g_adv_epoch;
 static TaskHandle_t thread_handle_adv = NULL;
 static adv_ctx_t adv_ctx;
 
-static void _ctx_hint(const rotkc_t *pkc, uint8_t flags);
+static void _ctx_hint(uint8_t ki, const rotkc_t *pkc, uint8_t flags);
 
 /* 唤醒 adv 线程；线程只处理队列/定时器，不直接输出。 */
 static void _notify_adv(void)
@@ -154,7 +154,7 @@ bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
          * but core must not keep faulting on every press. */
         return true;
     }
-    _ctx_hint(pkc, flags);
+    _ctx_hint(ki, pkc, flags);
     if ((flags == 0U) &&
         (!keyadv_cfg_active() || !keyadv_need_ctx() || (rotaomc_read(p_ctx->ctx_need) == 0U))) {
         return true;
@@ -260,13 +260,16 @@ bool adv_act_up(const rotkc_t *pkc, uint16_t src)
 }
 
 /* 在 core 侧提前置 ctx_need：combo participant/MT 按下后，同一轮扫描里的
- * 下一个普通键不能被漏掉。 */
-static void _ctx_hint(const rotkc_t *pkc, uint8_t flags)
+ * 下一个普通键不能被漏掉。SOCD/RS 不需要普通键事件流。 */
+static void _ctx_hint(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
 {
     adv_ctx_t *p_ctx = &adv_ctx;
     if ((flags & ADV_EVT_F_WITHHELD) != 0U) {
-        /* Combo participant: a following normal key must flush it. */
-        rotaomc_write(p_ctx->ctx_need, 1U);
+        /* Combo participant: a following normal key must flush it.
+         * SOCD/RS participants do not need the normal-key stream. */
+        if (keyadv_key_owner(ki) == ADV_COMBO) {
+            rotaomc_write(p_ctx->ctx_need, 1U);
+        }
         return;
     }
     if ((pkc != NULL) && (pkc->ty == KCT_ADV) &&
@@ -296,13 +299,15 @@ static void _adv_reset_all(void)
     adv_macro_reset();
     adv_mt_reset();
     adv_tgl_reset();
+    adv_socd_reset();
+    adv_rs_reset();
     /* feature 的 reset 只清各自全局状态；per-key union 统一在这里清。 */
     adv_key_reset_all();
     memset(adv_ctx.owner, ADV_OWNER_NONE, sizeof(adv_ctx.owner));
     _ctx_refresh();
 }
 
-/* 按下事件分发：ADV 按定义类型走 feature；WITHHELD 归 combo。 */
+/* 按下事件分发：ADV 按定义类型走 feature；WITHHELD 按 ownership 归属分发。 */
 static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
 {
     rotkc_t kc = { .code = evt->code };
@@ -349,13 +354,36 @@ static bool _dispatch_down(const adv_evt_t *evt, uint32_t now)
                     p_ctx->owner[evt->ki] = ADV_TGL;
                 }
                 break;
+            case ADV_SOCD:
+            case ADV_RS:
+                /* 双键规则由物理键 ownership 驱动，不通过 ADV 映射触发。 */
+                break;
             default:
                 break;
         }
     }
     else if ((evt->flags & ADV_EVT_F_WITHHELD) != 0U) {
-        if (adv_combo_on_press(evt->ki, &kc, evt->flags, now)) {
-            p_ctx->owner[evt->ki] = ADV_COMBO;
+        switch (keyadv_key_owner(evt->ki)) {
+            case ADV_SOCD:
+                /* 非参与者按下会让 pending combo 立即结算，后面不再可能凑齐。 */
+                adv_combo_flush(now);
+                if (adv_socd_on_press(evt->ki, &kc, now)) {
+                    p_ctx->owner[evt->ki] = ADV_SOCD;
+                }
+                break;
+            case ADV_RS:
+                adv_combo_flush(now);
+                if (adv_rs_on_press(evt->ki, &kc, now)) {
+                    p_ctx->owner[evt->ki] = ADV_RS;
+                }
+                break;
+            case ADV_COMBO:
+            default:
+                /* 位图过期（配置刚删除规则）时 combo 会按普通键回退输出。 */
+                if (adv_combo_on_press(evt->ki, &kc, evt->flags, now)) {
+                    p_ctx->owner[evt->ki] = ADV_COMBO;
+                }
+                break;
         }
     }
     else {
@@ -388,6 +416,12 @@ static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
         case ADV_TGL:
             adv_tgl_on_release(evt->ki, now);
             break;
+        case ADV_SOCD:
+            adv_socd_on_release(evt->ki, now);
+            break;
+        case ADV_RS:
+            adv_rs_on_release(evt->ki, now);
+            break;
         default:
             break;
     }
@@ -419,12 +453,13 @@ static void _drain_events(uint32_t now)
     rotaomc_write(p_ctx->evt_tail, tail);
 }
 
-/* 运行 combo/macro/MT 定时器；next 返回最早 deadline。 */
+/* 运行 combo/macro/MT/RS 定时器；next 返回最早 deadline。 */
 static void _run_ticks(uint32_t now, uint32_t *next)
 {
     (void)adv_combo_tick(now, next);
     (void)adv_macro_tick(now, next);
     (void)adv_mt_tick(now, next);
+    (void)adv_rs_tick(now, next);
 }
 
 static bool _adv_busy(void)
@@ -432,7 +467,7 @@ static bool _adv_busy(void)
     if (rotaomc_read(adv_ctx.cfg_req) != 0U) {
         return true;
     }
-    return adv_combo_busy() || adv_mt_busy() || adv_macro_busy();
+    return adv_combo_busy() || adv_mt_busy() || adv_macro_busy() || adv_rs_busy();
 }
 
 static void _thread_entry_adv(void *arg)

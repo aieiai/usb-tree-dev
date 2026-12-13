@@ -45,6 +45,8 @@ void keyadv_owns_build(void);
 void keyadv_owns_clear(void);
 bool keyadv_cfg_active(void);
 bool keyadv_need_ctx(void);
+/* 按下时 core 抑制的键归属哪个 ADV_*；0xFF 表示当前没有归属。 */
+uint8_t keyadv_key_owner(uint8_t ki);
 
 static inline uint16_t adv_combo_term_ms(void)
 {
@@ -101,6 +103,20 @@ void adv_mt_reset(void);
 bool adv_tgl_on_press(uint8_t ki, uint8_t idx, uint32_t now);
 void adv_tgl_on_release(uint8_t ki, uint32_t now);
 void adv_tgl_reset(void);
+
+/* ---- SOCD（双键方向净化，按键序判定） ---- */
+bool adv_socd_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now);
+void adv_socd_on_release(uint8_t ki, uint32_t now);
+void adv_socd_cancel_key(uint8_t ki);
+void adv_socd_reset(void);
+
+/* ---- RS（双键深度优先，深度相同时用 md 判定） ---- */
+bool adv_rs_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now);
+void adv_rs_on_release(uint8_t ki, uint32_t now);
+bool adv_rs_tick(uint32_t now, uint32_t *next);
+bool adv_rs_busy(void);
+void adv_rs_cancel_key(uint8_t ki);
+void adv_rs_reset(void);
 
 extern volatile uint8_t g_adv_epoch;
 extern volatile uint32_t g_oba_cfg_gen;

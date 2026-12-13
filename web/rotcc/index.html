@@ -287,7 +287,8 @@
           删除会清空映射到该项的键，并把后面的定义和映射自动前移。
           修改已有高级键的类型后，原来映射到它的按键需要重新映射。
           宏需要先保存步骤。键码填 HID usage 十六进制：0x04=A、0xE1=左Shift、0x29=Esc。
-          物理键索引可在“按键映射”页悬停键帽查看。
+          SOCD/RS 填两个物理键索引即可，不需要在映射页绑定；SOCD 按模式净化方向键，
+          RS 优先输出按下更深的那一个。物理键索引可在“按键映射”页悬停键帽查看。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
@@ -307,8 +308,8 @@
                 <option value="3">MACRO 宏</option>
                 <option value="4">MT 长按点按</option>
                 <option value="5">TGL 切换</option>
-                <option value="6">SOCD（未实现）</option>
-                <option value="7">RS（未实现）</option>
+                <option value="6">SOCD 方向净化</option>
+                <option value="7">RS 快速切换</option>
                 <option value="8">DKS（未实现）</option>
               </select>
             </label>
@@ -338,6 +339,30 @@
             </div>
             <div class="upgrade-row adv-field" data-adv="5">
               <label>切换键码 <input id="advTglCode" type="text" value="0x04" size="12"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="6">
+              <label>物理键1 <input id="advSocdK1" type="number" min="0" max="255" value="0"></label>
+              <label>物理键2 <input id="advSocdK2" type="number" min="0" max="255" value="1"></label>
+              <label>模式
+                <select id="advSocdMd">
+                  <option value="0">后输入优先</option>
+                  <option value="1">按键1优先</option>
+                  <option value="2">按键2优先</option>
+                  <option value="3">中立</option>
+                </select>
+              </label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="7">
+              <label>物理键1 <input id="advRsK1" type="number" min="0" max="255" value="0"></label>
+              <label>物理键2 <input id="advRsK2" type="number" min="0" max="255" value="1"></label>
+              <label>同深度模式
+                <select id="advRsMd">
+                  <option value="0">后输入优先</option>
+                  <option value="1">按键1优先</option>
+                  <option value="2">按键2优先</option>
+                  <option value="3">中立</option>
+                </select>
+              </label>
             </div>
           </div>
           <div id="advState" class="hint">连接设备后读取高级键信息。</div>

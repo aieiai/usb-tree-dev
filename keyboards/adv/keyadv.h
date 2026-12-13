@@ -42,6 +42,14 @@
 #define ADV_MT_F_PERMISSIVE_HOLD  (1U << 0)
 #define ADV_MACRO_F_STOP_ON_RELEASE (1U << 0)
 
+/* ADV_SOCD / ADV_RS 的双键判定模式，顺序与上位机选项一致。 */
+#define ADV_SOCD_MD_LAST    (0U) /* 后输入优先 */
+#define ADV_SOCD_MD_K1      (1U) /* keys[0] 绝对优先 */
+#define ADV_SOCD_MD_K2      (2U) /* keys[1] 绝对优先 */
+#define ADV_SOCD_MD_NEUTRAL (3U) /* 中立：两键同按时都不输出 */
+#define ADV_SOCD_MD_MAX     (4U)
+#define ADV_RS_MD_MAX       ADV_SOCD_MD_MAX
+
 typedef enum {
     ADV_STEP_TAP = 0,
     ADV_STEP_DOWN,
@@ -85,6 +93,18 @@ typedef struct {
         struct {
             rotkc_t code;   /* 切换输出 */
         } tgl;
+        struct {
+            uint8_t n;              /* 固定为 2 */
+            uint8_t keys[2];        /* 两个物理键索引 */
+            uint8_t md;             /* ADV_SOCD_MD_* */
+            uint8_t rsv[3];
+        } socd;
+        struct {
+            uint8_t n;              /* 固定为 2 */
+            uint8_t keys[2];        /* 两个物理键索引 */
+            uint8_t md;             /* 深度相同时的判定模式 ADV_SOCD_MD_* */
+            uint8_t rsv[3];
+        } rs;
     } u;
 } __attribute__((aligned(4))) kadv_def_t;
 
@@ -108,6 +128,11 @@ _Static_assert(sizeof(kadv_step_t) == 8U, "kadv_step_t must be 8 bytes");
 _Static_assert(sizeof(kadv_def_t) == 28U, "kadv_def_t must be 28 bytes");
 _Static_assert((sizeof(oba_t) & 3U) == 0U, "oba_t must be 4-byte aligned");
 _Static_assert(sizeof(oba_t) <= 4096U, "oba_t must fit one flash sector");
+/* 上线格式依赖 union 内偏移：n@4、keys@5、md@7。 */
+_Static_assert(offsetof(kadv_def_t, u.socd.keys) == 5U, "socd wire layout");
+_Static_assert(offsetof(kadv_def_t, u.socd.md) == 7U, "socd wire layout");
+_Static_assert(offsetof(kadv_def_t, u.rs.keys) == 5U, "rs wire layout");
+_Static_assert(offsetof(kadv_def_t, u.rs.md) == 7U, "rs wire layout");
 
 extern oba_t g_oba;
 

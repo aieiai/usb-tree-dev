@@ -10,6 +10,9 @@ const ADV_TYPE_NAMES = [
 
 const ADV_SHORT_NAMES = ['COMBO', 'SHORTCUT', 'REPLACE', 'MACRO', 'MT', 'TGL', 'SOCD', 'RS', 'DKS'];
 
+/* SOCD/RS 双键判定模式，顺序与固件 ADV_SOCD_MD_* 一致。 */
+const ADV_SOCD_MODE_NAMES = ['后输入优先', '按键1优先', '按键2优先', '中立'];
+
 /* 系统复位 0x00/0x04 的高级键类型位：顺序对应 ADV_COMBO..ADV_DKS。
  * MT 使用原有的 bit_adv_mt (0x4)，其余类型从 bit3 开始。 */
 const ADV_RESET_OPTIONS = [0x8, 0x10, 0x20, 0x40, 0x4, 0x80, 0x100, 0x200, 0x400];
@@ -111,6 +114,11 @@ function advDecodeDef(buf) {
     item.hold = readLe32(buf, 8);
   } else if (item.ty === 5) {
     item.code = readLe32(buf, 4);
+  } else if (item.ty === 6 || item.ty === 7) {
+    const n = Math.min(buf[4], 2);
+    item.keys = [];
+    for (let i = 0; i < n; i++) item.keys.push(buf[5 + i]);
+    item.md = buf[7];
   }
   return item;
 }
@@ -129,6 +137,9 @@ function advDefSummary(item) {
       return `${advFormatKc(item.tap || 0)} / ${advFormatKc(item.hold || 0)}`;
     case 5:
       return advFormatKc(item.code || 0);
+    case 6:
+    case 7:
+      return `${(item.keys || []).join('+')} · ${ADV_SOCD_MODE_NAMES[item.md] || item.md}`;
     default:
       return '未实现';
   }
@@ -220,6 +231,12 @@ function advNewDef() {
   document.getElementById('advMtTap').value = '0x04';
   document.getElementById('advMtHold').value = '0xE1';
   document.getElementById('advTglCode').value = '0x04';
+  document.getElementById('advSocdK1').value = '0';
+  document.getElementById('advSocdK2').value = '1';
+  document.getElementById('advSocdMd').value = '0';
+  document.getElementById('advRsK1').value = '0';
+  document.getElementById('advRsK2').value = '1';
+  document.getElementById('advRsMd').value = '0';
   advRenderFields();
   advUpdateSlotLabel();
   $advSlotLabel.textContent = `新建：槽位 ${slot}（未保存）`;
@@ -274,8 +291,8 @@ function advRenderMask(mask) {
 
 function advSerializeDef() {
   const type = advNumber($advType.value, 0, ADV_TYPE_NAMES.length - 1, 0);
-  if (type > 5) {
-    throw new Error('SOCD/RS/DKS 尚未实现，请选择 COMBO/SHORTCUT/REPLACE/MACRO/MT/TGL');
+  if (type > 7) {
+    throw new Error('DKS 尚未实现，请选择 COMBO/SHORTCUT/REPLACE/MACRO/MT/TGL/SOCD/RS');
   }
   const flags = advNumber($advFlags.value, 0, 255, 0);
   const term = advNumber($advTerm.value, 0, 1000, 0);
@@ -311,6 +328,17 @@ function advSerializeDef() {
   } else if (type === 5) {
     const code = advParseKcList(document.getElementById('advTglCode').value, 1, 1)[0];
     writeLe32(buf, 4, advKc(code));
+  } else if (type === 6 || type === 7) {
+    const k1 = advNumber(document.getElementById(type === 6 ? 'advSocdK1' : 'advRsK1').value, 0, 255, 0);
+    const k2 = advNumber(document.getElementById(type === 6 ? 'advSocdK2' : 'advRsK2').value, 0, 255, 1);
+    const md = advNumber(document.getElementById(type === 6 ? 'advSocdMd' : 'advRsMd').value, 0, 3, 0);
+    if (k1 === k2) {
+      throw new Error('两个物理键索引不能相同');
+    }
+    buf[4] = 2;
+    buf[5] = k1;
+    buf[6] = k2;
+    buf[7] = md;
   }
   return buf;
 }
@@ -346,6 +374,10 @@ function advApplyDef(idx, buf) {
     document.getElementById('advMtHold').value = advFormatKc(readLe32(buf, 8));
   } else if (type === 5) {
     document.getElementById('advTglCode').value = advFormatKc(readLe32(buf, 4));
+  } else if (type === 6 || type === 7) {
+    document.getElementById(type === 6 ? 'advSocdK1' : 'advRsK1').value = String(buf[5]);
+    document.getElementById(type === 6 ? 'advSocdK2' : 'advRsK2').value = String(buf[6]);
+    document.getElementById(type === 6 ? 'advSocdMd' : 'advRsMd').value = String(buf[7]);
   }
   advRenderFields();
   advUpdateSlotLabel();
@@ -496,6 +528,10 @@ function renderAdvPicker(wrap) {
   }
 
   for (const item of advDefsCache) {
+    if (item.ty >= 6) {
+      /* SOCD/RS 由定义里的两个物理键直接生效，DKS 尚未实现，均不能作为键码映射。 */
+      continue;
+    }
     const btn = document.createElement('button');
     btn.className = 'pick-key';
     btn.textContent = item.label;

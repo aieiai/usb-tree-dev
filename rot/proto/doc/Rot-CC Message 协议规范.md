@@ -377,6 +377,8 @@ union 布局：
 |MACRO|`u16 off` @4；`u16 n` @6|
 |MT|`rotkc_t tap` @4；`rotkc_t hold` @8|
 |TGL|`rotkc_t code` @4|
+|SOCD|`u8 n` @4（固定 2）；`u8 keys[2]` @5（两个物理键索引）；`u8 md` @7（0 后输入优先 / 1 按键1优先 / 2 按键2优先 / 3 中立）|
+|RS|`u8 n` @4（固定 2）；`u8 keys[2]` @5（两个物理键索引）；`u8 md` @7（深度相同时的判定，取值同 SOCD）|
 
 宏步骤固定 8 byte：`{u16 delay_ms; u8 op; u8 rsv; rotkc_t code}`。
 `op`：0 TAP（按下后自动抬起）、1 DOWN、2 UP；`code` 为 0 表示纯延时。
@@ -385,6 +387,7 @@ union 布局：
 
 - `SET_DEF` / `SET_STEP` 只做边界检查并写入 `g_oba`，不立即做整表语义校验；`COMMIT` 才校验整表（类型、键数、宏偏移、时间范围等）。建议上位机按“SET 宏步骤 → SET 定义 → COMMIT”的顺序写入。
 - `SET_DEF` 会自动把 `feature_mask` 中对应类型的位置 1；`0x07/0x07` 可以显式覆盖 `feature_mask`、combo 窗口和最小保持时间。
+- SOCD/RS 通过定义里的两个物理键直接生效，不需要把键位映射成该高级键；同一个物理键不能出现在多条 SOCD/RS 规则里，也不能同时作为 COMBO 参与键，`COMMIT` 会拒绝这种配置。
 - `SET_DEF` 写 `idx >= def_cnt` 时会自动把 `def_cnt` 扩到 `idx+1`，因此前面不能留空槽。
 - `RESET` 会释放所有高级键输出并恢复默认参数，建议在没有按键时执行。
 - 设备启动时如果 `g_oba` 校验失败，会自动恢复默认值并落盘。

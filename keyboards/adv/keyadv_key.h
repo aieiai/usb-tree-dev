@@ -66,6 +66,17 @@ typedef struct {
     rotkc_t  code;          /* 输出码快照 */
 } adv_tgl_key_t;
 
+/* SOCD/RS：本键在双键规则中的角色。
+ * pair 是规则运行状态池下标；pair=0xFF 表示定义已失效，按普通键透传。
+ * 规则状态不按定义槽位索引，配置重载时已按下的键仍能正确释放。 */
+typedef struct {
+    uint8_t  active;
+    uint8_t  pair;
+    uint8_t  side;          /* 0：keys[0]，1：keys[1]，0xFF：透传 */
+    uint8_t  rsv;
+    uint32_t code;          /* 透传输出码 */
+} adv_pair_key_t;
+
 /* 一个物理键一份；由 adv_key_type 决定当前有效的成员。 */
 typedef union {
     adv_combo_key_t    combo;
@@ -73,6 +84,8 @@ typedef union {
     adv_replace_key_t  replace;
     adv_mt_key_t       mt;
     adv_tgl_key_t      tgl;
+    adv_pair_key_t     socd;
+    adv_pair_key_t     rs;
 } keyadv_sta_t;
 
 extern keyadv_sta_t adv_keys[KBD_KEY_MAX];
