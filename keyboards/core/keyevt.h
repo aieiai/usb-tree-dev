@@ -64,24 +64,23 @@ typedef enum {
 
 // key status
 typedef struct {
-    uint32_t cnt;
+    uint32_t    cnt;
     kevt_act_ty sta;
+    kevt_act_ty act;
     kevt_trg_ty trg;
     kevt_md_ty  md;
     kevt_pos_ty pos;
-    kevt_act_ty act;
-
 
     const void *axis_para;
-    uint16_t act_tk;
-    uint16_t val;  /* value */
-    uint16_t raw;  /* value before filtering */
-    uint16_t valp; /* value pre */
-    int16_t  vald;  /* value delta */
-    int16_t  valdp; /* value delta pre */
-    uint16_t pv;   /* press value */
-    uint16_t rv;   /* release value */
-    float  dst;
+    uint32_t    phc; // press count count
+    uint16_t    val; // value
+    uint16_t    raw; // value before filtering
+    uint16_t    valp; // value pre
+    int16_t     vald; // value delta
+    int16_t     valdp; // value delta pre
+    uint16_t    pv; //press value
+    uint16_t    rv; //release value
+    float       dst;
 } __attribute__((aligned(4))) keyevt_t;
 
 extern keyevt_t g_keyevt[KBD_KEY_MAX];
@@ -131,6 +130,21 @@ void keyevt_reload(void);
  */
 #define _keyevt_trg_detect(p_evt)           ((p_evt)->trg = (EVT_IS_HU((p_evt)->trg) ? (((p_evt)->val <= (p_evt)->pv) ? KEVT_TRG_U2D : KEVT_TRG_U2U) : (((p_evt)->val >= (p_evt)->rv) ? KEVT_TRG_D2U : KEVT_TRG_D2D)))
 
+
+/**
+ * @brief:  Trigger state transition
+ * @param:  The index of the key.
+ * @return: The trigger event of the key (kevt_trg_ty).
+ *
+ *          Transition the trigger event of the key by comparing the current trigger
+ *          event with the previous trigger event. The trigger event can be one of the
+ *          following:
+ *            - KEVT_TRG_U2U: From up to up.
+ *            - KEVT_TRG_U2D: From up to down.
+ *            - KEVT_TRG_D2D: From down to down.
+ *            - KEVT_TRG_D2U: From down to up.
+ */
+#define _keyevt_trg_trans(p_evt)            ((p_evt)->trg = (EVT_IS_FU((p_evt)->trg) ? KEVT_TRG_U2U : (EVT_IS_FD((p_evt)->trg) ? KEVT_TRG_D2D : (p_evt)->trg)))
 
 #define _keyevt_act_detect(p_evt, p_attr) {                                         \
     switch ((p_evt)->sta) {                                                         \

@@ -36,7 +36,7 @@
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
-#define KEYHID_EN 01
+#define KEYHID_EN 0
 
 
 #define KEYCORE_FRAME_CATCHUP_MAX 4U
@@ -294,31 +294,25 @@ static void core_process(uint32_t frames)
     /* HID 发送关闭时该参数仅用于鼠标补帧 */
     (void)frames;
 
-    /* USB 故障事件变化：清残留鼠标状态和待发报告 */
-    uint32_t usb_gen = hal_kbd_usb_generation();
-    if (usb_gen != p_core->usb_gen) {
-        p_core->usb_gen = usb_gen;
-        _core_adv_dirty(keyadv_panic());
-        _core_ms_state_clear();
-        keyhid_queue_clear();
-        _core_report_enqueue_id(KRPT_ID_MS);
-    }
-
     /* 先应用 adv 动作，再处理本帧物理按键沿，保证因果顺序。 */
     if (keyadv_actions_pending()) {
         _core_adv_dirty(keyadv_apply_actions());
     }
 
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
-        kevt_trg_ty trg = g_keyevt[ki].trg;
+        keyevt_t *p_evt = &g_keyevt[ki];
 
-        if (EVT_IS_FU(trg)) {
+        if (EVT_IS_FU(p_evt->trg)) {
+            p_evt->phc = 0;
             _core_release(ki);
             printf(TAG "FU:%d\r\n", ki);
         }
-        else if (EVT_IS_FD(trg)) {
+        else if (EVT_IS_FD(p_evt->trg)) {
             _core_press(ki, (const rotkc_t *)&_keymap_get_kc(pobm, ki));
             printf(TAG "FD:%d\r\n", ki);
+        }
+        else if (EVT_IS_HD(p_evt->trg)) {
+            p_evt->phc++;
         }
     }
 
@@ -450,15 +444,17 @@ static void _thread_entry_core(void *arg)
             if (p_core->is_mon) {
                 keymonitor_lmt(ki, p_evt->val, p_evt->valp);
             }
+
             _keymag_pt2du_lmt(p_evt, p_mag, p_axis);
             _keyevt_md_detect(p_evt);
             _keyevt_pos_detect(p_evt, p_axis);
+            
             _keyevt_trg_detect(p_evt);
-            _keyevt_act_detect(p_evt, p_attr);
-
             //if (keyrt_is_en(ki)) {
             //    keyrt_process(ki);
             //}
+            _keyevt_act_detect(p_evt, p_attr);
+            
         }
 
         if (__builtin_expect(_keycal_busy(), 0)) {
@@ -474,6 +470,16 @@ static void _thread_entry_core(void *arg)
         }
 
         p_core->cal_susp = 0;
+
+        /* USB 故障事件变化：清残留鼠标状态和待发报告 */
+        uint32_t usb_gen = hal_kbd_usb_generation();
+        if (usb_gen != p_core->usb_gen) {
+            p_core->usb_gen = usb_gen;
+            _core_adv_dirty(keyadv_panic());
+            _core_ms_state_clear();
+            keyhid_queue_clear();
+            _core_report_enqueue_id(KRPT_ID_MS);
+        }
 
         core_process(frames);
 
