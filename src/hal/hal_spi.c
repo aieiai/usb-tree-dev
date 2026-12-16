@@ -24,6 +24,7 @@
 #define HAL_SPI_TX_GAP_US          (16000UL)
 
 static bool s_inited;
+static bool s_tx_started;
 static uint64_t s_tx_start_cycle;
 static uint64_t s_tx_gap_cycles;
 
@@ -121,6 +122,7 @@ hpm_stat_t hal_spi_init(void)
     }
     s_tx_gap_cycles = (((uint64_t)cpu_clock_hz * HAL_SPI_TX_GAP_US) + 999999ULL) / 1000000ULL;
     s_tx_start_cycle = 0;
+    s_tx_started = false;
 
     s_inited = true;
     return status_success;
@@ -138,9 +140,10 @@ hpm_stat_t hal_spi_write(const uint8_t *data, uint32_t size)
         return status_invalid_argument;
     }
 
-    /* 在发送开头检查与上一帧起始时刻的间隔，帧间低电平即 WS2812 复位时间 */
+    /* 在发送开头检查与上一帧起始时刻的间隔，帧间低电平即 WS2812 复位时间。
+     * 第一帧还没有发送过，不受间隔限制（否则开机 16ms 内的首帧会被直接丢弃）。 */
     now_cycle = hpm_csr_get_core_mcycle();
-    if ((now_cycle - s_tx_start_cycle) < s_tx_gap_cycles) {
+    if (s_tx_started && ((now_cycle - s_tx_start_cycle) < s_tx_gap_cycles)) {
         return status_spi_master_busy;
     }
 
@@ -194,6 +197,7 @@ hpm_stat_t hal_spi_write(const uint8_t *data, uint32_t size)
     }
 
     s_tx_start_cycle = now_cycle;
+    s_tx_started = true;
 
 #if HAL_SPI_TX_IRQ_ENABLE
     spi_enable_interrupt(HAL_SPI_BASE, spi_end_int);

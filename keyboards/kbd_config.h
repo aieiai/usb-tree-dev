@@ -19,6 +19,11 @@
 #define KBD_KEY_MAX (42)
 #endif
 
+// The maximum number of rgb lights
+#ifndef KBD_RGB_MAX
+#define KBD_RGB_MAX (42)
+#endif
+
 // Macros to check if a system index is valid.
 #define KBD_CK_KS(ks) ((ks) < KBD_SYS_MAX)
 // Macros to check if a key index is valid.

@@ -5,6 +5,10 @@
  */
 #include "rgb.h"
 #include "db.h"
+#include "board.h"
+#include "drv_ws2812.h"
+#include "rgb_effect.h"
+#include "hal_gpio.h"
 
 #define TAG "rgb: "
 
@@ -53,5 +57,17 @@ rotsta_t obr_db_register(void)
 
 rotsta_t rgb_init(void)
 {
-    return rotsta_success;
+    hpm_stat_t stat;
+
+    stat = drv_ws2812_init();
+    if (stat != status_success) {
+        printf(TAG "ws2812 init failed: 0x%08x\r\n", (unsigned)stat);
+        return rotsta_fail;
+    }
+
+    hal_gpio_rgb_power_en(true);
+    /* 灯珠上电后需要一小段复位时间才能接收第一帧数据 */
+    board_delay_ms(2);
+
+    return rgb_effect_init();
 }

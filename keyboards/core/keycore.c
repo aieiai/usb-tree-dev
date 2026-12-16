@@ -17,6 +17,7 @@
 #include "keyhid.h"
 #include "keygamepad.h"
 #include "keyosd.h"
+#include "rgb_effect.h"
 
 
 #include "FreeRTOS.h"
@@ -155,6 +156,7 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
 {
     keycore_t *p_core = &g_keycore;
 
+    rgb_effect_key_event(ki, true);
     keysnap_give(ki, 0U);
 
     switch (pkc->ty) {
@@ -229,6 +231,7 @@ static inline void _core_release(uint8_t ki)
     keycore_t *p_core = &g_keycore;
     rotkc_t *pkc = &(rotkc_t){ .code = keysnap_take(ki) };
 
+    rgb_effect_key_event(ki, false);
     if (pkc->code == 0U) {
         return;
     }

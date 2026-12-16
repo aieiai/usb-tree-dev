@@ -2,6 +2,7 @@
 
 #include "drv_ws2812.h"
 #include "hal_spi.h"
+#include "kbd_config.h"
 
 /*
  * SPI 6MHz 时一个 SPI 字节对应一个 WS2812 bit（约 1.333us）：
@@ -14,7 +15,7 @@
 #define WS2812_BITS_PER_COLOR    (8U)
 #define WS2812_SPI_BYTES_PER_LED (WS2812_BITS_PER_COLOR * 3U)
 
-#define WS2812_DATA_BYTES        (WS2812_LED_MAX * WS2812_SPI_BYTES_PER_LED)
+#define WS2812_DATA_BYTES        (KBD_RGB_MAX * WS2812_SPI_BYTES_PER_LED)
 
 // ATTR_PLACE_AT_NONCACHEABLE_WITH_ALIGNMENT(4)
 ATTR_PLACE_AT_NONCACHEABLE_BSS_WITH_ALIGNMENT(4)
@@ -28,7 +29,7 @@ hpm_stat_t drv_ws2812_init(void)
 
 void drv_ws2812_set_pixel(uint16_t li, uint8_t r, uint8_t g, uint8_t b)
 {
-    if (li >= WS2812_LED_MAX) {
+    if (li >= KBD_RGB_MAX) {
         return;
     }
 
@@ -45,7 +46,7 @@ void drv_ws2812_set_all(uint8_t r, uint8_t g, uint8_t b)
 {
     uint16_t i;
 
-    for (i = 0; i < WS2812_LED_MAX; i++) {
+    for (i = 0; i < KBD_RGB_MAX; i++) {
         drv_ws2812_set_pixel(i, r, g, b);
     }
 }

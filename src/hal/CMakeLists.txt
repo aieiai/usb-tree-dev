@@ -22,5 +22,6 @@ sdk_app_src(
     hal_flash.c
     hal_chip.c
     hal_spi.c
+    hal_gpio.c
     
 )

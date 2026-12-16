@@ -8,4 +8,4 @@ if(NOT KBD_MAP IN_LIST KBD_MAPS)
 endif()
 
 sdk_inc(${KBD_MAP})
-sdk_app_src(${KBD_MAP}/map.c)
+sdk_app_src(${KBD_MAP}/map.c ${KBD_MAP}/rgb_map.c)

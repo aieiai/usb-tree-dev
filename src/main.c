@@ -14,12 +14,15 @@
 #include "rotcc_proto.h"
 #include "rotdt.h"
 #include "hal_usb.h"
+#include "hal_gpio.h"
 
 #define TAG "main: "
 
 static void app_init(void)
 {
     rotsta_t result = rotsta_success;
+
+    hal_gpio_init();
 
     result = db_init();
     if (result != rotsta_success) {

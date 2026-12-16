@@ -5,7 +5,7 @@
 #define KBD_SYS_MAX (3)
 #define KBD_MAP_MAX (4)
 #define KBD_KEY_MAX (80)
-
+#define KBD_RGB_MAX (80)
 
 #define KBD_DT (125)
 #define KBD_DT_MSHIFT (3)
