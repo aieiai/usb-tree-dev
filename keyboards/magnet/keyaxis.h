@@ -1,5 +1,5 @@
-#ifndef AXIS_CONFIG_H
-#define AXIS_CONFIG_H
+#ifndef KEYAXIS_H
+#define KEYAXIS_H
 
 #include "keymagnet.h"
 
@@ -44,4 +44,4 @@ extern const kaxis_ty g_kbd_axis_support[];
 extern const kaxis_udef_ty g_kbd_axis_udef_support[];
 extern const keyaxis_para_t g_keyaxis_para[KAXIS_MAX];
 
-#endif  /* AXIS_CONFIG_H */
+#endif  /* KEYAXIS_H */

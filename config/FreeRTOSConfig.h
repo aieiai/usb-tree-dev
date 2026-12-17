@@ -41,7 +41,7 @@
 #define configUSE_PREEMPTION                    1
 #define configCPU_CLOCK_HZ                      ((uint32_t) 24000000)
 #define configTICK_RATE_HZ                      ((TickType_t) 1000)
-#define configMAX_PRIORITIES                    (8)
+#define configMAX_PRIORITIES                    (16)
 #define configMINIMAL_STACK_SIZE                (128)
 #define configMAX_TASK_NAME_LEN                 16
 /* hal_dt / keyhid / keygamepad 需要两个独立通知索引：0=事件，1=IN 传输完成； 

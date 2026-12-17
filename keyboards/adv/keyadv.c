@@ -587,8 +587,7 @@ rotsta_t keyadv_init(void)
     _ctx_refresh();
 
     if (NULL == thread_handle_adv) {
-        if (pdPASS != xTaskCreate(_thread_entry_adv, "thread_adv", THREAD_STACK_ADV, NULL,
-                                  THREAD_PRIORITY_ADV, &thread_handle_adv)) {
+        if (pdPASS != xTaskCreate(_thread_entry_adv, "thread_adv", THREAD_STACK_ADV, NULL, THREAD_PRIORITY_ADV, &thread_handle_adv)) {
             thread_handle_adv = NULL;
             keyadv_owns_clear();
             printf(TAG "thread create failed\r\n");

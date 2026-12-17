@@ -1,20 +1,21 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#include <stdio.h>
-
 #include "board.h"
+
+#include "hal_usb.h"
+#include "hal_gpio.h"
+
+#include "rotcc.h"
+#include "rotdt.h"
 
 #include "db.h"
 #include "keycalib.h"
 #include "keygamepad.h"
 #include "keycore.h"
+#include "keyfn.h"
+
 #include "rgb.h"
-#include "rotcc.h"
-#include "rotcc_proto.h"
-#include "rotdt.h"
-#include "hal_usb.h"
-#include "hal_gpio.h"
 
 #define TAG "main: "
 
@@ -44,14 +45,15 @@ static void app_init(void)
         printf(TAG "keygamepad init failed: 0x%08x\r\n", (unsigned)result);
     }
 
+    result = keyfn_init();
+    if (result != rotsta_success) {
+        printf(TAG "keyfn init failed: 0x%08x\r\n", (unsigned)result);
+        return;
+    }
+
     result = keycore_init();
     if (result != rotsta_success) {
         printf(TAG "keycore init failed: 0x%08x, using defaults\r\n", (unsigned)result);
-    }
-
-    result = rgb_init();
-    if (result != rotsta_success) {
-        printf(TAG "rgb init failed: 0x%08x\r\n", (unsigned)result);
     }
 
     result = rotcc_init();
@@ -59,9 +61,9 @@ static void app_init(void)
         printf(TAG "rotcc init failed: 0x%08x\r\n", (unsigned)result);
     }
 
-    result = rotcc_proto_init();
+    result = rgb_init();
     if (result != rotsta_success) {
-        printf(TAG "rotcc proto init failed: 0x%08x\r\n", (unsigned)result);
+        printf(TAG "rgb init failed: 0x%08x\r\n", (unsigned)result);
     }
 
     hal_usb_init();
