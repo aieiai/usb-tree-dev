@@ -55,10 +55,11 @@ const KEY_ROWS_80 = [
    ['Left', 77, 1], ['Down', 78, 1], ['Right', 79, 1]],
 ];
 
+/* firstRowGap：第一行与第二行之间的额外垂直间隙（U），默认 0。 */
 const KEYBOARD_LAYOUTS = {
   42: { name: '40%', units: 12, rows: KEY_ROWS_40 },
   68: { name: '68%', units: 16, rows: KEY_ROWS_68 },
-  80: { name: '80%', units: 16, rows: KEY_ROWS_80 },
+  80: { name: '80%', units: 16, rows: KEY_ROWS_80, firstRowGap: 0.25 },
 };
 
 let activeKeyboardLayout = null;
@@ -664,11 +665,14 @@ function renderKeyboard() {
   const layout = activeKeyboardLayout;
   $keyboard.style.gridTemplateColumns =
     `repeat(${layout.units * 4}, calc(var(--u) / 4))`;
-  $keyboard.style.gridTemplateRows =
-    `repeat(${layout.rows.length}, var(--u))`;
+  const rowGap = (layout.rows.length > 1) ? (layout.firstRowGap || 0) : 0;
+  $keyboard.style.gridTemplateRows = (rowGap > 0)
+    ? `var(--u) calc(var(--u) * ${rowGap}) repeat(${layout.rows.length - 1}, var(--u))`
+    : `repeat(${layout.rows.length}, var(--u))`;
 
   for (let rowIndex = 0; rowIndex < layout.rows.length; rowIndex++) {
     let column = 0;
+    const gridRow = rowIndex + 1 + ((rowIndex > 0 && rowGap > 0) ? 1 : 0);
     for (const [label, index, width] of layout.rows[rowIndex]) {
       const span = Math.round(width * 4);
       if (index === null) {
@@ -681,7 +685,7 @@ function renderKeyboard() {
       keyEl.dataset.index = String(index);
       keyEl.dataset.label = label;
       keyEl.setAttribute('aria-label', label);
-      keyEl.style.gridRow = String(rowIndex + 1);
+      keyEl.style.gridRow = String(gridRow);
       keyEl.style.gridColumn = `${1 + column} / span ${span}`;
 
       const valueEl = document.createElement('span');
@@ -710,8 +714,9 @@ function fitKeyboardSize() {
 
   const layout = activeKeyboardLayout;
   if (!layout || layout.rows.length === 0 || layout.units === 0) return;
+  const rowUnits = layout.rows.length + (layout.firstRowGap || 0);
   const unit = Math.min(55, Math.max(18,
-    Math.floor(Math.min(width / layout.units, height / layout.rows.length))));
+    Math.floor(Math.min(width / layout.units, height / rowUnits))));
   if (keyboardUnit === unit) return;
   keyboardUnit = unit;
   $keyboard.style.setProperty('--u', `${unit}px`);

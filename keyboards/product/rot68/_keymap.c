@@ -174,13 +174,13 @@ static const uint32_t keymap[KBD_SYS_MAX][KBD_MAP_MAX][KBD_KEY_MAX] = {
     },
 };
 
-static const uint8_t keymap2ki_table[] = {
+static const uint8_t s2i_table[] = {
     22, 24, 28, 25, 29, 27, 15, 16, 19, 17, 21, 18, 23, 39, 56, 62, 67, 64, 59, 60, 35, 255, 61, 4,
     8,  10, 13, 11, 14, 12, 0,  1,  5,  2,  6,  3,  9,  52, 65, 26, 66, 63, 58, 255,20, 255, 7, 255,
     50, 51, 55, 53, 57, 54, 44, 45, 48, 46, 49, 47, 37, 38, 42, 40, 43, 41, 30, 31, 34, 32, 36, 33,  
 };
 
-static const uint8_t keymap2ks_table[KBD_KEY_MAX] = {
+static const uint8_t i2s_table[KBD_KEY_MAX] = {
     30, 31, 33, 35, 23, 32, 34, 46, 24, 36, 25, 27, 29, 26, 28, 6,  7,  9,  11, 8,
     44, 10, 0,  12, 1,  3,  39, 5,  2,  4,  66, 67, 69, 71, 68, 20, 70, 60, 61, 13,
     63, 65, 62, 64, 54, 55, 57, 59, 56, 58, 48, 49, 37, 51, 53, 50, 14, 52, 42, 18,
@@ -195,12 +195,12 @@ const uint32_t *keymap_get_default(uint8_t sys, uint8_t map)
     return keymap[sys][map];
 }
 
-const uint8_t *keymap_conv_ki_list(void)
+const uint8_t *keymap_get_conv_ki_table(void)
 {
-    return keymap2ki_table;
+    return s2i_table;
 }
 
-const uint8_t *keymap_conv_ks_list(void)
+const uint8_t *keymap_get_conv_ks_table(void)
 {
-    return keymap2ks_table;
+    return i2s_table;
 }

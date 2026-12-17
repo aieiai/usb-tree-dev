@@ -50,16 +50,17 @@ const KEY_ROWS_80 = [
    ['Enter', 56, 2.25], ['PgDn', 57, 1]],
   [['Shift', 58, 2.25], ['Z', 59, 1], ['X', 60, 1], ['C', 61, 1], ['V', 62, 1], ['B', 63, 1],
    ['N', 64, 1], ['M', 65, 1], [',', 66, 1], ['.', 67, 1], ['/', 68, 1],
-   ['Shift', 69, 2.75], ['Up', 70, 1]],
+   ['Shift', 69, 1.75], ['Up', 70, 1]],
   [['Ctrl', 71, 1.25], ['Win', 72, 1.25], ['Alt', 73, 1.25], ['Space', 74, 6.25],
    ['Alt', 75, 1.25], ['Fn', 76, 1.25], [null, null, 0.5],
    ['Left', 77, 1], ['Down', 78, 1], ['Right', 79, 1]],
 ];
 
+/* firstRowGap：第一行与第二行之间的额外垂直间隙（U），默认 0。 */
 const KEYBOARD_LAYOUTS = {
   42: { name: '40%', units: 12, rows: KEY_ROWS_40 },
   68: { name: '68%', units: 16, rows: KEY_ROWS_68 },
-  80: { name: '80%', units: 16, rows: KEY_ROWS_80 },
+  80: { name: '80%', units: 16, rows: KEY_ROWS_80, firstRowGap: 0.25 },
 };
 
 let activeKeyboardLayout = null;

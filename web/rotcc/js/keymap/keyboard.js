@@ -36,12 +36,15 @@ function buildKeyboard(container, onKeyClick) {
 
   container.style.gridTemplateColumns =
     `repeat(${layout.units * 4}, calc(var(--u) / 4))`;
-  container.style.gridTemplateRows =
-    `repeat(${layout.rows.length}, var(--u))`;
+  const rowGap = (layout.rows.length > 1) ? (layout.firstRowGap || 0) : 0;
+  container.style.gridTemplateRows = (rowGap > 0)
+    ? `var(--u) calc(var(--u) * ${rowGap}) repeat(${layout.rows.length - 1}, var(--u))`
+    : `repeat(${layout.rows.length}, var(--u))`;
   const keyEls = new Map();
 
   for (let rowIndex = 0; rowIndex < layout.rows.length; rowIndex++) {
     let column = 0;
+    const gridRow = rowIndex + 1 + ((rowIndex > 0 && rowGap > 0) ? 1 : 0);
     for (const [label, index, width] of layout.rows[rowIndex]) {
       const span = Math.round(width * 4);
       if (index === null) {
@@ -54,7 +57,7 @@ function buildKeyboard(container, onKeyClick) {
       keyEl.dataset.index = String(index);
       keyEl.dataset.label = label;
       keyEl.setAttribute('aria-label', label);
-      keyEl.style.gridRow = String(rowIndex + 1);
+      keyEl.style.gridRow = String(gridRow);
       keyEl.style.gridColumn = `${1 + column} / span ${span}`;
 
       const valueEl = document.createElement('span');
@@ -98,8 +101,9 @@ function fitKeyboardSize(container) {
 
   const layout = activeKeyboardLayout;
   if (!layout || layout.rows.length === 0) return;
+  const rowUnits = layout.rows.length + (layout.firstRowGap || 0);
   const unit = Math.min(55, Math.max(20,
-    Math.floor(Math.min(width / layout.units, height / layout.rows.length))));
+    Math.floor(Math.min(width / layout.units, height / rowUnits))));
   if (keyboardUnits.get(container) === unit) return;
   keyboardUnits.set(container, unit);
   container.style.setProperty('--u', `${unit}px`);

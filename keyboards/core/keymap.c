@@ -8,8 +8,6 @@
 obm_t g_obm;
 keymap_t g_keymap = {0};
 
-const uint8_t *keymap_conv_ki_list(void);
-const uint8_t *keymap_conv_ks_list(void);
 
 static void _keymap_load_defaults(void)
 {
@@ -168,11 +166,13 @@ rotsta_t keymap_set_active_sys(uint8_t sys)
 }
 
 
+const uint8_t *keymap_get_conv_ki_table(void);
+const uint8_t *keymap_get_conv_ks_table(void);
 rotsta_t keymap_init(void)
 {
     keymap_t *p_map = &g_keymap;
-    p_map->ki_list = keymap_conv_ki_list();
-    p_map->ks_list = keymap_conv_ks_list();
+    p_map->ki_table = keymap_get_conv_ki_table();
+    p_map->ks_table = keymap_get_conv_ks_table();
 
     return rotsta_success;
 }

@@ -25,22 +25,24 @@
 #define RGB_PULSE_RIPPLE_LIFE   (32U)
 #define RGB_PULSE_SPLASH_LIFE   (16U)
 
-/* 按键物理位置（行内按键按从左到右排列，key map 也是按行顺序编号） */
-#if (KBD_KEY_MAX == 80)
-static const uint8_t s_row_len[] = {14U, 15U, 15U, 14U, 13U, 9U};
-#elif (KBD_KEY_MAX == 68)
-static const uint8_t s_row_len[] = {15U, 15U, 14U, 14U, 10U};
-#elif (KBD_KEY_MAX == 42)
-static const uint8_t s_row_len[] = {12U, 11U, 11U, 8U};
-#else
-static const uint8_t s_row_len[] = {KBD_KEY_MAX};
-#endif
-#define RGB_KEY_ROWS ((uint8_t)(sizeof(s_row_len) / sizeof(s_row_len[0])))
+/* 所有空间量都从 RGB_MAP_SCALE 推导，换坐标刻度只需要改 rgb_map.h 里的宏 */
+#define RGB_SPLASH_RADIUS_U     (4U)
+#define RGB_SPLASH_RADIUS_UNITS (RGB_SPLASH_RADIUS_U * RGB_MAP_SCALE)
+#define RGB_SPLASH_R2           (RGB_SPLASH_RADIUS_UNITS * RGB_SPLASH_RADIUS_UNITS)
+#define RGB_RIPPLE_STEP_UNITS   (RGB_MAP_SCALE / 2U)   /* 每 tick 扩散 0.5u */
+#define RGB_RIPPLE_THICK_U      (5U)
+#define RGB_RIPPLE_THICK_UNITS  ((RGB_RIPPLE_THICK_U * RGB_MAP_SCALE) / 4U) /* 1.25u */
+
+/* 空间渐变：每 1u 对应的色相增量，保持不同刻度下观感一致 */
+#define RGB_HUE_PER_U           (16U)
+
+/* 十字灯效用的行列计时器容量，实际行列数从 _map_table 计算 */
+#define RGB_GRID_MAX            (64U)
 
 typedef struct {
     uint8_t active;
-    uint8_t center_row;
-    uint8_t center_col;
+    int16_t center_x;
+    int16_t center_y;
     uint8_t age;
     uint8_t life;
     rgb_color_t color;
@@ -52,19 +54,18 @@ static volatile uint8_t s_brightness = (uint8_t)RGB_EFFECT_DEFAULT_BRIGHTNESS;
 static volatile uint32_t s_color_packed = 0x00FFFFFFUL; /* r<<16 | g<<8 | b */
 
 static uint32_t s_tick;
-static uint8_t s_key_row[KBD_KEY_MAX];
-static uint8_t s_key_col[KBD_KEY_MAX];
+static uint8_t s_max_row = 1U;
 
 static volatile uint8_t s_key_down[KBD_KEY_MAX];
 static volatile uint32_t s_key_seq[KBD_KEY_MAX];
-static uint32_t s_seen_seq[KBD_KEY_MAX];
+static uint32_t s_seen_seq[RGB_MAP_LED_COUNT];
 
-static uint8_t s_heat[KBD_KEY_MAX];
-static uint8_t s_row_timer[KBD_KEY_MAX];
-static uint8_t s_col_timer[KBD_KEY_MAX];
+static uint8_t s_heat[RGB_MAP_LED_COUNT];
+static uint8_t s_row_timer[RGB_GRID_MAX];
+static uint8_t s_col_timer[RGB_GRID_MAX];
 
-static uint8_t s_star_heat[KBD_RGB_MAX];
-static uint8_t s_star_hue[KBD_RGB_MAX];
+static uint8_t s_star_heat[RGB_MAP_LED_COUNT];
+static uint8_t s_star_hue[RGB_MAP_LED_COUNT];
 static uint32_t s_rand = 0x2545F491UL;
 
 static rgb_pulse_t s_pulses[RGB_PULSE_MAX];
@@ -180,41 +181,42 @@ static rgb_color_t _base_color(void)
     return c;
 }
 
-static bool _calc_key_rc(uint8_t ki, uint8_t *row, uint8_t *col)
+static uint16_t _coord_row(int16_t y)
 {
-    uint16_t remain = ki;
-    uint8_t r;
-
-    for (r = 0U; r < RGB_KEY_ROWS; r++) {
-        if (remain < s_row_len[r]) {
-            *row = r;
-            *col = (uint8_t)remain;
-            return true;
-        }
-        remain = (uint16_t)(remain - s_row_len[r]);
-    }
-    return false;
+    return (y > 0) ? (uint16_t)((uint32_t)y / RGB_MAP_SCALE) : 0U;
 }
 
-static void _build_key_positions(void)
+static uint16_t _coord_col(int16_t x)
 {
-    uint8_t ki;
+    return (x > 0) ? (uint16_t)((uint32_t)x / RGB_MAP_SCALE) : 0U;
+}
 
-    for (ki = 0U; ki < KBD_KEY_MAX; ki++) {
-        uint8_t row = 0U;
-        uint8_t col = 0U;
+/* 把内部坐标换算成色相偏移，保证不同 RGB_MAP_SCALE 下颜色间距不变 */
+static uint32_t _coord_spatial_hue(int16_t x, int16_t y)
+{
+    uint32_t ux = (x > 0) ? (uint32_t)x : 0U;
+    uint32_t uy = (y > 0) ? (uint32_t)y : 0U;
 
-        if (!_calc_key_rc(ki, &row, &col)) {
-            row = (uint8_t)(RGB_KEY_ROWS - 1U);
+    return ((ux + uy) * RGB_HUE_PER_U) / RGB_MAP_SCALE;
+}
+
+static void _build_map_extents(void)
+{
+    uint8_t led;
+    uint16_t max_row = 1U;
+
+    for (led = 0U; led < RGB_MAP_LED_COUNT; led++) {
+        uint16_t row = (uint16_t)(_coord_row(rgbmap_get_table(led)->y) + 1U);
+        if (row > max_row) {
+            max_row = row;
         }
-        s_key_row[ki] = row;
-        s_key_col[ki] = col;
     }
+    s_max_row = (max_row > 255U) ? 255U : (uint8_t)max_row;
 }
 
 static void _reset_effect_state(void)
 {
-    uint8_t ki;
+    uint8_t led;
 
     s_tick = 0U;
     memset(s_heat, 0, sizeof(s_heat));
@@ -224,12 +226,13 @@ static void _reset_effect_state(void)
     memset(s_star_hue, 0, sizeof(s_star_hue));
     memset(s_pulses, 0, sizeof(s_pulses));
 
-    for (ki = 0U; ki < KBD_KEY_MAX; ki++) {
-        s_seen_seq[ki] = rotaomc_read_relaxed(s_key_seq[ki]);
+    for (led = 0U; led < RGB_MAP_LED_COUNT; led++) {
+        uint8_t ki = rgbmap_get_table(led)->ki;
+        s_seen_seq[led] = (ki < KBD_KEY_MAX) ? rotaomc_read_relaxed(s_key_seq[ki]) : 0U;
     }
 }
 
-static void _spawn_pulse(uint8_t ki)
+static void _spawn_pulse(int16_t x, int16_t y)
 {
     uint8_t i;
     int8_t slot = -1;
@@ -253,15 +256,15 @@ static void _spawn_pulse(uint8_t ki)
 
     p = &s_pulses[(uint8_t)slot];
     p->active = 1U;
-    p->center_row = s_key_row[ki];
-    p->center_col = s_key_col[ki];
+    p->center_x = x;
+    p->center_y = y;
     p->age = 0U;
     p->life = (rotaomc_read_relaxed(s_mode) == (uint8_t)RGB_EFFECT_REACTIVE_RIPPLE)
                   ? RGB_PULSE_RIPPLE_LIFE
                   : RGB_PULSE_SPLASH_LIFE;
 
     if (rotaomc_read_relaxed(s_mode) == (uint8_t)RGB_EFFECT_REACTIVE_RIPPLE) {
-        hue = (uint8_t)(((uint32_t)ki * 255U / (uint32_t)KBD_KEY_MAX) + (s_tick * 4U));
+        hue = (uint8_t)(_coord_spatial_hue(x, y) + (s_tick * 4U));
     } else {
         hue = (uint8_t)(_rand32() >> 24);
     }
@@ -271,32 +274,46 @@ static void _spawn_pulse(uint8_t ki)
 static void _scan_keys(void)
 {
     uint8_t mode = rotaomc_read_relaxed(s_mode);
-    uint8_t ki;
+    uint8_t led;
 
-    for (ki = 0U; ki < KBD_KEY_MAX; ki++) {
-        uint32_t seq = rotaomc_read_relaxed(s_key_seq[ki]);
-        bool down = (rotaomc_read_relaxed(s_key_down[ki]) != 0U);
+    for (led = 0U; led < RGB_MAP_LED_COUNT; led++) {
+        const rgb_led_pos_t *pos = rgbmap_get_table(led);
+        uint8_t ki = pos->ki;
+        uint32_t seq;
+        bool down;
 
-        if (seq != s_seen_seq[ki]) {
-            s_seen_seq[ki] = seq;
+        if (ki >= KBD_KEY_MAX) {
+            continue;
+        }
+        seq = rotaomc_read_relaxed(s_key_seq[ki]);
+        down = (rotaomc_read_relaxed(s_key_down[ki]) != 0U);
+
+        if (seq != s_seen_seq[led]) {
+            s_seen_seq[led] = seq;
 
             if ((mode == (uint8_t)RGB_EFFECT_REACTIVE_SIMPLE) ||
                 (mode == (uint8_t)RGB_EFFECT_REACTIVE_CROSS)) {
-                s_heat[ki] = 255U;
+                s_heat[led] = 255U;
             }
             if ((mode == (uint8_t)RGB_EFFECT_REACTIVE_RIPPLE) ||
                 (mode == (uint8_t)RGB_EFFECT_REACTIVE_SPLASH)) {
-                _spawn_pulse(ki);
+                _spawn_pulse(pos->x, pos->y);
             }
             if (mode == (uint8_t)RGB_EFFECT_REACTIVE_CROSS) {
-                s_row_timer[s_key_row[ki]] = 255U;
-                s_col_timer[s_key_col[ki]] = 255U;
+                uint16_t row = _coord_row(pos->y);
+                uint16_t col = _coord_col(pos->x);
+                if (row < RGB_GRID_MAX) {
+                    s_row_timer[row] = 255U;
+                }
+                if (col < RGB_GRID_MAX) {
+                    s_col_timer[col] = 255U;
+                }
             }
         }
 
         if (down && ((mode == (uint8_t)RGB_EFFECT_REACTIVE_SIMPLE) ||
                      (mode == (uint8_t)RGB_EFFECT_REACTIVE_CROSS))) {
-            s_heat[ki] = 255U;
+            s_heat[led] = 255U;
         }
     }
 }
@@ -309,8 +326,9 @@ static void _update_state(void)
     switch (mode) {
         case RGB_EFFECT_REACTIVE_SIMPLE:
         case RGB_EFFECT_REACTIVE_CROSS:
-            for (i = 0U; i < KBD_KEY_MAX; i++) {
-                bool down = (rotaomc_read_relaxed(s_key_down[i]) != 0U);
+            for (i = 0U; i < RGB_MAP_LED_COUNT; i++) {
+                uint8_t ki = rgbmap_get_table(i)->ki;
+                bool down = (ki < KBD_KEY_MAX) && (rotaomc_read_relaxed(s_key_down[ki]) != 0U);
                 if (!down) {
                     if (s_heat[i] > RGB_HEAT_DECAY) {
                         s_heat[i] = (uint8_t)(s_heat[i] - RGB_HEAT_DECAY);
@@ -320,7 +338,7 @@ static void _update_state(void)
                 }
             }
             if (mode == (uint8_t)RGB_EFFECT_REACTIVE_CROSS) {
-                for (i = 0U; i < KBD_KEY_MAX; i++) {
+                for (i = 0U; i < RGB_GRID_MAX; i++) {
                     if (s_row_timer[i] > RGB_CROSS_DECAY) {
                         s_row_timer[i] = (uint8_t)(s_row_timer[i] - RGB_CROSS_DECAY);
                     } else {
@@ -348,7 +366,7 @@ static void _update_state(void)
             break;
 
         case RGB_EFFECT_STARLIGHT:
-            for (i = 0U; i < KBD_RGB_MAX; i++) {
+            for (i = 0U; i < RGB_MAP_LED_COUNT; i++) {
                 if (s_star_heat[i] > RGB_STAR_DECAY) {
                     s_star_heat[i] = (uint8_t)(s_star_heat[i] - RGB_STAR_DECAY);
                 } else {
@@ -357,7 +375,7 @@ static void _update_state(void)
             }
             if ((_rand32() & 3U) == 0U) {
                 uint32_t r = _rand32();
-                uint8_t idx = (uint8_t)(r % KBD_RGB_MAX);
+                uint8_t idx = (uint8_t)(r % RGB_MAP_LED_COUNT);
                 s_star_heat[idx] = (uint8_t)(200U + ((r >> 8) & 0x37U));
                 s_star_hue[idx] = (uint8_t)(r >> 16);
             }
@@ -368,11 +386,11 @@ static void _update_state(void)
     }
 }
 
-static void _overlay_pulses(uint8_t ki, rgb_color_t *out, bool ring)
+static void _overlay_pulses(int16_t px, int16_t py, rgb_color_t *out, bool ring)
 {
     uint8_t i;
-    int32_t col = (int32_t)s_key_col[ki];
-    int32_t row = (int32_t)s_key_row[ki];
+    int32_t x = (int32_t)px;
+    int32_t y = (int32_t)py;
 
     for (i = 0U; i < RGB_PULSE_MAX; i++) {
         const rgb_pulse_t *p = &s_pulses[i];
@@ -383,21 +401,30 @@ static void _overlay_pulses(uint8_t ki, rgb_color_t *out, bool ring)
         if (p->active == 0U) {
             continue;
         }
-        dx = col - (int32_t)p->center_col;
-        dy = row - (int32_t)p->center_row;
+        dx = x - (int32_t)p->center_x;
+        dy = y - (int32_t)p->center_y;
         d2 = (uint32_t)(dx * dx) + (uint32_t)(dy * dy);
 
         if (ring) {
-            uint32_t outer = (uint32_t)p->age * 128U;
-            uint32_t inner = (outer > 320U) ? (outer - 320U) : 0U;
-            uint32_t d2q = d2 << 16;
+            uint32_t outer = (uint32_t)p->age * RGB_RIPPLE_STEP_UNITS;
+            uint32_t inner = (outer > RGB_RIPPLE_THICK_UNITS)
+                                 ? (outer - RGB_RIPPLE_THICK_UNITS)
+                                 : 0U;
 
-            if ((d2q <= (outer * outer)) && (d2q >= (inner * inner))) {
+            if ((d2 <= (outer * outer)) && (d2 >= (inner * inner))) {
                 uint8_t fade = (uint8_t)(255U - ((uint32_t)p->age * 255U / p->life));
                 _color_add(out, &p->color, fade);
             }
-        } else if (d2 < 16U) {
-            uint32_t level = ((16U - d2) * 255U) / 16U;
+        } else if (d2 < RGB_SPLASH_R2) {
+            uint32_t delta = RGB_SPLASH_R2 - d2;
+            uint32_t level;
+
+            /* 大刻度下 delta * 255 可能超过 uint32，按编译期条件切到 64 位 */
+#if (RGB_SPLASH_R2 > (0xFFFFFFFFUL / 255UL))
+            level = (uint32_t)(((uint64_t)delta * 255ULL) / RGB_SPLASH_R2);
+#else
+            level = (delta * 255U) / RGB_SPLASH_R2;
+#endif
             uint32_t fade = 255U - ((uint32_t)p->age * 255U / p->life);
             uint8_t scale = (uint8_t)((level * fade) >> 8);
             _color_add(out, &p->color, scale);
@@ -405,12 +432,12 @@ static void _overlay_pulses(uint8_t ki, rgb_color_t *out, bool ring)
     }
 }
 
-static void _render_key(uint8_t ki, rgb_color_t *out)
+static void _render_led(uint8_t led, rgb_color_t *out)
 {
+    const rgb_led_pos_t *pos = rgbmap_get_table(led);
     uint8_t mode = rotaomc_read_relaxed(s_mode);
-    uint8_t row = s_key_row[ki];
-    uint8_t col = s_key_col[ki];
-    int16_t led = (int16_t)rgb_get_kl_pos(ki);
+    uint16_t row = _coord_row(pos->y);
+    uint16_t col = _coord_col(pos->x);
 
     out->r = 0U;
     out->g = 0U;
@@ -428,36 +455,30 @@ static void _render_key(uint8_t ki, rgb_color_t *out)
         }
 
         case RGB_EFFECT_RAINBOW: {
-            uint8_t hue = (uint8_t)((s_tick * 4U) + ((uint32_t)col * 16U) + ((uint32_t)row * 10U));
+            uint8_t hue = (uint8_t)((s_tick * 4U) + _coord_spatial_hue(pos->x, pos->y));
             _hsv_to_rgb(hue, 255U, 255U, out);
             break;
         }
 
         case RGB_EFFECT_COLOR_WIPE: {
-            uint32_t head = (s_tick * 2U) % ((uint32_t)KBD_RGB_MAX + 12U);
-            if (led >= 0) {
-                int32_t d = (int32_t)head - (int32_t)led;
-                if ((d >= 0) && (d < 12)) {
-                    uint8_t level = (uint8_t)(255U - ((uint32_t)d * 255U / 12U));
-                    uint8_t hue = (uint8_t)((s_tick * 4U) + ((uint32_t)led * 3U));
-                    _hsv_to_rgb(hue, 255U, level, out);
-                }
+            uint32_t head = (s_tick * 2U) % ((uint32_t)RGB_MAP_LED_COUNT + 12U);
+            int32_t d = (int32_t)head - (int32_t)led;
+            if ((d >= 0) && (d < 12)) {
+                uint8_t level = (uint8_t)(255U - ((uint32_t)d * 255U / 12U));
+                uint8_t hue = (uint8_t)((s_tick * 4U) + ((uint32_t)led * 3U));
+                _hsv_to_rgb(hue, 255U, level, out);
             }
             break;
         }
 
         case RGB_EFFECT_KNIGHT_RIDER: {
-            const uint32_t n = (uint32_t)KBD_RGB_MAX;
+            const uint32_t n = (uint32_t)RGB_MAP_LED_COUNT;
             uint32_t span = 2U * (n - 1U);
-            uint32_t q;
+            uint32_t q = s_tick % span;
             int32_t lead;
             int32_t dir;
             int32_t d;
 
-            if (led < 0) {
-                break;
-            }
-            q = s_tick % span;
             if (q < n) {
                 lead = (int32_t)q;
                 dir = 1;
@@ -474,17 +495,15 @@ static void _render_key(uint8_t ki, rgb_color_t *out)
         }
 
         case RGB_EFFECT_STARLIGHT: {
-            if (led >= 0) {
-                uint8_t heat = s_star_heat[(uint16_t)led];
-                if (heat != 0U) {
-                    _hsv_to_rgb(s_star_hue[(uint16_t)led], 128U, heat, out);
-                }
+            uint8_t heat = s_star_heat[led];
+            if (heat != 0U) {
+                _hsv_to_rgb(s_star_hue[led], 128U, heat, out);
             }
             break;
         }
 
         case RGB_EFFECT_DIGITAL_RAIN: {
-            uint32_t head = ((s_tick / 3U) + ((uint32_t)col * 5U)) % ((uint32_t)RGB_KEY_ROWS + 6U);
+            uint32_t head = ((s_tick / 3U) + ((uint32_t)col * 5U)) % ((uint32_t)s_max_row + 6U);
             if (head >= (uint32_t)row) {
                 uint32_t d = head - (uint32_t)row;
                 if (d < 4U) {
@@ -497,7 +516,7 @@ static void _render_key(uint8_t ki, rgb_color_t *out)
         }
 
         case RGB_EFFECT_REACTIVE_SIMPLE: {
-            uint8_t heat = s_heat[ki];
+            uint8_t heat = s_heat[led];
             if (heat != 0U) {
                 *out = _scale_color(_base_color(), heat);
             }
@@ -506,23 +525,23 @@ static void _render_key(uint8_t ki, rgb_color_t *out)
 
         case RGB_EFFECT_REACTIVE_RIPPLE: {
             *out = _scale_color(_base_color(), RGB_AMBIENT_LEVEL);
-            _overlay_pulses(ki, out, true);
+            _overlay_pulses(pos->x, pos->y, out, true);
             break;
         }
 
         case RGB_EFFECT_REACTIVE_SPLASH: {
             *out = _scale_color(_base_color(), RGB_AMBIENT_LEVEL);
-            _overlay_pulses(ki, out, false);
+            _overlay_pulses(pos->x, pos->y, out, false);
             break;
         }
 
         case RGB_EFFECT_REACTIVE_CROSS: {
-            uint8_t level = s_row_timer[row];
-            if (s_col_timer[col] > level) {
+            uint8_t level = (row < RGB_GRID_MAX) ? s_row_timer[row] : 0U;
+            if ((col < RGB_GRID_MAX) && (s_col_timer[col] > level)) {
                 level = s_col_timer[col];
             }
-            if (s_heat[ki] > level) {
-                level = s_heat[ki];
+            if (s_heat[led] > level) {
+                level = s_heat[led];
             }
             if (level != 0U) {
                 *out = _scale_color(_base_color(), level);
@@ -538,17 +557,13 @@ static void _render_key(uint8_t ki, rgb_color_t *out)
 static hpm_stat_t _render_frame(void)
 {
     uint8_t brightness = rotaomc_read_relaxed(s_brightness);
-    uint8_t ki;
+    uint8_t led;
 
-    for (ki = 0U; ki < KBD_KEY_MAX; ki++) {
-        int16_t led = (int16_t)rgb_get_kl_pos(ki);
+    for (led = 0U; led < RGB_MAP_LED_COUNT; led++) {
         rgb_color_t c;
 
-        if ((led < 0) || (led >= (int16_t)KBD_RGB_MAX)) {
-            continue;
-        }
-        _render_key(ki, &c);
-        drv_ws2812_set_pixel((uint16_t)led,
+        _render_led(led, &c);
+        drv_ws2812_set_pixel(led,
                              _scale8(c.r, brightness),
                              _scale8(c.g, brightness),
                              _scale8(c.b, brightness));
@@ -591,7 +606,6 @@ rotsta_t rgb_effect_init(void)
     for (ki = 0U; ki < KBD_KEY_MAX; ki++) {
         rotaomc_write(s_key_down[ki], 0U);
         rotaomc_write(s_key_seq[ki], 0U);
-        s_seen_seq[ki] = 0U;
     }
     rotaomc_write(s_mode, (uint8_t)RGB_EFFECT_DEFAULT_MODE);
     rotaomc_write(s_mode_req, 0U);
@@ -599,7 +613,7 @@ rotsta_t rgb_effect_init(void)
     rotaomc_write(s_color_packed, 0x00FFFFFFUL);
     s_rand = 0x2545F491UL;
 
-    _build_key_positions();
+    _build_map_extents();
     _reset_effect_state();
 
     /* 首帧失败（例如刚上电功率未稳定）不影响启动，灯效线程会继续刷新 */

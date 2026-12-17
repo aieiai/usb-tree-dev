@@ -291,7 +291,6 @@ static inline void _core_ms_state_clear(void)
 
 static void core_process(uint32_t frames)
 {
-    keycore_t *p_core = &g_keycore;
     obm_t *pobm = &g_obm;
 
     /* HID 发送关闭时该参数仅用于鼠标补帧 */
@@ -431,7 +430,7 @@ static void _thread_entry_core(void *arg)
             p_attr = &g_obkp.attr[ki];
             p_axis = p_evt->axis_para;
 
-            p_evt->raw   = cur_v = GET_ADC_VALUE(p_core->frame, p_map->ks_list[ki]);
+            p_evt->raw   = cur_v = GET_ADC_VALUE(p_core->frame, p_map->ks_table[ki]);
             p_evt->valp  = p_evt->val;
             p_evt->valdp = p_evt->vald;
             p_evt->val   = p_core->is_flt ? keyflt_update(ki, cur_v) : cur_v;

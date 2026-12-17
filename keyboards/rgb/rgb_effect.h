@@ -33,7 +33,7 @@ typedef enum {
 
 /* 上电默认灯效，可在编译配置里覆盖 */
 #ifndef RGB_EFFECT_DEFAULT_MODE
-#define RGB_EFFECT_DEFAULT_MODE RGB_EFFECT_RAINBOW
+#define RGB_EFFECT_DEFAULT_MODE RGB_EFFECT_REACTIVE_SPLASH
 #endif
 
 /* 默认亮度：80 颗灯珠全白 255 会接近 5A，默认值兼顾可见性与 USB 供电 */

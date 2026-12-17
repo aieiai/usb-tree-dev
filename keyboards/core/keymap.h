@@ -32,8 +32,8 @@ typedef struct {
 } __attribute__ ((aligned (4))) obm_t;
 
 typedef struct {
-    const uint8_t *ki_list;
-    const uint8_t *ks_list;
+    const uint8_t *ki_table;
+    const uint8_t *ks_table;
 } __attribute__ ((aligned (4))) keymap_t;
 
 extern obm_t g_obm;
@@ -49,7 +49,6 @@ uint8_t keymap_get_active_sys(void);
 rotsta_t keymap_set_active_sys(uint8_t sys);
 
 const uint32_t *keymap_get_default(uint8_t sys, uint8_t map);
-uint8_t keymap_get_ki(uint8_t si);
 
 
 #define _keymap_get_slkc(p_obm, sys, layer, ki) ((p_obm)->keymap[(sys)][(layer)][(ki)])
