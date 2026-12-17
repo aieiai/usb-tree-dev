@@ -62,6 +62,7 @@ typedef struct {
 } rgb_pulse_t;
 
 static volatile uint8_t s_mode = (uint8_t)RGB_EFFECT_DEFAULT_MODE;
+static volatile uint8_t s_mode_want = (uint8_t)RGB_EFFECT_DEFAULT_MODE;
 static volatile uint8_t s_mode_req;
 static volatile uint8_t s_brightness = (uint8_t)RGB_EFFECT_DEFAULT_BRIGHTNESS;
 static volatile uint8_t s_speed = (uint8_t)RGB_EFFECT_DEFAULT_SPEED;
@@ -1510,6 +1511,7 @@ rotsta_t rgb_effect_init(void)
         rotaomc_write(s_key_seq[ki], 0U);
     }
     rotaomc_write(s_mode, (uint8_t)RGB_EFFECT_DEFAULT_MODE);
+    rotaomc_write(s_mode_want, (uint8_t)RGB_EFFECT_DEFAULT_MODE);
     rotaomc_write(s_mode_req, 0U);
     rotaomc_write(s_brightness, (uint8_t)RGB_EFFECT_DEFAULT_BRIGHTNESS);
     rotaomc_write(s_speed, (uint8_t)RGB_EFFECT_DEFAULT_SPEED);
@@ -1538,19 +1540,35 @@ void rgb_effect_set_mode(rgb_effect_id_t mode)
     if ((uint32_t)mode >= (uint32_t)RGB_EFFECT_COUNT) {
         return;
     }
+    rotaomc_write(s_mode_want, (uint8_t)mode);
     rotaomc_write(s_mode_req, (uint8_t)((uint32_t)mode + 1U));
 }
 
 rgb_effect_id_t rgb_effect_get_mode(void)
 {
-    return (rgb_effect_id_t)rotaomc_read_relaxed(s_mode);
+    return (rgb_effect_id_t)rotaomc_read_relaxed(s_mode_want);
+}
+
+void rgb_effect_step_mode(int8_t step)
+{
+    int32_t count = (int32_t)RGB_EFFECT_COUNT;
+    int32_t cur = (int32_t)rotaomc_read_relaxed(s_mode_want);
+    int32_t next = (cur + (int32_t)step) % count;
+
+    if (next < 0) {
+        next += count;
+    }
+    rgb_effect_set_mode((rgb_effect_id_t)next);
 }
 
 void rgb_effect_next_mode(void)
 {
-    uint8_t cur = rotaomc_read_relaxed(s_mode);
+    rgb_effect_step_mode(1);
+}
 
-    rgb_effect_set_mode((rgb_effect_id_t)(((uint32_t)cur + 1U) % (uint32_t)RGB_EFFECT_COUNT));
+void rgb_effect_prev_mode(void)
+{
+    rgb_effect_step_mode(-1);
 }
 
 const char *rgb_effect_name(rgb_effect_id_t mode)

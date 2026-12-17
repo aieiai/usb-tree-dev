@@ -1,3 +1,9 @@
+/**
+ * @file:   rotkc.h
+ * @author: ray
+ * @date:   2023-08-01
+ * @brief:  HID Usage Tables Key code definitions
+ */
 #ifndef KEY_CODE_H
 #define KEY_CODE_H
 
@@ -623,6 +629,22 @@ enum {
 };
 _Static_assert((FN_MAX-1) <= (0x01 << KCS_MRG), "FN_MAX must be 'KCS_MRG' bits!");
 
+// FN_LIGHT action, stored in rotkc.fn.fy; rotkc.fn.co is the parameter
+enum {
+    FNL_MODE_NEXT = 0x00,   // 下一个灯效
+    FNL_MODE_PREV,          // 上一个灯效
+    FNL_MODE_SET,           // co = rgb_effect_id_t
+    FNL_BRI_UP,             // co = step, 0 表示默认步长
+    FNL_BRI_DOWN,           // co = step, 0 表示默认步长
+    FNL_BRI_SET,            // co = brightness 0..255
+    FNL_SPEED_UP,           // co = step, 0 表示默认步长
+    FNL_SPEED_DOWN,         // co = step, 0 表示默认步长
+    FNL_SPEED_SET,          // co = speed 0..255
+    FNL_POWER_TOGGLE,       // 灯效开关
+    FNL_MAX
+};
+_Static_assert((FNL_MAX-1) < (0x01U << KCF_MRG), "FNL_MAX must be 'KCF_MRG' bits!");
+
 // Gamepad mode
 enum {
     GP_CLASSIC = 0x00, // Classic Gamepad
@@ -677,6 +699,7 @@ typedef union {
 _Static_assert(4 == sizeof(rotkc_t), "rotkc_t must be 4 bytes");
 
 
+// Keyboard key generic code
 #define _K(c)           (((uint32_t)(c)  << 24) | ((uint32_t)KCT_KBD << 1))  /* Keyboard */
 #define _S(c)           (((uint32_t)(c)  << 24) | ((uint32_t)KCT_SYS << 1))  /* System */
 #define _C(c)           (((uint32_t)(c)  << 16) | ((uint32_t)KCT_CSM << 1))  /* Consumer */
@@ -684,28 +707,36 @@ _Static_assert(4 == sizeof(rotkc_t), "rotkc_t must be 4 bytes");
 #define _M(sy)          (((uint32_t)(sy) << 6)  | ((uint32_t)KCT_MS  << 1))  /* Mouse */
 #define _G(c)           (((uint32_t)(c)  << 16) | ((uint32_t)KCT_GP  << 1))  /* Gamepad */
 #define _L(t, c)        (((uint32_t)(c)  << 24) | ((uint32_t)(t) << 1) | 1u) /* lock */
-#define ___             (_K(KC_UNDEFINED))                                   /* Keyboard Unvarnished transmission */
 
-#define _FN(c)          (((uint32_t)(c) << 16) | ((uint32_t)FN_KEY   << 6) | ((uint32_t)KCT_FN << 1)) /* fn Key */
-#define _FL(c)          (((uint32_t)(c) << 16) | ((uint32_t)FN_LIGHT << 6) | ((uint32_t)KCT_FN << 1)) /* fn Lights */
-#define _FB(c)          (((uint32_t)(c) << 16) | ((uint32_t)FN_BT    << 6) | ((uint32_t)KCT_FN << 1)) /* fn Bluetooth */
-#define _FR(c)          (((uint32_t)(c) << 16) | ((uint32_t)FN_RADIO << 6) | ((uint32_t)KCT_FN << 1)) /* fn Radio */
-#define _FD(c)          (((uint32_t)(c) << 16) | ((uint32_t)FN_DISP  << 6) | ((uint32_t)KCT_FN << 1)) /* fn Display */
-#define _FS(c)          (((uint32_t)(c) << 16) | ((uint32_t)FN_SHCT  << 6) | ((uint32_t)KCT_FN << 1)) /* fn Shortcut */
-#define _MP(sy, c)      (((uint32_t)(c) << 16) | (_M(sy))) /* Mouse with 16-bit parameter */
+// Extended applications of various key code types
+#define ___             (_K(KC_UNDEFINED))                                   /* Keyboard Unvarnished transmission */
+#define _MP(sy, c)      (((uint32_t)(c) << 16) | (_M(sy)))                   /* Mouse with 16-bit parameter */
+
+// Function customization key code
+#define _FNK(sy, fy, c) ((((uint32_t)(c) & 0xFFFFU) << 16) | (((uint32_t)(fy) & 0x1FU) << 11) | (((uint32_t)(sy) & 0x1FU) << 6) | ((uint32_t)KCT_FN << 1)) /* fn generic */
+#define _FN(c)          _FNK(FN_KEY,   0, c) /* fn Key: c = KC_FN0..KC_FN7 */
+#define _FL(a, c)       _FNK(FN_LIGHT, a, c) /* fn Lights: a = FNL_*, c = parameter */
+#define _FB(c)          _FNK(FN_BT,    0, c) /* fn Bluetooth */
+#define _FR(c)          _FNK(FN_RADIO, 0, c) /* fn Radio */
+#define _FD(c)          _FNK(FN_DISP,  0, c) /* fn Display */
+#define _FS(c)          _FNK(FN_SHCT,  0, c) /* fn Shortcut */
+
+
+// Validate key code
 #define _KC_VALID(pkc)  (((pkc->ty >= KCT_MAX) || \
                         ((pkc->ty == KCT_ADV)  && (pkc->sy >= ADV_MAX)) || \
                         ((pkc->ty == KCT_MS)   && ((pkc->sy >= MS_MAX) || ((pkc->sy == MS_BTN) && ((pkc->co == 0U) || ((pkc->co & ~0xFFU) != 0U))))) || \
                         ((pkc->ty == KCT_GP)   && (pkc->gp.md >= GP_MODE_MAX))  || \
-                        ((pkc->ty == KCT_FN)   && (pkc->sy >= FN_MAX) /*&& (pkc->fy >= 0xff)*/ )) ? false : true)
+                        ((pkc->ty == KCT_FN)   && ((pkc->sy >= FN_MAX) || ((pkc->sy == FN_LIGHT) && (pkc->fy >= FNL_MAX))))) ? false : true)
 
-#define _MOD_BIT(kc)    ((uint8_t)(0x01U << ((kc) - KC_LCTL)))
+// Validate system key code
 #define _SYS_VALID(sc)  ((((sc) >= SC_POWER_DOWN) && ((sc) <= SC_DO_NOT_DISTURB)) ||            \
                          (((sc) >= SC_DOCK) && ((sc) <= SC_ACCESSIBILITY_BINDING)) ||           \
                          (((sc) >= SC_DISPLAY_INVERT) && ((sc) <= SC_DISPLAY_LCD_AUTOSCALE)) || \
                          (((sc) >= SC_DISPLAY_ROTATION_LOCK_BUTTON) && ((sc) <= SC_DISPLAY_ROTATION_LOCK_SLIDER)))
 
 
+#define _MOD_BIT(kc)    ((uint8_t)(0x01U << ((kc) - KC_LCTL)))
 
 
 #ifdef __cplusplus

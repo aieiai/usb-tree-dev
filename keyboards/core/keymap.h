@@ -12,6 +12,7 @@
 
 #define MAGIC_OBKM 0x424D4B5F /* OBKM */
 #define OBKM_VER   0U
+#define KEYMAP_LAYER_NONE (0xFFU)
 
 // on-board mapping
 typedef struct {
@@ -43,8 +44,11 @@ rotsta_t obm_db_register(void);
 rotsta_t keymap_init(void);
 rotsta_t keymap_reset(void);
 rotsta_t keymap_set_kc(uint8_t layer, uint8_t key, uint32_t code);
+/* g_obm.map_cur 是主机设置的基础层；有效层在 Fn 按住期间可被临时覆盖。 */
 uint8_t keymap_get_active_layer(void);
 rotsta_t keymap_set_active_layer(uint8_t layer);
+uint8_t keymap_get_effective_layer(void);
+void keymap_set_layer_override(uint8_t layer);
 uint8_t keymap_get_active_sys(void);
 rotsta_t keymap_set_active_sys(uint8_t sys);
 

@@ -269,8 +269,21 @@ function kcDescribe(code) {
     }
     case 6: {
       const sub = (code >>> 6) & 0x1f;
+      const fy = (code >>> 11) & 0x1f;
       const detail = (code >>> 16) & 0xffff;
-      const fnNames = { 0: 'FN', 1: '灯效', 2: '蓝牙', 3: '2.4G', 4: '显示', 5: '快捷' };
+      if (sub === 1) {
+        const actions = {
+          0: '灯效模式+', 1: '灯效模式-', 2: '灯效模式设为',
+          3: '亮度+', 4: '亮度-', 5: '亮度设为',
+          6: '速度+', 7: '速度-', 8: '速度设为',
+          9: '灯效开关'
+        };
+        const name = actions[fy] || `灯效动作${fy}`;
+        const showDetail = (fy === 2) || (fy === 5) || (fy === 8) ||
+          (((fy === 3) || (fy === 4) || (fy === 6) || (fy === 7)) && (detail !== 0));
+        return showDetail ? `${name}(${detail})` : name;
+      }
+      const fnNames = { 0: 'FN', 2: '蓝牙', 3: '2.4G', 4: '显示', 5: '快捷' };
       if (fnNames[sub] !== undefined) {
         const index = (sub === 0 && detail >= 0xf0) ? detail - 0xf0 : detail;
         return `${fnNames[sub]}${index}`;
@@ -292,7 +305,7 @@ const KC_BUILDERS = {
   GP_CLASSIC: sy => (((sy & 0x1f) << 6) | (5 << 1)) >>> 0,
   GP_XBOX: sy => ((1 << 11) | ((sy & 0x1f) << 6) | (5 << 1)) >>> 0,
   FN_KEY: usage => ((usage << 16) | (0 << 6) | (6 << 1)) >>> 0,
-  FN_LIGHT: usage => ((usage << 16) | (1 << 6) | (6 << 1)) >>> 0,
+  FN_LIGHT: ([action, param = 0]) => ((((param & 0xffff) << 16) | ((action & 0x1f) << 11) | (1 << 6) | (6 << 1)) >>> 0),
   FN_BT: usage => ((usage << 16) | (2 << 6) | (6 << 1)) >>> 0,
   FN_RADIO: usage => ((usage << 16) | (3 << 6) | (6 << 1)) >>> 0,
   FN_DISP: usage => ((usage << 16) | (4 << 6) | (6 << 1)) >>> 0,
@@ -568,7 +581,12 @@ const KC_PICKER = [
         ['FN1', 1], ['FN2', 2], ['FN3', 3], ['FN4', 4], ['FN5', 5], ['FN6', 6],
         ['FN7', 7],
       ]],
-      ['灯效', 'FN_LIGHT', [['灯1', 1], ['灯2', 2], ['灯3', 3]]],
+      ['灯效', 'FN_LIGHT', [
+        ['灯效模式+', [0, 0]], ['灯效模式-', [1, 0]],
+        ['亮度+', [3, 0]], ['亮度-', [4, 0]],
+        ['速度+', [6, 0]], ['速度-', [7, 0]],
+        ['灯效开关', [9, 0]],
+      ]],
       ['无线', 'FN_BT', [['蓝牙1', 1]]],
       ['2.4G', 'FN_RADIO', [['2.4G1', 1]]],
       ['显示', 'FN_DISP', [['显示1', 1]]],

@@ -8,6 +8,9 @@
 obm_t g_obm;
 keymap_t g_keymap = {0};
 
+/* 仅 keycore 线程写；KEYMAP_LAYER_NONE 表示使用 g_obm.map_cur。 */
+static volatile uint8_t s_layer_override = KEYMAP_LAYER_NONE;
+
 
 static void _keymap_load_defaults(void)
 {
@@ -90,6 +93,7 @@ rotsta_t obm_db_register(void)
 rotsta_t keymap_reset(void)
 {
     _keymap_load_defaults();
+    keymap_set_layer_override(KEYMAP_LAYER_NONE);
     return rotsta_success;
 }
 
@@ -100,33 +104,23 @@ rotsta_t keymap_set_kc(uint8_t layer, uint8_t key, uint32_t code)
 
 #if 1
     switch (pkc->ty) {
-        case KCT_KBD:
-            printf(TAG "KBD - co: 0x%02x\r\n", (unsigned)pkc->co);
-            break;
-        case KCT_SYS:
-            printf(TAG "SYS - co: 0x%02x\r\n", (unsigned)pkc->co);
-            break;
-        case KCT_CSM:
-            printf(TAG "CSM - co: 0x%04x\r\n", (unsigned)pkc->co);
-            break;
-        case KCT_ADV:
-            printf(TAG "ADV - sy: %d, co: 0x%02x\r\n", pkc->sy, (unsigned)pkc->co);
-            break;
-        case KCT_MS:
-            printf(TAG "MS - sy: %d, co: 0x%04x\r\n", pkc->sy, (unsigned)pkc->co);
-            break;
-        case KCT_GP:
-            printf(TAG "GP - md: %d, sy: %d, co: 0x%04x\r\n", pkc->gp.md, pkc->sy, (unsigned)pkc->co);
-            break;
-        case KCT_FN:
-            printf(TAG "FN - sy: %d, fy: %d, co: 0x%04x\r\n", pkc->sy, pkc->fy, (unsigned)pkc->co);
-            break;
-        default:
-            printf(TAG "kc Exception: kc:0x%08x\r\n", (unsigned)code);
-            break;
+        case KCT_KBD: printf(TAG "%08x, layer: %d, KBD - lock:%d, co: 0x%02x\r\n",                 code, layer, pkc->lk, pkc->co); break;
+        case KCT_SYS: printf(TAG "%08x, layer: %d, SYS - lock:%d, co: 0x%02x\r\n",                 code, layer, pkc->lk, pkc->co); break;
+        case KCT_CSM: printf(TAG "%08x, layer: %d, CSM - lock:%d, co: 0x%04x\r\n",                 code, layer, pkc->lk, pkc->co); break;
+        case KCT_ADV: printf(TAG "%08x, layer: %d, ADV - lock:%d, sy: %d, co: 0x%02x\r\n",         code, layer, pkc->lk, pkc->sy, pkc->co); break;
+        case KCT_MS:  printf(TAG "%08x, layer: %d, MS  - lock:%d, sy: %d, co: 0x%04x\r\n",         code, layer, pkc->lk, pkc->sy, pkc->co); break;
+        case KCT_GP:  printf(TAG "%08x, layer: %d, GP  - lock:%d, md: %d, sy: %d, co: 0x%04x\r\n", code, layer, pkc->lk, pkc->gp.md, pkc->sy, pkc->co); break;
+        case KCT_FN:  printf(TAG "%08x, layer: %d, FN  - lock:%d, sy: %d, fy: %d, co: 0x%04x\r\n", code, layer, pkc->lk, pkc->sy, pkc->fy, pkc->co); break;
+        default:      printf(TAG "%08x, layer: %d, kc Exception: kc:0x%08x\r\n", code, layer); break;
     }
 #endif
 
+    if (layer >= KBD_MAP_MAX) {
+        return rotsta_invalid_argument;
+    }
+    if (key >= KBD_KEY_MAX) {
+        return rotsta_invalid_argument;
+    }
     if (!_KC_VALID(pkc)) {
         return rotsta_invalid_argument;
     }
@@ -148,6 +142,23 @@ rotsta_t keymap_set_active_layer(uint8_t layer)
     }
     g_obm.map_cur = layer;
     return rotsta_success;
+}
+
+uint8_t keymap_get_effective_layer(void)
+{
+    uint8_t layer = s_layer_override;
+    uint8_t base;
+
+    if (layer < KBD_MAP_MAX) {
+        return layer;
+    }
+    base = keymap_get_active_layer();
+    return (base < KBD_MAP_MAX) ? base : 0U;
+}
+
+void keymap_set_layer_override(uint8_t layer)
+{
+    s_layer_override = (layer < KBD_MAP_MAX) ? layer : KEYMAP_LAYER_NONE;
 }
 
 uint8_t keymap_get_active_sys(void)

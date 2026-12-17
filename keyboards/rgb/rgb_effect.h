@@ -115,6 +115,8 @@ rotsta_t rgb_effect_init(void);
 void rgb_effect_set_mode(rgb_effect_id_t mode);
 rgb_effect_id_t rgb_effect_get_mode(void);
 void rgb_effect_next_mode(void);
+void rgb_effect_prev_mode(void);
+void rgb_effect_step_mode(int8_t step);
 const char *rgb_effect_name(rgb_effect_id_t mode);
 
 /* 灯效分类查询 */

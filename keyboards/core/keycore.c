@@ -2,6 +2,7 @@
 #include "keyrt.h"
 #include "keymap.h"
 #include "keycode.h"
+#include "keyfn.h"
 #include "keyevt.h"
 #include "keyadv.h"
 #include "keyprop.h"
@@ -37,7 +38,7 @@
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
-#define KEYHID_EN 0
+#define KEYHID_EN 01
 
 
 #define KEYCORE_FRAME_CATCHUP_MAX 4U
@@ -219,7 +220,12 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
             (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
-        case KCT_FN:   /* Fn 逻辑由后续独立线程处理 */
+        case KCT_FN:   /* FN_KEY 同步切层，其余 FN 功能交给独立线程 */
+            keysnap_give(ki, pkc->code);
+            keyfn_on_press(ki, pkc);
+            (void)keyadv_post_press(ki, pkc, 0U);
+            break;
+
         default:
             break;
     }
@@ -274,6 +280,10 @@ static inline void _core_release(uint8_t ki)
             keygamepad_release(ki, pkc);
             break;
 
+        case KCT_FN:
+            keyfn_on_release(ki, pkc);
+            break;
+
         default:
             break;
     }
@@ -291,7 +301,7 @@ static inline void _core_ms_state_clear(void)
 
 static void core_process(uint32_t frames)
 {
-    obm_t *pobm = &g_obm;
+    obm_t *p_obm = &g_obm;
 
     /* HID 发送关闭时该参数仅用于鼠标补帧 */
     (void)frames;
@@ -301,6 +311,7 @@ static void core_process(uint32_t frames)
         _core_adv_dirty(keyadv_apply_actions());
     }
 
+    uint8_t cur_layer = keymap_get_effective_layer();
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
         keyevt_t *p_evt = &g_keyevt[ki];
 
@@ -310,7 +321,7 @@ static void core_process(uint32_t frames)
             printf(TAG "FU:%d\r\n", ki);
         }
         else if (EVT_IS_FD(p_evt->trg)) {
-            _core_press(ki, (const rotkc_t *)&_keymap_get_kc(pobm, ki));
+            _core_press(ki, (const rotkc_t *)&_keymap_get_lkc(p_obm, cur_layer, ki));
             printf(TAG "FD:%d\r\n", ki);
         }
         else if (EVT_IS_HD(p_evt->trg)) {
@@ -319,6 +330,7 @@ static void core_process(uint32_t frames)
     }
 
 #if KEYHID_EN
+    keycore_t *p_core = &g_keycore;
     /* 键盘报告先行，保证打字延迟不受鼠标周期上报影响。 */
     if (p_core->dirty_kbd) {
         p_core->dirty_kbd = false;
