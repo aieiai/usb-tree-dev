@@ -342,55 +342,57 @@
 
 # 高级键
 
-参数区 `g_oba`：版本 2，最多 `ADV_DEF_MAX=64` 个定义槽位、`ADV_MACRO_STEP_MAX=256` 个宏步骤。
-键位映射使用 `rotkc.adv.sy`（类型）和 `rotkc.adv.co`（槽位下标），定义内容通过下列命令读写。
+参数区 `g_oba`：格式版本 1，采用按类型独立槽位布局。每类高级键固定 16 个槽位（`ADV_SLOT_MAX=16`），
+`used_mask[ty]` 的 bit(idx) 表示该槽位已启用；键位映射通过 `rotkc.adv.sy`（类型）和 `rotkc.adv.co`（类型内槽位下标）引用。
+类型枚举：0 COMBO / 1 SHORTCUT / 2 REPLACE / 3 MACRO / 4 MT / 5 TGL / 6 SOCD / 7 RS / 8 MPT / 9 END。
 
 |cmd|subcmd|reserve|payload|response|
 |---|---|---|---|---|
-|0x07|0x00|0x0000||16 byte 信息：`{u16 version; u8 def_max; u8 def_cnt; u16 step_max; u16 step_cnt; u32 feature_mask; u16 combo_term_ms; u16 tap_hold_ms}`|
-|0x07|0x01|0x0000|`{u8 idx; u8 rsv[3]}`|32 byte 定义条目（布局见下）|
-|0x07|0x08|0x0000|`{u8 start; u8 count; u8 rsv[2]}`|`count * 32` byte 定义条目（单帧最多 15 条）|
-|0x07|0x09|0x0000|`{u8 idx; u8 rsv[3]}`|删除定义；后续定义前移，键位映射同步更新|
-|0x07|0x06|0x0000||0x00: succeed（恢复全部高级键默认值，破坏性）|
-|0x07|0x02|0x0000|`{u8 idx; u8 rsv[3]; 32 byte 定义条目}`|0x00: succeed|
-|0x07|0x03|0x0000|`{u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤|
-|0x07|0x04|0x0000|`{u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
+|0x07|0x00|0x0000||32 byte 信息（布局见下）|
+|0x07|0x01|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|32 byte 定义条目（未启用槽位返回全 0）|
+|0x07|0x08|0x0000|`{u8 ty; u8 start; u8 count; u8 rsv}`|`count * 32` byte 定义条目|
+|0x07|0x09|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|0x00: succeed（清空槽位并清除映射到该槽位的键位）|
+|0x07|0x02|0x0000|`{u8 ty; u8 idx; u8 rsv[2]; 32 byte 定义条目}`|0x00: succeed（置 used_mask）|
+|0x07|0x03|0x0000|`{u8 slot; u8 rsv; u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤（slot 为宏槽位，每槽最多 16 步）|
+|0x07|0x04|0x0000|`{u8 slot; u8 rsv; u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
 |0x07|0x05|0x0000||0x00: succeed（整表校验 + 落盘）|
-|0x07|0x07|0x0000|`{u32 feature_mask; u16 combo_term_ms; u16 tap_hold_ms}`|0x00: succeed|
+|0x07|0x06|0x0000||0x00: succeed（恢复全部高级键默认值，破坏性）|
+|0x07|0x07|0x0000|`{u16 combo_term_ms; u16 tap_hold_ms}`|0x00: succeed|
 
-定义条目固定 32 byte，前 28 byte 为 `kadv_def_t`，其余填 0（小端）：
+INFO 32 byte：`{u16 version; u8 slot_max; u8 rsv; u16 macro_step_max; u16 rsv2; u16 combo_term_ms; u16 tap_hold_ms; u16 used_mask[10]}`。
+
+定义条目固定 32 byte（小端），不同 ty 复用同一容器：
 
 |偏移|字段|
 |---|---|
-|0|`u8 ty`：0 COMBO / 1 SHORTCUT / 2 REPLACE / 3 MACRO / 4 MT / 5 TGL / 6 SOCD / 7 RS / 8 DKS|
-|1|`u8 flags`（按类型解释：combo bit0 one-shot；mt bit0 permissive hold；macro bit0 stop-on-release）|
-|2|`u16 term_ms`（MT/TGL 判定时长，0 用默认值）|
-|4|union，24 byte|
+|0|`u8 ty`|
+|1|`u8 flags`（combo bit0=one-shot；macro bit0=stop-on-release）|
+|2|`u16 term_ms`（MT/TGL 的 tap_ms，0 用默认 200ms）|
+|4|类型相关数据，见下表|
 
-union 布局：
-
-|类型|内容|
+|类型|布局（相对条目偏移）|
 |---|---|
-|COMBO|`u8 n` @4；`u8 keys[4]` @5；`u8 out_n` @9；pad @10；`rotkc_t out[4]` @12|
-|SHORTCUT|`u8 n` @4；pad @5；`rotkc_t key[4]` @8|
-|REPLACE|`rotkc_t target` @4|
-|MACRO|`u16 off` @4；`u16 n` @6|
-|MT|`rotkc_t tap` @4；`rotkc_t hold` @8|
-|TGL|`rotkc_t code` @4|
-|SOCD|`u8 n` @4（固定 2）；`u8 keys[2]` @5（两个物理键索引）；`u8 md` @7（0 后输入优先 / 1 按键1优先 / 2 按键2优先 / 3 中立）|
-|RS|`u8 n` @4（固定 2）；`u8 keys[2]` @5（两个物理键索引）；`u8 md` @7（深度相同时的判定，取值同 SOCD）|
+|COMBO|`u8 n` @4；`u8 keys[4]` @5；`u8 out_n` @9；`rotkc_t out[4]` @12；flags @1|
+|SHORTCUT|`u8 n` @4；`rotkc_t key[4]` @8；flags @1|
+|REPLACE|`rotkc_t target` @4；flags @1|
+|MACRO|`u8 n`（步骤数 1..16）@4；flags @1；步骤经 0x07/03/04 读写|
+|MT|`rotkc_t tap_code` @4；`rotkc_t hold_code` @8；`u16 tap_ms` @2；flags @1|
+|TGL|`rotkc_t code` @4；`u16 tap_ms` @2|
+|SOCD|`rotkc_t code[2]` @4（A 侧 / B 侧输出）；`u8 mode` @12（0 关闭 / 1 后输入优先 / 2 A 优先 / 3 B 优先 / 4 中立）|
+|RS|同 SOCD：`rotkc_t code[2]` @4；`u8 mode` @12 |
+|MPT|`u16 depth[3]` @4（µm，0 表示该级不启用）；`rotkc_t code[3]` @12（每级输出）|
+|END|`rotkc_t code` @4（按住输出）；`rotkc_t release_code` @8（松开点按）|
 
-宏步骤固定 8 byte：`{u16 delay_ms; u8 op; u8 rsv; rotkc_t code}`。
-`op`：0 TAP（按下后自动抬起）、1 DOWN、2 UP；`code` 为 0 表示纯延时。
+宏步骤固定 8 byte：`{u16 delay_ms; u8 op; u8 rsv; rotkc_t code}`。`op`：0 TAP、1 DOWN、2 UP。每槽独立保存，最大 16 步。
 
-说明：
+映射说明：
 
-- `SET_DEF` / `SET_STEP` 只做边界检查并写入 `g_oba`，不立即做整表语义校验；`COMMIT` 才校验整表（类型、键数、宏偏移、时间范围等）。建议上位机按“SET 宏步骤 → SET 定义 → COMMIT”的顺序写入。
-- `SET_DEF` 会自动把 `feature_mask` 中对应类型的位置 1；`0x07/0x07` 可以显式覆盖 `feature_mask`、combo 窗口和最小保持时间。
-- SOCD/RS 通过定义里的两个物理键直接生效，不需要把键位映射成该高级键；同一个物理键不能出现在多条 SOCD/RS 规则里，也不能同时作为 COMBO 参与键，`COMMIT` 会拒绝这种配置。
-- `SET_DEF` 写 `idx >= def_cnt` 时会自动把 `def_cnt` 扩到 `idx+1`，因此前面不能留空槽。
-- `RESET` 会释放所有高级键输出并恢复默认参数，建议在没有按键时执行。
-- 设备启动时如果 `g_oba` 校验失败，会自动恢复默认值并落盘。
+- MT/TGL/MPT/END/SHORTCUT/REPLACE/MACRO 等通过映射键的 `adv.sy=ty`、`adv.co=槽位` 触发。
+- SOCD/RS 每槽位需要两个物理键分别映射到 A/B 侧：`adv.co = (slot << 1) | side`（side 0=A，1=B），输出码取自槽位 `code[2]`。
+- COMBO 的参与键由定义中的物理键索引 `keys[]` 决定，core 按下时抑制这些普通键并交给高级键线程判定；也可以额外映射 `ADV_COMBO(slot)`。
+- `DEF_DEL` 只清空该槽位和 used_mask，并清除引用该槽位的键位映射；槽位号保持稳定，不再前移后续槽位。
+- `COMMIT` 校验整表（头部、used_mask、所有启用槽位的参数合法性）；校验失败返回参数错误且不落盘。
+- 系统复位 0x00/0x04 的高级键位：bit2 MT、bit3 COMBO、bit4 SHORTCUT、bit5 REPLACE、bit6 MACRO、bit7 TGL、bit8 SOCD、bit9 RS、bit10 MPT、bit11 END。
 
 ---
 

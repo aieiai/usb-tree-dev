@@ -108,11 +108,12 @@ const $chkResetAdvMacro = document.getElementById('chkResetAdvMacro');
 const $chkResetAdvTgl = document.getElementById('chkResetAdvTgl');
 const $chkResetAdvSocd = document.getElementById('chkResetAdvSocd');
 const $chkResetAdvRs = document.getElementById('chkResetAdvRs');
-const $chkResetAdvDks = document.getElementById('chkResetAdvDks');
+const $chkResetAdvMpt = document.getElementById('chkResetAdvMpt');
+const $chkResetAdvEnd = document.getElementById('chkResetAdvEnd');
 const sysResetAdvChecks = [
   $chkResetAdvCombo, $chkResetAdvShortcut, $chkResetAdvReplace,
   $chkResetAdvMacro, $chkResetAdv, $chkResetAdvTgl,
-  $chkResetAdvSocd, $chkResetAdvRs, $chkResetAdvDks,
+  $chkResetAdvSocd, $chkResetAdvRs, $chkResetAdvMpt, $chkResetAdvEnd,
 ];
 const $paramKeyboard = document.getElementById('paramKeyboard');
 const $paramTabs = document.getElementById('paramTabs');

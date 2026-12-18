@@ -1,66 +1,75 @@
 /**
  * @Brief:  Shortcut：按下一次输出一个和弦（modifiers first）。
- * @Note:   per-key 状态在 adv_keys[].shortcut；按下时按“先 modifier、后普通键”
+ * @Note:   per-key 状态在 keyadv_sta[].u.shortcut；按下时按“先 modifier、后普通键”
  *          的顺序输出，抬起时逆序释放，避免 modifier 提前松开。
  */
 #include "keyadv_int.h"
 
-/* 判断 KBD usage 是否 modifier（KC_LCTL..KC_RGUI）。 */
-static bool _kbd_modifier(uint8_t co)
+/* 判断键码是否为 KBD modifier（KC_LCTL..KC_RGUI）。 */
+static bool _kbd_modifier(const rotkc_t *pkc)
 {
+    uint8_t co;
+
+    if ((pkc == NULL) || (pkc->ty != KCT_KBD)) {
+        return false;
+    }
+    co = (uint8_t)pkc->kbd.co;
     return (co >= KC_LCTL) && (co <= KC_RGUI);
 }
 
 /* 逆序释放本键已输出的所有和弦键，并清 active。 */
-static void _release(adv_shortcut_key_t *p_sc)
+static void _release(keyadv_sta_shortcut_t *p_shortcut, bool immediate)
 {
-    if (p_sc->active == 0U) {
-        return;
+    for (uint8_t i = p_shortcut->n; i > 0U; i--) {
+        if (immediate) {
+            (void)adv_out_up(&p_shortcut->down[i - 1U]);
+        }
+        else {
+            adv_vkey_apply(&p_shortcut->down[i - 1U], false);
+        }
     }
-    for (uint8_t i = p_sc->n; i > 0U; i--) {
-        (void)adv_act_up(&p_sc->down[i - 1U], ADV_SRC(ADV_SHORTCUT, p_sc->idx));
-    }
-    p_sc->active = 0U;
-    p_sc->n = 0U;
+    p_shortcut->active = 0U;
+    p_shortcut->n = 0U;
 }
 
 /* 按下：先释放可能残留的旧输出，再按 modifiers-first 顺序输出。 */
-bool adv_shortcut_on_press(uint8_t ki, uint8_t idx, uint32_t now)
+bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
-    kadv_def_t def;
-    adv_shortcut_key_t *p_sc;
+    uint8_t idx;
+    kadv_shortcut_t slot;
+    keyadv_sta_shortcut_t *p_shortcut;
 
     (void)now;
-    if ((ki >= KBD_KEY_MAX) || !keyadv_def_get(idx, ADV_SHORTCUT, &def)) {
+    if ((ki >= KBD_KEY_MAX) || (pkc == NULL)) {
         return false;
     }
-    if ((def.u.chord.n == 0U) || (def.u.chord.n > ADV_CHORD_MAX)) {
+    idx = (uint8_t)pkc->adv.co;
+    if ((idx >= KBD_ADV_SHORTCUT_MAX) || !keyadv_slot_read(ADV_SHORTCUT, idx, &slot)) {
         return false;
     }
-    if (adv_key_prepare(ki, ADV_SHORTCUT) == NULL) {
+    if ((slot.n == 0U) || (slot.n > ADV_CHORD_MAX)) {
         return false;
     }
 
-    /* union 槽位：本键当前只可能属于 shortcut。 */
-    p_sc = &adv_keys[ki].shortcut;
-    _release(p_sc);
+    p_shortcut = &keyadv_sta[ki].u.shortcut;
+    _release(p_shortcut, true);
 
-    p_sc->n = 0U;
-    p_sc->idx = idx;
-    for (uint8_t i = 0U; i < def.u.chord.n; i++) {
-        if (_kbd_modifier((uint8_t)def.u.chord.key[i].kbd.co)) {
-            p_sc->down[p_sc->n++] = def.u.chord.key[i];
+    p_shortcut->n = 0U;
+    p_shortcut->idx = idx;
+    for (uint8_t i = 0U; i < slot.n; i++) {
+        if (_kbd_modifier(&slot.key[i])) {
+            p_shortcut->down[p_shortcut->n++] = slot.key[i];
         }
     }
-    for (uint8_t i = 0U; i < def.u.chord.n; i++) {
-        if (!_kbd_modifier((uint8_t)def.u.chord.key[i].kbd.co)) {
-            p_sc->down[p_sc->n++] = def.u.chord.key[i];
+    for (uint8_t i = 0U; i < slot.n; i++) {
+        if (!_kbd_modifier(&slot.key[i])) {
+            p_shortcut->down[p_shortcut->n++] = slot.key[i];
         }
     }
 
-    p_sc->active = 1U;
-    for (uint8_t i = 0U; i < p_sc->n; i++) {
-        (void)adv_act_down(&p_sc->down[i], ADV_SRC(ADV_SHORTCUT, idx));
+    p_shortcut->active = 1U;
+    for (uint8_t i = 0U; i < p_shortcut->n; i++) {
+        (void)adv_out_down(&p_shortcut->down[i]);
     }
     return true;
 }
@@ -70,11 +79,22 @@ void adv_shortcut_on_release(uint8_t ki, uint32_t now)
 {
     (void)now;
     if (ki < KBD_KEY_MAX) {
-        _release(&adv_keys[ki].shortcut);
+        _release(&keyadv_sta[ki].u.shortcut, false);
     }
+}
+
+void adv_shortcut_clear(keyadv_sta_t *p_st, uint8_t ki)
+{
+    if (ki >= KBD_KEY_MAX) {
+        return;
+    }
+    _release(&p_st->u.shortcut, true);
+    memset(&p_st->u, 0, sizeof(p_st->u));
+    p_st->phase = 0U;
+    p_st->deadline = 0U;
 }
 
 void adv_shortcut_reset(void)
 {
-    /* per-key state is reset by adv_key_reset_all(). */
+    /* per-key state is reset by keyadv.c. */
 }

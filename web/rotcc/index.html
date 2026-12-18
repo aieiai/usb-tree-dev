@@ -185,7 +185,8 @@
             <label><input id="chkResetAdvTgl" type="checkbox"> TGL</label>
             <label><input id="chkResetAdvSocd" type="checkbox"> SOCD</label>
             <label><input id="chkResetAdvRs" type="checkbox"> RS</label>
-            <label><input id="chkResetAdvDks" type="checkbox"> DKS</label>
+            <label><input id="chkResetAdvMpt" type="checkbox"> MPT</label>
+            <label><input id="chkResetAdvEnd" type="checkbox"> END</label>
           </div>
           <div class="upgrade-row">
             <button id="btnSysReset" class="secondary" disabled>恢复所选</button>
@@ -278,17 +279,13 @@
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">高级键定义</strong>
+          <strong class="grow">高级键定义（每类独立 16 槽位）</strong>
           <span id="advInfo" class="muted">未读取</span>
         </div>
         <div class="hint">
-          点“新建高级键”自动分配下一个槽位；编辑后“保存并提交”。已创建的会显示在上方，
-          映射页直接按 MT0/MT1 这类名字选择，不需要记槽位。
-          删除会清空映射到该项的键，并把后面的定义和映射自动前移。
-          修改已有高级键的类型后，原来映射到它的按键需要重新映射。
-          宏需要先保存步骤。键码填 HID usage 十六进制：0x04=A、0xE1=左Shift、0x29=Esc。
-          SOCD/RS 填两个物理键索引即可，不需要在映射页绑定；SOCD 按模式净化方向键，
-          RS 优先输出按下更深的那一个。物理键索引可在“按键映射”页悬停键帽查看。
+          每类高级键有独立的 16 个槽位，映射页按类型槽位选择（如 MT0、SOCD0-A）。
+          输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；
+          B:0x01 鼠标按键；X:5 起为鼠标移动轴。修改后点“保存并提交”。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
@@ -310,13 +307,12 @@
                 <option value="5">TGL 切换</option>
                 <option value="6">SOCD 方向净化</option>
                 <option value="7">RS 快速切换</option>
-                <option value="8">DKS（未实现）</option>
+                <option value="8">MPT 多段触发</option>
+                <option value="9">END 松手附加键</option>
               </select>
             </label>
-            <label>flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；mt bit0=permissive；macro bit0=stop-on-release"></label>
-            <label>term_ms <input id="advTerm" type="number" min="0" max="1000" value="0"></label>
-            <button id="btnAdvMtDemo" class="secondary" disabled>MT 示例</button>
-            <button id="btnAdvComboDemo" class="secondary" disabled>Combo 示例</button>
+            <label>flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；macro bit0=stop-on-release"></label>
+            <label>tap_ms <input id="advTerm" type="number" min="0" max="1000" value="0" title="MT/TGL 判定时长，0 使用默认 200ms"></label>
           </div>
           <div id="advFields" class="upgrade-body">
             <div class="upgrade-row adv-field" data-adv="0">
@@ -330,8 +326,8 @@
               <label>目标键码 <input id="advReplace" type="text" value="0x05" size="12"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="3">
-              <label>步骤起始 <input id="advMacroOff" type="number" min="0" max="255" value="0"></label>
-              <label>步骤数 <input id="advMacroN" type="number" min="1" max="256" value="1"></label>
+              <label>步骤数 <input id="advMacroN" type="number" min="1" max="16" value="1"></label>
+              <span class="muted">步骤内容在下方向量编辑区按当前宏槽位读写</span>
             </div>
             <div class="upgrade-row adv-field" data-adv="4">
               <label>tap 键码 <input id="advMtTap" type="text" value="0x04" size="12"></label>
@@ -341,28 +337,38 @@
               <label>切换键码 <input id="advTglCode" type="text" value="0x04" size="12"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="6">
-              <label>物理键1 <input id="advSocdK1" type="number" min="0" max="255" value="0"></label>
-              <label>物理键2 <input id="advSocdK2" type="number" min="0" max="255" value="1"></label>
+              <label>A 侧输出 <input id="advSocdCode1" type="text" value="0x04" size="12"></label>
+              <label>B 侧输出 <input id="advSocdCode2" type="text" value="0x07" size="12"></label>
               <label>模式
                 <select id="advSocdMd">
-                  <option value="0">后输入优先</option>
-                  <option value="1">按键1优先</option>
-                  <option value="2">按键2优先</option>
-                  <option value="3">中立</option>
+                  <option value="0">关闭</option>
+                  <option value="1">后输入优先</option>
+                  <option value="2">A 优先</option>
+                  <option value="3">B 优先</option>
+                  <option value="4">中立</option>
                 </select>
               </label>
             </div>
             <div class="upgrade-row adv-field" data-adv="7">
-              <label>物理键1 <input id="advRsK1" type="number" min="0" max="255" value="0"></label>
-              <label>物理键2 <input id="advRsK2" type="number" min="0" max="255" value="1"></label>
+              <label>A 侧输出 <input id="advRsCode1" type="text" value="0x04" size="12"></label>
+              <label>B 侧输出 <input id="advRsCode2" type="text" value="0x07" size="12"></label>
               <label>同深度模式
                 <select id="advRsMd">
-                  <option value="0">后输入优先</option>
-                  <option value="1">按键1优先</option>
-                  <option value="2">按键2优先</option>
-                  <option value="3">中立</option>
+                  <option value="0">关闭</option>
+                  <option value="1">后输入优先</option>
+                  <option value="2">A 优先</option>
+                  <option value="3">B 优先</option>
+                  <option value="4">中立</option>
                 </select>
               </label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="8">
+              <label>三级深度(µm) <input id="advMptDepth" type="text" value="500,1500,2500" size="16"></label>
+              <label>三级键码 <input id="advMptCode" type="text" value="0x06,0x07,0x08" size="18"></label>
+            </div>
+            <div class="upgrade-row adv-field" data-adv="9">
+              <label>按住输出 <input id="advEndCode" type="text" value="0x09" size="12"></label>
+              <label>松开点按 <input id="advEndRelease" type="text" value="0x0A" size="12"></label>
             </div>
           </div>
           <div id="advState" class="hint">连接设备后读取高级键信息。</div>
@@ -375,7 +381,6 @@
           <span id="advGlobalInfo" class="muted">--</span>
         </div>
         <div class="upgrade-body">
-          <div id="advMask" class="upgrade-row"></div>
           <div class="upgrade-row">
             <label>combo_term_ms <input id="advComboTerm" type="number" min="5" max="200" value="30"></label>
             <label>tap_hold_ms <input id="advTapHold" type="number" min="2" max="100" value="10"></label>
@@ -401,28 +406,28 @@
                 <option value="5">TGL 切换</option>
                 <option value="6">SOCD 方向净化</option>
                 <option value="7">RS 快速切换</option>
-                <option value="8">DKS 动态按键</option>
+                <option value="8">MPT 多段触发</option>
+                <option value="9">END 松手附加键</option>
               </select>
             </label>
             <button id="btnAdvResetType" class="danger" disabled>恢复该类型</button>
           </div>
           <div class="hint">
-            只恢复所选类型：删除该类型的全部定义；MACRO 同时清空步骤池；
-            映射到该类型的键会被清空，后续槽位自动前移，其他类型保留。
+            只恢复所选类型：清空该类型全部槽位并清掉映射到该类型的键位，其他类型保留。
           </div>
         </div>
       </section>
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">宏步骤</strong>
+          <strong class="grow">宏步骤（当前宏槽位）</strong>
           <span id="advStepInfo" class="muted">--</span>
         </div>
-        <div class="hint">每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 为 HID usage 十六进制，0 表示纯延时。</div>
+        <div class="hint">每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 0 表示纯延时。每个宏槽位独立保存最多 16 步。</div>
         <textarea id="advSteps" class="adv-steps" rows="8" spellcheck="false"></textarea>
         <div class="upgrade-row">
-          <label>起始 <input id="advStepStart" type="number" min="0" max="255" value="0"></label>
-          <label>数量 <input id="advStepCount" type="number" min="1" max="61" value="1"></label>
+          <label>起始 <input id="advStepStart" type="number" min="0" max="15" value="0"></label>
+          <label>数量 <input id="advStepCount" type="number" min="1" max="16" value="1"></label>
           <button id="btnAdvStepsRead" class="secondary" disabled>读取步骤</button>
           <button id="btnAdvStepsSave" class="secondary" disabled>保存步骤</button>
         </div>

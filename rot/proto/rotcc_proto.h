@@ -123,7 +123,7 @@ enum {
 };
 
 #define ROTCC_ADV_DEF_WIRE_LEN  (32U)
-#define ROTCC_ADV_INFO_LEN      (16U)
+#define ROTCC_ADV_INFO_LEN      (32U)
 
 /* sensor_data_t.dat_ty: which union member the record carries.
  * CMP_* records hold two values: raw (before filter) then filtered. */
@@ -153,7 +153,8 @@ enum {
     ROTCC_RESET_ADV_TGL     = (1UL << 7),
     ROTCC_RESET_ADV_SOCD    = (1UL << 8),
     ROTCC_RESET_ADV_RS      = (1UL << 9),
-    ROTCC_RESET_ADV_DKS     = (1UL << 10),
+    ROTCC_RESET_ADV_MPT     = (1UL << 10),
+    ROTCC_RESET_ADV_END     = (1UL << 11),
     ROTCC_RESET_ALL         = 0xFFFFFFFFUL,
 };
 

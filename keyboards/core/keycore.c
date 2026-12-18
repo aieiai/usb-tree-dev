@@ -306,18 +306,17 @@ static void core_process(uint32_t frames)
     /* HID 发送关闭时该参数仅用于鼠标补帧 */
     (void)frames;
 
-    /* 先应用 adv 动作，再处理本帧物理按键沿，保证因果顺序。 */
-    if (keyadv_actions_pending()) {
-        _core_adv_dirty(keyadv_apply_actions());
-    }
+    /* adv 线程直接输出并置脏标记；这里只合并待刷新的报告位。 */
+    _core_adv_dirty(keyadv_take_dirty());
 
     uint8_t cur_layer = keymap_get_effective_layer();
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
         keyevt_t *p_evt = &g_keyevt[ki];
 
         if (EVT_IS_FU(p_evt->trg)) {
-            p_evt->phc = 0;
+            /* 先发抬起事件（携带保持帧数），再清零 phc。 */
             _core_release(ki);
+            p_evt->phc = 0;
             printf(TAG "FU:%d\r\n", ki);
         }
         else if (EVT_IS_FD(p_evt->trg)) {

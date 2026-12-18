@@ -86,15 +86,15 @@ static void _pend_clear(void)
 }
 
 /* 判断 ki 是否属于某个 combo 定义；用于校验 ownership map 是否过期。 */
-static bool _key_in_def(const kadv_def_t *p_def, uint8_t ki)
+static bool _key_in_def(const kadv_combo_t *p_def, uint8_t ki)
 {
-    uint8_t n = p_def->u.combo.n;
+    uint8_t n = p_def->n;
 
     if (n > ADV_COMBO_KEY_MAX) {
         n = ADV_COMBO_KEY_MAX;
     }
     for (uint8_t i = 0U; i < n; i++) {
-        if (p_def->u.combo.keys[i] == ki) {
+        if (p_def->keys[i] == ki) {
             return true;
         }
     }
@@ -103,13 +103,13 @@ static bool _key_in_def(const kadv_def_t *p_def, uint8_t ki)
 
 static bool _key_in_any_combo(uint8_t ki)
 {
-    kadv_def_t def;
+    kadv_combo_t def;
 
-    for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
-        if (!keyadv_def_read(i, &def)) {
+    for (uint8_t i = 0U; i < KBD_ADV_COMBO_MAX; i++) {
+        if (!keyadv_slot_read(ADV_COMBO, i, &def)) {
             continue;
         }
-        if ((def.ty == ADV_COMBO) && _key_in_def(&def, ki)) {
+        if (_key_in_def(&def, ki)) {
             return true;
         }
     }
@@ -117,10 +117,10 @@ static bool _key_in_any_combo(uint8_t ki)
 }
 
 /* 输出组合键 chord；若上一个 chord 还在最短 hold 中，先补 up。 */
-static void _chord_down(const kadv_def_t *p_def, uint32_t now)
+static void _chord_down(const kadv_combo_t *p_def, uint32_t now)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
-    uint8_t n = p_def->u.combo.out_n;
+    uint8_t n = p_def->out_n;
 
     /* A previous chord may still be waiting for its minimum-hold release.
      * Flush it before overwriting the chord state, otherwise its codes could
@@ -140,8 +140,8 @@ static void _chord_down(const kadv_def_t *p_def, uint32_t now)
     p_ctx->chord_up_tick = 0U;
 
     for (uint8_t i = 0U; i < n; i++) {
-        p_ctx->chord[i] = p_def->u.combo.out[i];
-        (void)adv_act_down(&p_ctx->chord[i], ADV_SRC(ADV_COMBO, p_ctx->active));
+        p_ctx->chord[i] = p_def->out[i];
+        (void)adv_out_down(&p_ctx->chord[i]);
     }
 
     if (p_ctx->chord_oneshot) {
@@ -159,7 +159,7 @@ static void _chord_up(void)
         return;
     }
     for (uint8_t i = p_ctx->chord_n; i > 0U; i--) {
-        (void)adv_act_up(&p_ctx->chord[i - 1U], ADV_SRC(ADV_COMBO, p_ctx->active));
+        (void)adv_out_up(&p_ctx->chord[i - 1U]);
     }
     p_ctx->chord_down = 0U;
     p_ctx->chord_up_tick = 0U;
@@ -186,13 +186,13 @@ static void _chord_release(uint32_t now)
  * 已松开则进 TAP_UP，等待 tap_hold 后补 up。 */
 static void _flush_one(uint8_t ki, uint32_t now)
 {
-    adv_combo_key_t *p_key = &adv_keys[ki].combo;
-    uint8_t state = p_key->state;
-    uint32_t code = p_key->code;
+    keyadv_sta_combo_t *p_combo = &keyadv_sta[ki].u.combo;
+    uint8_t state = p_combo->state;
+    uint32_t code = p_combo->code;
 
     _pend_clr(ki);
     if (state != C_PENDING) {
-        p_key->state = C_NONE;
+        p_combo->state = C_NONE;
         return;
     }
     if (code == 0U) {
@@ -200,20 +200,20 @@ static void _flush_one(uint8_t ki, uint32_t now)
         code = keysnap_peek(ki);
     }
     if (code == 0U) {
-        p_key->state = C_NONE;
+        p_combo->state = C_NONE;
         return;
     }
 
     rotkc_t kc = { .code = code };
 
-    (void)adv_act_down(&kc, ADV_SRC(ADV_COMBO, 0U));
-    if (p_key->down != 0U) {
-        p_key->state = C_FALLBACK_HELD;
+    (void)adv_out_down(&kc);
+    if (p_combo->down != 0U) {
+        p_combo->state = C_FALLBACK_HELD;
     }
     else {
-        p_key->state = C_TAP_UP;
-        p_key->tap_up_tick = now + adv_tap_hold_ms();
-        p_key->code = code;
+        p_combo->state = C_TAP_UP;
+        p_combo->tap_up_tick = now + adv_tap_hold_ms();
+        p_combo->code = code;
     }
 }
 
@@ -230,9 +230,9 @@ static void _flush_pending(uint32_t now)
 
 /* 触发组合键：非 winner 的 pending 键先回退，winner 键标记 CONSUMED，
  * 然后输出 chord。 */
-static bool _trigger(uint8_t idx, const kadv_def_t *p_def, uint32_t now)
+static bool _trigger(uint8_t idx, const kadv_combo_t *p_def, uint32_t now)
 {
-    uint8_t n = p_def->u.combo.n;
+    uint8_t n = p_def->n;
 
     if (n > ADV_COMBO_KEY_MAX) {
         n = ADV_COMBO_KEY_MAX;
@@ -247,10 +247,10 @@ static bool _trigger(uint8_t idx, const kadv_def_t *p_def, uint32_t now)
     _pend_clear();
 
     for (uint8_t i = 0U; i < n; i++) {
-        uint8_t ki = p_def->u.combo.keys[i];
+        uint8_t ki = p_def->keys[i];
 
         if (ki < KBD_KEY_MAX) {
-            adv_keys[ki].combo.state = C_CONSUMED;
+            keyadv_sta[ki].u.combo.state = C_CONSUMED;
         }
     }
 
@@ -264,7 +264,7 @@ static bool _try_trigger(uint32_t now)
 {
     int16_t best = -1;
     uint8_t best_n = 0U;
-    kadv_def_t best_def = {0};
+    kadv_combo_t best_def = {0};
     uint32_t term = adv_combo_term_ms();
 
     if ((combo_ctx.active >= 0) || (combo_ctx.pend_cnt == 0U)) {
@@ -274,32 +274,32 @@ static bool _try_trigger(uint32_t now)
         return false;
     }
 
-    for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
-        kadv_def_t def;
+    for (uint8_t i = 0U; i < KBD_ADV_COMBO_MAX; i++) {
+        kadv_combo_t def;
 
-        if (!keyadv_def_get(i, ADV_COMBO, &def)) {
+        if (!keyadv_slot_read(ADV_COMBO, i, &def)) {
             continue;
         }
-        if ((def.u.combo.n < 2U) || (def.u.combo.n > ADV_COMBO_KEY_MAX)) {
+        if ((def.n < 2U) || (def.n > ADV_COMBO_KEY_MAX)) {
             continue;
         }
-        if (def.u.combo.n <= best_n) {
+        if (def.n <= best_n) {
             continue;
         }
 
         bool ok = true;
 
-        for (uint8_t k = 0U; k < def.u.combo.n; k++) {
-            uint8_t ki = def.u.combo.keys[k];
+        for (uint8_t k = 0U; k < def.n; k++) {
+            uint8_t ki = def.keys[k];
 
-            if ((ki >= KBD_KEY_MAX) || !_pend_test(ki) || (adv_keys[ki].combo.down == 0U)) {
+            if ((ki >= KBD_KEY_MAX) || !_pend_test(ki) || (keyadv_sta[ki].u.combo.down == 0U)) {
                 ok = false;
                 break;
             }
         }
         if (ok) {
             best = (int16_t)i;
-            best_n = def.u.combo.n;
+            best_n = def.n;
             best_def = def;
         }
     }
@@ -315,29 +315,25 @@ static bool _try_trigger(uint32_t now)
 bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t now)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
-    adv_combo_key_t *p_key;
-    kadv_def_t def;
+    keyadv_sta_combo_t *p_combo;
+    kadv_combo_t def;
     uint32_t code = pkc->code;
 
     if (ki >= KBD_KEY_MAX) {
         return false;
     }
-    /* 复用 per-key union；若该键上一次属于别的 feature，会先清理旧状态。 */
-    if (adv_key_prepare(ki, ADV_COMBO) == NULL) {
-        return false;
-    }
-    p_key = &adv_keys[ki].combo;
+    p_combo = &keyadv_sta[ki].u.combo;
 
     if (p_ctx->active >= 0) {
         /* A combo is active: pass this key through and swallow its release. */
         uint32_t pass_code = ((flags & ADV_EVT_F_ADV) != 0U) ? 0U : code;
 
-        p_key->down = 1U;
-        p_key->state = C_PASS_HELD;
-        p_key->code = pass_code;
+        p_combo->down = 1U;
+        p_combo->state = C_PASS_HELD;
+        p_combo->code = pass_code;
         if (pass_code != 0U) {
             rotkc_t kc = { .code = pass_code };
-            (void)adv_act_down(&kc, ADV_SRC(ADV_COMBO, 0U));
+            (void)adv_out_down(&kc);
         }
         return true;
     }
@@ -345,36 +341,37 @@ bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t 
     if ((flags & ADV_EVT_F_ADV) != 0U) {
         uint8_t idx = (uint8_t)pkc->adv.co;
 
-        if (!keyadv_def_get(idx, ADV_COMBO, &def) || !_key_in_def(&def, ki)) {
+        if ((idx >= KBD_ADV_COMBO_MAX) ||
+            !keyadv_slot_read(ADV_COMBO, idx, &def) || !_key_in_def(&def, ki)) {
             return false;
         }
-        p_key->down = 1U;
+        p_combo->down = 1U;
         code = 0U;
     }
     else {
         if (!_key_in_any_combo(ki)) {
             /* Stale ownership map: core withheld a key that no combo owns. */
-            p_key->down = 1U;
-            p_key->code = code;
-            p_key->state = C_PASS_HELD;
+            p_combo->down = 1U;
+            p_combo->code = code;
+            p_combo->state = C_PASS_HELD;
             rotkc_t kc = { .code = code };
-            (void)adv_act_down(&kc, ADV_SRC(ADV_COMBO, 0U));
+            (void)adv_out_down(&kc);
             return true;
         }
-        p_key->down = 1U;
+        p_combo->down = 1U;
     }
 
-    if (p_key->state == C_TAP_UP) {
-        rotkc_t kc = { .code = p_key->code };
-        (void)adv_act_up(&kc, ADV_SRC(ADV_COMBO, 0U));
-        p_key->state = C_NONE;
+    if (p_combo->state == C_TAP_UP) {
+        rotkc_t kc = { .code = p_combo->code };
+        (void)adv_out_up(&kc);
+        p_combo->state = C_NONE;
     }
-    if (p_key->state != C_NONE) {
+    if (p_combo->state != C_NONE) {
         return true;
     }
 
-    p_key->state = C_PENDING;
-    p_key->code = code;
+    p_combo->state = C_PENDING;
+    p_combo->code = code;
     _pend_set(ki);
     if (p_ctx->pend_cnt == 1U) {
         p_ctx->pend_first = now;
@@ -388,20 +385,20 @@ bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t 
 void adv_combo_on_release(uint8_t ki, uint32_t now)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
-    adv_combo_key_t *p_key;
+    keyadv_sta_combo_t *p_combo;
 
     if (ki >= KBD_KEY_MAX) {
         return;
     }
-    p_key = &adv_keys[ki].combo;
-    p_key->down = 0U;
+    p_combo = &keyadv_sta[ki].u.combo;
+    p_combo->down = 0U;
 
-    switch (p_key->state) {
+    switch (p_combo->state) {
         case C_PENDING: {
             bool other_down = false;
 
             for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
-                if ((i != ki) && _pend_test(i) && (adv_keys[i].combo.down != 0U)) {
+                if ((i != ki) && _pend_test(i) && (keyadv_sta[i].u.combo.down != 0U)) {
                     other_down = true;
                     break;
                 }
@@ -414,12 +411,12 @@ void adv_combo_on_release(uint8_t ki, uint32_t now)
 
         case C_FALLBACK_HELD:
         case C_PASS_HELD: {
-            if (p_key->code != 0U) {
-                rotkc_t kc = { .code = p_key->code };
-                (void)adv_act_up(&kc, ADV_SRC(ADV_COMBO, 0U));
+            if (p_combo->code != 0U) {
+                rotkc_t kc = { .code = p_combo->code };
+                (void)adv_out_up(&kc);
             }
-            p_key->state = C_NONE;
-            p_key->code = 0U;
+            p_combo->state = C_NONE;
+            p_combo->code = 0U;
             break;
         }
 
@@ -428,7 +425,7 @@ void adv_combo_on_release(uint8_t ki, uint32_t now)
                 _chord_release(now);
                 p_ctx->active = -1;
             }
-            p_key->state = C_NONE;
+            p_combo->state = C_NONE;
             break;
 
         case C_TAP_UP:
@@ -457,17 +454,18 @@ bool adv_combo_tick(uint32_t now, uint32_t *next)
     }
 
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
-        adv_combo_key_t *p_key = &adv_keys[ki].combo;
+        keyadv_sta_t *p_sta =  &keyadv_sta[ki];
+        keyadv_sta_combo_t *p_combo = &p_sta->u.combo;
 
-        if (p_key->state == C_TAP_UP) {
-            if ((int32_t)(now - p_key->tap_up_tick) >= 0) {
-                rotkc_t kc = { .code = p_key->code };
-                (void)adv_act_up(&kc, ADV_SRC(ADV_COMBO, 0U));
-                p_key->state = C_NONE;
-                p_key->code = 0U;
+        if ((p_sta->sty == ADV_COMBO) && (p_combo->state == C_TAP_UP)) {
+            if ((int32_t)(now - p_combo->tap_up_tick) >= 0) {
+                rotkc_t kc = { .code = p_combo->code };
+                (void)adv_out_up(&kc);
+                p_combo->state = C_NONE;
+                p_combo->code = 0U;
             }
             else {
-                _next_at(p_key->tap_up_tick, next);
+                _next_at(p_combo->tap_up_tick, next);
             }
         }
     }
@@ -498,7 +496,9 @@ bool adv_combo_busy(void)
         return true;
     }
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
-        if (adv_keys[ki].combo.state == C_TAP_UP) {
+        keyadv_sta_t *p_sta = &keyadv_sta[ki];
+        keyadv_sta_combo_t *p_combo = &p_sta->u.combo;
+        if ((p_sta->sty == ADV_COMBO) && (p_combo->state == C_TAP_UP)) {
             return true;
         }
     }
@@ -518,22 +518,21 @@ bool adv_combo_need_ctx(void)
  * @Note:   主要处理 C_TAP_UP（输出已 down、等 tick 再 up）和
  *          C_FALLBACK_HELD/C_PASS_HELD；pending 只清位图，不产生输出。
  */
-void adv_combo_cancel_key(uint8_t ki)
+void adv_combo_cancel_key(keyadv_sta_t *p_st, uint8_t ki)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
-    adv_combo_key_t *p_key;
+    keyadv_sta_combo_t *p_combo;
     uint8_t state;
 
     if (ki >= KBD_KEY_MAX) {
         return;
     }
-    p_key = &adv_keys[ki].combo;
-    state = p_key->state;
-    if ((state == C_FALLBACK_HELD) || (state == C_PASS_HELD) ||
-        (state == C_TAP_UP)) {
-        if (p_key->code != 0U) {
-            rotkc_t kc = { .code = p_key->code };
-            (void)adv_act_up(&kc, ADV_SRC(ADV_COMBO, 0U));
+    p_combo = &p_st->u.combo;
+    state = p_combo->state;
+    if ((state == C_FALLBACK_HELD) || (state == C_PASS_HELD) || (state == C_TAP_UP)) {
+        if (p_combo->code != 0U) {
+            rotkc_t kc = { .code = p_combo->code };
+            (void)adv_out_up(&kc);
         }
     }
     else if (state == C_CONSUMED) {
@@ -543,9 +542,9 @@ void adv_combo_cancel_key(uint8_t ki)
         }
     }
     _pend_clr(ki);
-    p_key->state = C_NONE;
-    p_key->code = 0U;
-    p_key->down = 0U;
+    p_combo->state = C_NONE;
+    p_combo->code = 0U;
+    p_combo->down = 0U;
 }
 
 /* 复位 combo 全局状态；per-key union 由 adv_key_reset_all() 统一清。 */

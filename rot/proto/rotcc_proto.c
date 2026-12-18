@@ -57,7 +57,7 @@ _Static_assert(sizeof(rotcc_device_info_t) == 61U, "device info payload layout c
 _Static_assert(sizeof(rotcc_gp_mode_t) == ROTCC_GP_MODE_LEN, "gp mode payload layout changed");
 _Static_assert(sizeof(upgrade_info_t) == ROTCC_UPGRADE_INFO_LEN, "upgrade info payload layout changed");
 _Static_assert(sizeof(rotkc_t) == ROTCC_KC_CODE_LEN, "key code payload layout changed");
-_Static_assert(sizeof(kadv_def_t) <= ROTCC_ADV_DEF_WIRE_LEN, "adv def exceeds wire entry");
+_Static_assert(sizeof(kadv_step_t) == 8U, "adv step layout changed");
 
 
 typedef enum {
@@ -388,8 +388,11 @@ static void _handle_sys_reset(const rotcc_msg_t *msg)
     if ((options & ROTCC_RESET_ADV_RS) != 0U) {
         adv_mask |= (1UL << ADV_RS);
     }
-    if ((options & ROTCC_RESET_ADV_DKS) != 0U) {
-        adv_mask |= (1UL << ADV_DKS);
+    if ((options & ROTCC_RESET_ADV_MPT) != 0U) {
+        adv_mask |= (1UL << ADV_MPT);
+    }
+    if ((options & ROTCC_RESET_ADV_END) != 0U) {
+        adv_mask |= (1UL << ADV_END);
     }
 
     if (options == ROTCC_RESET_ALL) {
@@ -658,16 +661,240 @@ static void _handle_kc_set(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
-/* 定义条目固定 32 B 上线，避免结构体 padding/编译器差异。 */
-static void _adv_def_to_wire(const kadv_def_t *p_def, uint8_t *wire)
+/* 高级键定义条目固定 32 B 上线；不同 ty 复用同一 32 B 容器，布局见协议文档。 */
+static void _adv_put_kc(uint8_t *p, const rotkc_t *kc)
 {
-    memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
-    memcpy(wire, p_def, sizeof(*p_def));
+    rotutil_put_le32(p, kc->code);
 }
 
-/* 0x07/00：返回版本、定义/步骤容量和全局参数。 */
+static void _adv_get_kc(const uint8_t *p, rotkc_t *kc)
+{
+    kc->code = rotutil_get_le32(p);
+}
+
+/* 把某个槽位编码成 32 B 上线条目。 */
+static void _adv_slot_to_wire(uint8_t ty, uint8_t idx, uint8_t *wire)
+{
+    oba_t *p_oba = &g_oba;
+    memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
+    wire[0] = ty;
+
+    switch (ty) {
+        case ADV_COMBO: {
+            const kadv_combo_t *p = &p_oba->combo[idx];
+            wire[1] = p->flags;
+            wire[4] = p->n;
+            for (uint8_t i = 0U; (i < ADV_COMBO_KEY_MAX) && (i < p->n); i++) {
+                wire[5U + i] = p->keys[i];
+            }
+            wire[9] = p->out_n;
+            for (uint8_t i = 0U; (i < ADV_CHORD_MAX) && (i < p->out_n); i++) {
+                _adv_put_kc(&wire[12U + i * 4U], &p->out[i]);
+            }
+            break;
+        }
+        case ADV_SHORTCUT: {
+            const kadv_shortcut_t *p = &p_oba->shortcut[idx];
+            wire[1] = p->flags;
+            wire[4] = p->n;
+            for (uint8_t i = 0U; (i < ADV_CHORD_MAX) && (i < p->n); i++) {
+                _adv_put_kc(&wire[8U + i * 4U], &p->key[i]);
+            }
+            break;
+        }
+        case ADV_REPLACE:
+            wire[1] = p_oba->replace[idx].flags;
+            _adv_put_kc(&wire[4], &p_oba->replace[idx].target);
+            break;
+        case ADV_MACRO:
+            wire[1] = p_oba->macro[idx].flags;
+            wire[4] = p_oba->macro[idx].n;
+            break;
+        case ADV_MT: {
+            const kadv_mt_t *p = &p_oba->mt[idx];
+            wire[1] = p->flags;
+            rotutil_put_le16(&wire[2], p->tap_ms);
+            _adv_put_kc(&wire[4], &p->tap_code);
+            _adv_put_kc(&wire[8], &p->hold_code);
+            break;
+        }
+        case ADV_TGL:
+            rotutil_put_le16(&wire[2], p_oba->tgl[idx].tap_ms);
+            _adv_put_kc(&wire[4], &p_oba->tgl[idx].code);
+            break;
+        case ADV_SOCD: {
+            const kadv_socd_t *p = &p_oba->socd[idx];
+            _adv_put_kc(&wire[4], &p->code[0]);
+            _adv_put_kc(&wire[8], &p->code[1]);
+            wire[12] = p->mode;
+            break;
+        }
+        case ADV_RS: {
+            const kadv_rs_t *p = &p_oba->rs[idx];
+            _adv_put_kc(&wire[4], &p->code[0]);
+            _adv_put_kc(&wire[8], &p->code[1]);
+            wire[12] = p->mode;
+            break;
+        }
+        case ADV_MPT: {
+            const kadv_mpt_t *p = &p_oba->mpt[idx];
+            for (uint8_t i = 0U; i < KBD_ADV_MPT_LEVELS; i++) {
+                rotutil_put_le16(&wire[4U + i * 2U], p->depth[i]);
+                _adv_put_kc(&wire[12U + i * 4U], &p->code[i]);
+            }
+            break;
+        }
+        case ADV_END:
+            _adv_put_kc(&wire[4], &p_oba->end[idx].code);
+            _adv_put_kc(&wire[8], &p_oba->end[idx].release_code);
+            break;
+        default:
+            break;
+    }
+}
+
+/* 把 32 B 上线条目解码写入指定槽位（同时清空未使用字节）。 */
+static void _adv_wire_to_slot(uint8_t ty, uint8_t idx, const uint8_t *wire)
+{
+    oba_t *p_oba = &g_oba;
+    switch (ty) {
+        case ADV_COMBO: {
+            kadv_combo_t *p = &p_oba->combo[idx];
+            memset(p, 0, sizeof(*p));
+            p->flags = wire[1];
+            p->n = (wire[4] > ADV_COMBO_KEY_MAX) ? (uint8_t)ADV_COMBO_KEY_MAX : wire[4];
+            for (uint8_t i = 0U; i < p->n; i++) {
+                p->keys[i] = wire[5U + i];
+            }
+            p->out_n = (wire[9] > ADV_CHORD_MAX) ? (uint8_t)ADV_CHORD_MAX : wire[9];
+            for (uint8_t i = 0U; i < p->out_n; i++) {
+                _adv_get_kc(&wire[12U + i * 4U], &p->out[i]);
+            }
+            break;
+        }
+        case ADV_SHORTCUT: {
+            kadv_shortcut_t *p = &p_oba->shortcut[idx];
+            memset(p, 0, sizeof(*p));
+            p->flags = wire[1];
+            p->n = (wire[4] > ADV_CHORD_MAX) ? (uint8_t)ADV_CHORD_MAX : wire[4];
+            for (uint8_t i = 0U; i < p->n; i++) {
+                _adv_get_kc(&wire[8U + i * 4U], &p->key[i]);
+            }
+            break;
+        }
+        case ADV_REPLACE:
+            memset(&p_oba->replace[idx], 0, sizeof(p_oba->replace[idx]));
+            p_oba->replace[idx].flags = wire[1];
+            _adv_get_kc(&wire[4], &p_oba->replace[idx].target);
+            break;
+        case ADV_MACRO:
+            /* 保留该槽位已写入的步骤，只更新 flags/步数；删除槽位时才清步骤。 */
+            p_oba->macro[idx].flags = wire[1];
+            p_oba->macro[idx].n = (wire[4] > KBD_ADV_MACRO_STEP_MAX) ?
+                                     (uint8_t)KBD_ADV_MACRO_STEP_MAX : wire[4];
+            break;
+        case ADV_MT: {
+            kadv_mt_t *p = &p_oba->mt[idx];
+            memset(p, 0, sizeof(*p));
+            p->flags = wire[1];
+            p->tap_ms = rotutil_get_le16(&wire[2]);
+            _adv_get_kc(&wire[4], &p->tap_code);
+            _adv_get_kc(&wire[8], &p->hold_code);
+            break;
+        }
+        case ADV_TGL:
+            memset(&p_oba->tgl[idx], 0, sizeof(p_oba->tgl[idx]));
+            p_oba->tgl[idx].tap_ms = rotutil_get_le16(&wire[2]);
+            _adv_get_kc(&wire[4], &p_oba->tgl[idx].code);
+            break;
+        case ADV_SOCD: {
+            kadv_socd_t *p = &p_oba->socd[idx];
+            memset(p, 0, sizeof(*p));
+            _adv_get_kc(&wire[4], &p->code[0]);
+            _adv_get_kc(&wire[8], &p->code[1]);
+            p->mode = wire[12];
+            break;
+        }
+        case ADV_RS: {
+            kadv_rs_t *p = &p_oba->rs[idx];
+            memset(p, 0, sizeof(*p));
+            _adv_get_kc(&wire[4], &p->code[0]);
+            _adv_get_kc(&wire[8], &p->code[1]);
+            p->mode = wire[12];
+            break;
+        }
+        case ADV_MPT: {
+            kadv_mpt_t *p = &p_oba->mpt[idx];
+            memset(p, 0, sizeof(*p));
+            for (uint8_t i = 0U; i < KBD_ADV_MPT_LEVELS; i++) {
+                p->depth[i] = rotutil_get_le16(&wire[4U + i * 2U]);
+                _adv_get_kc(&wire[12U + i * 4U], &p->code[i]);
+            }
+            break;
+        }
+        case ADV_END:
+            memset(&p_oba->end[idx], 0, sizeof(p_oba->end[idx]));
+            _adv_get_kc(&wire[4], &p_oba->end[idx].code);
+            _adv_get_kc(&wire[8], &p_oba->end[idx].release_code);
+            break;
+        default:
+            break;
+    }
+}
+
+/* 清空某个类型的全部槽位和 used_mask。 */
+static void _adv_type_clear(uint8_t ty)
+{
+    oba_t *p_oba = &g_oba;
+    switch (ty) {
+        case ADV_COMBO:    memset(p_oba->combo, 0, sizeof(p_oba->combo)); break;
+        case ADV_SHORTCUT: memset(p_oba->shortcut, 0, sizeof(p_oba->shortcut)); break;
+        case ADV_REPLACE:  memset(p_oba->replace, 0, sizeof(p_oba->replace)); break;
+        case ADV_MACRO:    memset(p_oba->macro, 0, sizeof(p_oba->macro)); break;
+        case ADV_MT:       memset(p_oba->mt, 0, sizeof(p_oba->mt)); break;
+        case ADV_TGL:      memset(p_oba->tgl, 0, sizeof(p_oba->tgl)); break;
+        case ADV_SOCD:     memset(p_oba->socd, 0, sizeof(p_oba->socd)); break;
+        case ADV_RS:       memset(p_oba->rs, 0, sizeof(p_oba->rs)); break;
+        case ADV_MPT:      memset(p_oba->mpt, 0, sizeof(p_oba->mpt)); break;
+        case ADV_END:      memset(p_oba->end, 0, sizeof(p_oba->end)); break;
+        default:           return;
+    }
+    p_oba->used_mask[ty] = 0U;
+}
+
+/* 删除/重置类型后清掉键位表中对应该槽位的 ADV 映射。 */
+static bool _adv_map_clear_slot(uint8_t ty, uint8_t idx)
+{
+    bool changed = false;
+
+    for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
+        for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
+            for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+                rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+
+                if ((pkc->ty != KCT_ADV) || (pkc->adv.sy != ty)) {
+                    continue;
+                }
+                if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+                    if ((uint8_t)(pkc->adv.co >> 1) == idx) {
+                        pkc->code = 0U;
+                        changed = true;
+                    }
+                }
+                else if (pkc->adv.co == idx) {
+                    pkc->code = 0U;
+                    changed = true;
+                }
+            }
+        }
+    }
+    return changed;
+}
+
+/* 0x07/00：返回版本、槽位容量、全局参数和各类型 used_mask。 */
 static void _handle_adv_info(const rotcc_msg_t *msg)
 {
+    oba_t *p_oba = &g_oba;
     uint8_t info[ROTCC_ADV_INFO_LEN] = {0};
 
     if (msg->payload_len != 0U) {
@@ -675,38 +902,47 @@ static void _handle_adv_info(const rotcc_msg_t *msg)
         return;
     }
     rotutil_put_le16(&info[0], OBA_VER);
-    info[2] = (uint8_t)ADV_DEF_MAX;
-    info[3] = g_oba.def_cnt;
-    rotutil_put_le16(&info[4], ADV_MACRO_STEP_MAX);
-    rotutil_put_le16(&info[6], g_oba.step_cnt);
-    rotutil_put_le32(&info[8], g_oba.feature_mask);
-    rotutil_put_le16(&info[12], g_oba.combo_term_ms);
-    rotutil_put_le16(&info[14], g_oba.tap_hold_ms);
+    info[2] = (uint8_t)ADV_SLOT_MAX;
+    rotutil_put_le16(&info[4], (uint16_t)KBD_ADV_MACRO_STEP_MAX);
+    rotutil_put_le16(&info[8], p_oba->combo_term_ms);
+    rotutil_put_le16(&info[10], p_oba->tap_hold_ms);
+    for (uint8_t ty = 0U; ty < ADV_MAX; ty++) {
+        rotutil_put_le16(&info[12U + ty * 2U], p_oba->used_mask[ty]);
+    }
     (void)rotcc_proto_reply(msg, info, sizeof(info));
 }
 
-/* 0x07/01：按槽位读取一条定义。 */
+/* 0x07/01：按类型+槽位读取一条定义。 */
 static void _handle_adv_def_get(const rotcc_msg_t *msg)
 {
     uint8_t wire[ROTCC_ADV_DEF_WIRE_LEN];
+    uint8_t ty;
     uint8_t idx;
 
     if (msg->payload_len != 4U) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    idx = msg->payload[0];
-    if (idx >= g_oba.def_cnt) {
+    ty = msg->payload[0];
+    idx = msg->payload[1];
+    if ((ty >= ADV_MAX) || (idx >= keyadv_slot_max(ty))) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    _adv_def_to_wire(&g_oba.def[idx], wire);
+    if (!keyadv_slot_used(ty, idx)) {
+        memset(wire, 0, sizeof(wire));
+        wire[0] = ty;
+    }
+    else {
+        _adv_slot_to_wire(ty, idx, wire);
+    }
     (void)rotcc_proto_reply(msg, wire, sizeof(wire));
 }
 
-/* 0x07/08：批量读取定义；单帧最多 (payload - 4) / 32 条。 */
+/* 0x07/08：批量读取同一类型的槽位。 */
 static void _handle_adv_def_list(const rotcc_msg_t *msg)
 {
+    uint8_t ty;
     uint8_t start;
     uint8_t count;
     uint32_t size;
@@ -715,9 +951,11 @@ static void _handle_adv_def_list(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    start = msg->payload[0];
-    count = msg->payload[1];
-    if ((count == 0U) || ((uint32_t)start + count > g_oba.def_cnt)) {
+    ty = msg->payload[0];
+    start = msg->payload[1];
+    count = msg->payload[2];
+    if ((ty >= ADV_MAX) || (count == 0U) ||
+        ((uint32_t)start + count > keyadv_slot_max(ty))) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
@@ -726,17 +964,26 @@ static void _handle_adv_def_list(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    memset(s_key_payload, 0, size);
     for (uint8_t i = 0U; i < count; i++) {
-        memcpy(&s_key_payload[i * ROTCC_ADV_DEF_WIRE_LEN],
-               &g_oba.def[start + i], sizeof(g_oba.def[0]));
+        uint8_t idx = (uint8_t)(start + i);
+        uint8_t *wire = &s_key_payload[i * ROTCC_ADV_DEF_WIRE_LEN];
+
+        if (keyadv_slot_used(ty, idx)) {
+            _adv_slot_to_wire(ty, idx, wire);
+        }
+        else {
+            memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
+            wire[0] = ty;
+        }
     }
     (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)size);
 }
 
-/* 0x07/02：写入一条定义；新增槽位必须连续，并自动置 feature_mask。 */
+/* 0x07/02：写入一条定义并置 used_mask。 */
 static void _handle_adv_def_set(const rotcc_msg_t *msg)
 {
+    oba_t *p_oba = &g_oba;
+    uint8_t ty;
     uint8_t idx;
     rotsta_t state;
 
@@ -744,20 +991,16 @@ static void _handle_adv_def_set(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    idx = msg->payload[0];
-    if (idx >= ADV_DEF_MAX) {
+    ty = msg->payload[0];
+    idx = msg->payload[1];
+    if ((ty >= ADV_MAX) || (idx >= keyadv_slot_max(ty))) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
 
     keyadv_cfg_begin();
-    memcpy(&g_oba.def[idx], &msg->payload[4], sizeof(g_oba.def[idx]));
-    if (idx >= g_oba.def_cnt) {
-        g_oba.def_cnt = (uint8_t)(idx + 1U);
-    }
-    if (g_oba.def[idx].ty < ADV_MAX) {
-        g_oba.feature_mask |= (1UL << g_oba.def[idx].ty);
-    }
+    _adv_wire_to_slot(ty, idx, &msg->payload[4]);
+    p_oba->used_mask[ty] |= (uint16_t)(1U << idx);
     keyadv_cfg_end();
 
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
@@ -767,55 +1010,38 @@ static void _handle_adv_def_set(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
-/* 0x07/09：删除定义；后续定义前移，并同步修正所有键位映射。 */
+/* 0x07/09：删除某类型的一个槽位，并清掉映射到它的键位。 */
 static void _handle_adv_def_del(const rotcc_msg_t *msg)
 {
+    oba_t *p_oba = &g_oba;
+    uint8_t ty;
     uint8_t idx;
+    uint8_t wire[ROTCC_ADV_DEF_WIRE_LEN];
     rotsta_t state;
     rotsta_t map_state = rotsta_success;
-    bool map_changed = false;
+    bool map_changed;
 
     if (msg->payload_len != 4U) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    idx = msg->payload[0];
-    if (idx >= g_oba.def_cnt) {
+    ty = msg->payload[0];
+    idx = msg->payload[1];
+    if ((ty >= ADV_MAX) || (idx >= keyadv_slot_max(ty))) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
 
-    /* Definitions are contiguous: shift later slots down and drop the tail. */
+    memset(wire, 0, sizeof(wire));
     keyadv_cfg_begin();
-    for (uint8_t i = idx; (uint8_t)(i + 1U) < g_oba.def_cnt; i++) {
-        g_oba.def[i] = g_oba.def[i + 1U];
+    _adv_wire_to_slot(ty, idx, wire);
+    if (ty == ADV_MACRO) {
+        memset(&p_oba->macro[idx], 0, sizeof(p_oba->macro[idx]));
     }
-    memset(&g_oba.def[g_oba.def_cnt - 1U], 0, sizeof(g_oba.def[0]));
-    g_oba.def_cnt--;
+    p_oba->used_mask[ty] &= (uint16_t)~(1U << idx);
     keyadv_cfg_end();
 
-    /* Keep key mappings consistent: clear mappings to the deleted slot and
-     * decrement slots after it. */
-    for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
-        for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
-            for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
-                rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
-
-                if (pkc->ty != KCT_ADV) {
-                    continue;
-                }
-                if (pkc->adv.co == idx) {
-                    pkc->code = 0U;
-                    map_changed = true;
-                }
-                else if (pkc->adv.co > idx) {
-                    pkc->adv.co = (uint8_t)(pkc->adv.co - 1U);
-                    map_changed = true;
-                }
-            }
-        }
-    }
-
+    map_changed = _adv_map_clear_slot(ty, idx);
     if (map_changed) {
         map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
     }
@@ -829,43 +1055,18 @@ static void _handle_adv_def_del(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
-/* 按类型恢复出厂：删除该类型全部定义并重排槽位。
- * 键位映射同步处理：该类型映射清空，后续槽位自动前移。
- * 若包含宏类型，同时清空步骤池；若包含 COMBO，重置 combo_term_ms。 */
+/* 按类型恢复出厂：清空该类型槽位/掩码，并清掉对应键位映射。 */
 static rotsta_t _adv_reset_types(uint32_t mask)
 {
-    uint8_t old_cnt;
-    uint8_t new_cnt = 0U;
-    uint8_t map[ADV_DEF_MAX];
     rotsta_t state;
     rotsta_t map_state = rotsta_success;
     bool map_changed = false;
 
-    old_cnt = g_oba.def_cnt;
     keyadv_cfg_begin();
-    for (uint8_t i = 0U; i < old_cnt; i++) {
-        uint8_t ty = g_oba.def[i].ty;
-
-        if ((ty < ADV_MAX) && ((mask & (1UL << ty)) != 0UL)) {
-            map[i] = 0xFFU;
-            continue;
+    for (uint8_t ty = 0U; ty < ADV_MAX; ty++) {
+        if ((mask & (1UL << ty)) != 0U) {
+            _adv_type_clear(ty);
         }
-        if (new_cnt != i) {
-            g_oba.def[new_cnt] = g_oba.def[i];
-        }
-        map[i] = new_cnt;
-        new_cnt++;
-    }
-    memset(&g_oba.def[new_cnt], 0, sizeof(g_oba.def[0]) * (uint32_t)(old_cnt - new_cnt));
-    g_oba.def_cnt = new_cnt;
-    g_oba.feature_mask &= ~mask;
-
-    if ((mask & (1UL << ADV_MACRO)) != 0UL) {
-        memset(g_oba.step, 0, sizeof(g_oba.step));
-        g_oba.step_cnt = 0U;
-    }
-    if ((mask & (1UL << ADV_COMBO)) != 0UL) {
-        g_oba.combo_term_ms = ADV_COMBO_TERM_MS;
     }
     keyadv_cfg_end();
 
@@ -873,28 +1074,15 @@ static rotsta_t _adv_reset_types(uint32_t mask)
         for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
             for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
                 rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
-                uint8_t co;
-                uint8_t new_co;
 
-                if (pkc->ty != KCT_ADV) {
-                    continue;
-                }
-                co = (uint8_t)pkc->adv.co;
-                new_co = (co < old_cnt) ? map[co] : 0xFFU;
-                if (((pkc->adv.sy < ADV_MAX) &&
-                     ((mask & (1UL << pkc->adv.sy)) != 0UL)) ||
-                    (new_co == 0xFFU)) {
+                if ((pkc->ty == KCT_ADV) && (pkc->adv.sy < ADV_MAX) &&
+                    ((mask & (1UL << pkc->adv.sy)) != 0UL)) {
                     pkc->code = 0U;
-                    map_changed = true;
-                }
-                else if (new_co != co) {
-                    pkc->adv.co = new_co;
                     map_changed = true;
                 }
             }
         }
     }
-
     if (map_changed) {
         map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
     }
@@ -916,7 +1104,7 @@ static rotsta_t _adv_factory_reset(void)
     bool map_changed = false;
 
     keyadv_cfg_begin();
-    keyadv_oba_load_defaults();
+    keyadv_load_defaults();
     keyadv_cfg_end();
 
     for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
@@ -944,20 +1132,24 @@ static rotsta_t _adv_factory_reset(void)
     return state;
 }
 
-/* 0x07/03：读取宏步骤；按帧大小分片。 */
+/* 0x07/03：读取某个宏槽位的步骤；按帧大小分片。 */
 static void _handle_adv_step_get(const rotcc_msg_t *msg)
 {
+    oba_t *p_oba = &g_oba;
+    uint8_t slot;
     uint16_t start;
     uint16_t cnt;
     uint32_t size;
 
-    if (msg->payload_len != 4U) {
+    if (msg->payload_len != 6U) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    start = rotutil_get_le16(&msg->payload[0]);
-    cnt = rotutil_get_le16(&msg->payload[2]);
-    if ((cnt == 0U) || ((uint32_t)start + cnt > g_oba.step_cnt)) {
+    slot = msg->payload[0];
+    start = rotutil_get_le16(&msg->payload[2]);
+    cnt = rotutil_get_le16(&msg->payload[4]);
+    if ((slot >= KBD_ADV_MACRO_MAX) || (cnt == 0U) ||
+        ((uint32_t)start + cnt > KBD_ADV_MACRO_STEP_MAX)) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
@@ -966,37 +1158,38 @@ static void _handle_adv_step_get(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    memcpy(s_key_payload, &g_oba.step[start], size);
+    memcpy(s_key_payload, &p_oba->macro[slot].step[start], size);
     (void)rotcc_proto_reply(msg, s_key_payload, (uint16_t)size);
 }
 
-/* 0x07/04：写入宏步骤；start + count 不能越过步骤池。 */
+/* 0x07/04：写入某个宏槽位的步骤。 */
 static void _handle_adv_step_set(const rotcc_msg_t *msg)
 {
+    oba_t *p_oba = &g_oba;
+    uint8_t slot;
     uint16_t start;
     uint16_t cnt;
     uint32_t size;
     rotsta_t state;
 
-    if (msg->payload_len < 4U) {
+    if (msg->payload_len < 6U) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    start = rotutil_get_le16(&msg->payload[0]);
-    cnt = rotutil_get_le16(&msg->payload[2]);
+    slot = msg->payload[0];
+    start = rotutil_get_le16(&msg->payload[2]);
+    cnt = rotutil_get_le16(&msg->payload[4]);
     size = (uint32_t)cnt * sizeof(kadv_step_t);
-    if ((cnt == 0U) || (size > sizeof(s_key_payload)) ||
-        ((uint32_t)start + cnt > ADV_MACRO_STEP_MAX) ||
-        (msg->payload_len != (4U + size))) {
+    if ((slot >= KBD_ADV_MACRO_MAX) || (cnt == 0U) ||
+        (size > sizeof(s_key_payload)) ||
+        ((uint32_t)start + cnt > KBD_ADV_MACRO_STEP_MAX) ||
+        (msg->payload_len != (6U + size))) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
 
     keyadv_cfg_begin();
-    memcpy(&g_oba.step[start], &msg->payload[4], size);
-    if ((uint16_t)(start + cnt) > g_oba.step_cnt) {
-        g_oba.step_cnt = (uint16_t)(start + cnt);
-    }
+    memcpy(&p_oba->macro[slot].step[start], &msg->payload[6], size);
     keyadv_cfg_end();
 
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
@@ -1015,7 +1208,7 @@ static void _handle_adv_commit(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    if (!keyadv_oba_valid()) {
+    if (!keyadv_table_valid()) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
@@ -1041,26 +1234,21 @@ static void _handle_adv_reset(const rotcc_msg_t *msg)
     _reply_status(msg, state);
 }
 
-/* 0x07/07：写全局参数（feature mask / combo term / tap hold）。 */
+/* 0x07/07：写全局参数（combo_term_ms / tap_hold_ms）。 */
 static void _handle_adv_config_set(const rotcc_msg_t *msg)
 {
-    uint32_t mask;
+    oba_t *p_oba = &g_oba;
     uint16_t combo_term;
     uint16_t tap_hold;
     rotsta_t state;
 
-    if (msg->payload_len != 8U) {
+    if (msg->payload_len != 4U) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    mask = rotutil_get_le32(&msg->payload[0]);
-    combo_term = rotutil_get_le16(&msg->payload[4]);
-    tap_hold = rotutil_get_le16(&msg->payload[6]);
+    combo_term = rotutil_get_le16(&msg->payload[0]);
+    tap_hold = rotutil_get_le16(&msg->payload[2]);
 
-    if ((mask & ~((1UL << ADV_MAX) - 1UL)) != 0U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
     if ((combo_term < 5U) || (combo_term > 200U) ||
         (tap_hold < 2U) || (tap_hold > 100U)) {
         _reply_status(msg, rotsta_invalid_argument);
@@ -1068,9 +1256,8 @@ static void _handle_adv_config_set(const rotcc_msg_t *msg)
     }
 
     keyadv_cfg_begin();
-    g_oba.feature_mask = mask;
-    g_oba.combo_term_ms = combo_term;
-    g_oba.tap_hold_ms = tap_hold;
+    p_oba->combo_term_ms = combo_term;
+    p_oba->tap_hold_ms = tap_hold;
     keyadv_cfg_end();
 
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);

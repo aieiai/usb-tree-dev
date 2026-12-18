@@ -1,243 +1,171 @@
 /**
- * @Brief:  SOCD 方向净化：监测两个物理键，按设定模式决定输出。
- * @Note:   支持后输入优先、按键 1 绝对优先、按键 2 绝对优先、中立四种模式。
- *          规则运行状态按“按键对”存放在池中，不按定义槽位索引；配置重载时
- *          已经按下的键仍按按下时的规则释放，不会卡键。
+ * @Brief:  SOCD 方向净化（参考 demo adv_socd.c）。
+ * @Note:   两个物理键分别映射为 ADV_SOCD 的 A/B 侧（adv.co = idx<<1 | side），
+ *          每个槽位保存两侧输出码和判定模式。
  */
 #include "keyadv_int.h"
 
-#define SOCD_POOL_MAX  (8U)
-#define SOCD_PAIR_NONE (0xFFU)
+#define ADV_SOCD_SIDE_A    (0U)
+#define ADV_SOCD_SIDE_B    (1U)
+#define ADV_SOCD_SIDE_NONE (2U)
 
-/* 一对物理键的 SOCD 运行状态；out 是当前真正输出的那一侧。 */
 typedef struct {
-    uint8_t  used;
-    uint8_t  k1;
-    uint8_t  k2;
-    uint8_t  d1;    /* keys[0] 物理按下 */
-    uint8_t  d2;    /* keys[1] 物理按下 */
-    uint8_t  out;   /* 0：无输出；1：输出 c1；2：输出 c2 */
-    uint8_t  last;  /* 最近按下的一侧：1/2 */
-    uint8_t  md;    /* ADV_SOCD_MD_*，按下时快照 */
-    uint32_t c1;    /* keys[0] 按下时缓存的键码 */
-    uint32_t c2;    /* keys[1] 按下时缓存的键码 */
-} socd_pair_t;
+    uint8_t  down[2];
+    uint8_t  out[2];
+    uint8_t  last;
+    uint8_t  mode;
+    rotkc_t  code[2];
+} adv_socd_grp_st_t;
 
-static socd_pair_t socd_pool[SOCD_POOL_MAX];
+static adv_socd_grp_st_t m_socd[KBD_ADV_SOCD_MAX];
 
-/* 根据两侧物理状态和模式计算应当输出的一侧。 */
-static uint8_t _want(const socd_pair_t *p_pair)
+static void _socd_group_reset(uint8_t idx)
 {
-    if ((p_pair->d1 != 0U) && (p_pair->d2 != 0U)) {
-        switch (p_pair->md) {
-            case ADV_SOCD_MD_K1:
-                return 1U;
-            case ADV_SOCD_MD_K2:
-                return 2U;
-            case ADV_SOCD_MD_NEUTRAL:
-                return 0U;
-            case ADV_SOCD_MD_LAST:
-            default:
-                return p_pair->last;
-        }
-    }
-    return (p_pair->d1 != 0U) ? 1U : ((p_pair->d2 != 0U) ? 2U : 0U);
+    memset(&m_socd[idx], 0, sizeof(m_socd[idx]));
+    m_socd[idx].last = ADV_SOCD_SIDE_NONE;
+    m_socd[idx].mode = ADV_SOCD_MODE_OFF;
 }
 
-/* 输出状态变化：先抬起旧键，再按下新键。 */
-static void _apply(socd_pair_t *p_pair, uint8_t idx)
+static void _socd_recalc(adv_socd_grp_st_t *p_grp)
 {
-    uint8_t want = _want(p_pair);
-    uint16_t src = ADV_SRC(ADV_SOCD, idx);
-    rotkc_t kc;
+    bool a = (p_grp->down[ADV_SOCD_SIDE_A] != 0U);
+    bool b = (p_grp->down[ADV_SOCD_SIDE_B] != 0U);
+    bool out[2] = {false, false};
 
-    if (want == p_pair->out) {
+    switch (p_grp->mode) {
+        case ADV_SOCD_MODE_NEUTRAL:
+            out[ADV_SOCD_SIDE_A] = a && !b;
+            out[ADV_SOCD_SIDE_B] = b && !a;
+            break;
+
+        case ADV_SOCD_MODE_LAST:
+            if (a && !b) {
+                out[ADV_SOCD_SIDE_A] = true;
+            }
+            else if (!a && b) {
+                out[ADV_SOCD_SIDE_B] = true;
+            }
+            else if (a && b) {
+                out[ADV_SOCD_SIDE_A] = (p_grp->last == ADV_SOCD_SIDE_A);
+                out[ADV_SOCD_SIDE_B] = (p_grp->last == ADV_SOCD_SIDE_B);
+            }
+            break;
+
+        case ADV_SOCD_MODE_A:
+            out[ADV_SOCD_SIDE_A] = a;
+            out[ADV_SOCD_SIDE_B] = b && !a;
+            break;
+
+        case ADV_SOCD_MODE_B:
+            out[ADV_SOCD_SIDE_A] = a && !b;
+            out[ADV_SOCD_SIDE_B] = b;
+            break;
+
+        case ADV_SOCD_MODE_OFF:
+        default:
+            out[ADV_SOCD_SIDE_A] = a;
+            out[ADV_SOCD_SIDE_B] = b;
+            break;
+    }
+
+    /* 先释放再按下，避免切换方向时两个对向键同时处于按下状态 */
+    for (uint8_t side = 0U; side < 2U; side++) {
+        if ((p_grp->out[side] != 0U) && !out[side]) {
+            if (adv_out_kc_valid(&p_grp->code[side])) {
+                adv_vkey_apply(&p_grp->code[side], false);
+            }
+            p_grp->out[side] = 0U;
+        }
+    }
+    for (uint8_t side = 0U; side < 2U; side++) {
+        if ((p_grp->out[side] == 0U) && out[side]) {
+            if (adv_out_kc_valid(&p_grp->code[side])) {
+                adv_vkey_apply(&p_grp->code[side], true);
+            }
+            p_grp->out[side] = 1U;
+        }
+    }
+}
+
+void adv_socd_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+{
+    uint16_t raw = p_kc->adv.co;
+    uint8_t idx = (uint8_t)(raw >> 1);
+    uint8_t side = (uint8_t)(raw & 1U);
+    adv_socd_grp_st_t *p_grp;
+    kadv_socd_t slot;
+
+    (void)ki;
+    (void)phc;
+    (void)now;
+
+    if (idx >= KBD_ADV_SOCD_MAX) {
         return;
     }
-    if (p_pair->out == 1U) {
-        kc.code = p_pair->c1;
-        (void)adv_act_up(&kc, src);
-    }
-    else if (p_pair->out == 2U) {
-        kc.code = p_pair->c2;
-        (void)adv_act_up(&kc, src);
-    }
-    p_pair->out = want;
-    if (want == 1U) {
-        kc.code = p_pair->c1;
-        (void)adv_act_down(&kc, src);
-    }
-    else if (want == 2U) {
-        kc.code = p_pair->c2;
-        (void)adv_act_down(&kc, src);
-    }
-}
+    p_st->u.socd.idx = idx;
+    p_st->u.socd.side = side;
+    p_st->u.socd.active = 1U;
+    p_grp = &m_socd[idx];
 
-/* 查找同按键对的运行状态。 */
-static socd_pair_t *_pair_find(uint8_t k1, uint8_t k2)
-{
-    for (uint8_t i = 0U; i < SOCD_POOL_MAX; i++) {
-        socd_pair_t *p_pair = &socd_pool[i];
-
-        if ((p_pair->used != 0U) && (p_pair->k1 == k1) && (p_pair->k2 == k2)) {
-            return p_pair;
+    if (pressed) {
+        if (keyadv_slot_read(ADV_SOCD, idx, &slot)) {
+            p_grp->mode = slot.mode;
+            p_grp->code[ADV_SOCD_SIDE_A] = slot.code[ADV_SOCD_SIDE_A];
+            p_grp->code[ADV_SOCD_SIDE_B] = slot.code[ADV_SOCD_SIDE_B];
         }
-    }
-    return NULL;
-}
-
-/* 查找或分配按键对的运行状态；池满返回 NULL。 */
-static socd_pair_t *_pair_alloc(uint8_t k1, uint8_t k2)
-{
-    socd_pair_t *p_pair = _pair_find(k1, k2);
-
-    if (p_pair != NULL) {
-        return p_pair;
-    }
-    for (uint8_t i = 0U; i < SOCD_POOL_MAX; i++) {
-        p_pair = &socd_pool[i];
-        if (p_pair->used == 0U) {
-            memset(p_pair, 0, sizeof(*p_pair));
-            p_pair->used = 1U;
-            p_pair->k1 = k1;
-            p_pair->k2 = k2;
-            return p_pair;
-        }
-    }
-    return NULL;
-}
-
-/* 规则失效（配置已删除/类型已改）时把该键当普通键透传。 */
-static void _pass_down(adv_pair_key_t *p_key, const rotkc_t *pkc)
-{
-    p_key->active = 1U;
-    p_key->pair = SOCD_PAIR_NONE;
-    p_key->side = 0xFFU;
-    p_key->code = pkc->code;
-    (void)adv_act_down(pkc, ADV_SRC(ADV_SOCD, 0U));
-}
-
-/* 按下：找到包含该物理键的规则，更新两侧状态并按模式输出。 */
-bool adv_socd_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
-{
-    kadv_def_t def;
-    adv_pair_key_t *p_key;
-    socd_pair_t *p_pair;
-    uint8_t idx = SOCD_PAIR_NONE;
-    uint8_t side;
-    uint8_t pair_idx;
-
-    (void)now;
-    if ((ki >= KBD_KEY_MAX) || (pkc == NULL) || (pkc->code == 0U)) {
-        return false;
-    }
-    if (adv_key_prepare(ki, ADV_SOCD) == NULL) {
-        return false;
-    }
-    p_key = &adv_keys[ki].socd;
-    if (p_key->active != 0U) {
-        /* 正常不会出现重复按下；保持原状态，避免重复输出。 */
-        return true;
-    }
-
-    for (uint8_t i = 0U; i < g_oba.def_cnt; i++) {
-        if (!keyadv_def_get(i, ADV_SOCD, &def) || (def.u.socd.n != 2U) ||
-            (def.u.socd.keys[0] >= KBD_KEY_MAX) || (def.u.socd.keys[1] >= KBD_KEY_MAX) ||
-            (def.u.socd.keys[0] == def.u.socd.keys[1])) {
-            continue;
-        }
-        if ((def.u.socd.keys[0] == ki) || (def.u.socd.keys[1] == ki)) {
-            idx = i;
-            break;
-        }
-    }
-    if (idx == SOCD_PAIR_NONE) {
-        _pass_down(p_key, pkc);
-        return true;
-    }
-
-    p_pair = _pair_alloc(def.u.socd.keys[0], def.u.socd.keys[1]);
-    if (p_pair == NULL) {
-        _pass_down(p_key, pkc);
-        return true;
-    }
-    pair_idx = (uint8_t)(p_pair - socd_pool);
-    side = (ki == p_pair->k1) ? 1U : 2U;
-    if ((side == 1U) && (p_pair->d1 != 0U)) {
-        return true; /* 同一侧重复按下 */
-    }
-    if ((side == 2U) && (p_pair->d2 != 0U)) {
-        return true;
-    }
-
-    p_pair->md = def.u.socd.md;
-    if (side == 1U) {
-        p_pair->c1 = pkc->code;
-        p_pair->d1 = 1U;
+        p_grp->down[side] = 1U;
+        p_grp->last = side;
     }
     else {
-        p_pair->c2 = pkc->code;
-        p_pair->d2 = 1U;
-    }
-    p_pair->last = side;
-    p_key->active = 1U;
-    p_key->pair = pair_idx;
-    p_key->side = (uint8_t)(side - 1U);
-    _apply(p_pair, pair_idx);
-    return true;
-}
+        p_grp->down[side] = 0U;
+        if (side == p_grp->last) {
+            uint8_t other = (uint8_t)(1U - side);
 
-/* 抬起：清除该侧并重新计算输出；两侧都抬起后回收运行状态。 */
-void adv_socd_on_release(uint8_t ki, uint32_t now)
-{
-    adv_pair_key_t *p_key;
-    socd_pair_t *p_pair;
-
-    (void)now;
-    if (ki >= KBD_KEY_MAX) {
-        return;
-    }
-    p_key = &adv_keys[ki].socd;
-    if (p_key->active == 0U) {
-        return;
-    }
-
-    if (p_key->pair == SOCD_PAIR_NONE) {
-        rotkc_t kc = { .code = p_key->code };
-
-        (void)adv_act_up(&kc, ADV_SRC(ADV_SOCD, 0U));
-    }
-    else if (p_key->pair < SOCD_POOL_MAX) {
-        uint8_t side = p_key->side;
-
-        p_pair = &socd_pool[p_key->pair];
-        if ((p_pair->used != 0U) &&
-            (((side == 0U) && (p_pair->k1 == ki)) ||
-             ((side == 1U) && (p_pair->k2 == ki)))) {
-            if (side == 0U) {
-                p_pair->d1 = 0U;
-            }
-            else {
-                p_pair->d2 = 0U;
-            }
-            _apply(p_pair, p_key->pair);
-            if ((p_pair->d1 == 0U) && (p_pair->d2 == 0U)) {
-                memset(p_pair, 0, sizeof(*p_pair));
-            }
+            p_grp->last = (p_grp->down[other] != 0U) ? other : ADV_SOCD_SIDE_NONE;
         }
     }
 
-    memset(p_key, 0, sizeof(*p_key));
+    _socd_recalc(p_grp);
 }
 
-/* union 槽位被其他 feature 复用前，先按抬起路径释放本键输出。 */
-void adv_socd_cancel_key(uint8_t ki)
+void adv_socd_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
-    adv_socd_on_release(ki, 0U);
+    (void)ki;
+    (void)now;
+    p_st->deadline = 0U;
 }
 
-/* 复位只清运行状态；已输出键由 core 的 panic 账本统一释放。 */
+void adv_socd_clear(keyadv_sta_t *p_st, uint8_t ki)
+{
+    uint8_t idx = p_st->u.socd.idx;
+    adv_socd_grp_st_t *p_grp;
+
+    (void)ki;
+    if (idx < KBD_ADV_SOCD_MAX) {
+        p_grp = &m_socd[idx];
+        for (uint8_t side = 0U; side < 2U; side++) {
+            if ((p_grp->out[side] != 0U) && adv_out_kc_valid(&p_grp->code[side])) {
+                (void)adv_out_up(&p_grp->code[side]);
+            }
+        }
+        _socd_group_reset(idx);
+    }
+    memset(&p_st->u, 0, sizeof(p_st->u));
+    p_st->phase = 0U;
+    p_st->deadline = 0U;
+}
+
 void adv_socd_reset(void)
 {
-    memset(socd_pool, 0, sizeof(socd_pool));
+    for (uint8_t i = 0U; i < KBD_ADV_SOCD_MAX; i++) {
+        adv_socd_grp_st_t *p_grp = &m_socd[i];
+
+        /* panic 后账本已清空，这里仅清除运行状态；初始化时同样安全。 */
+        for (uint8_t side = 0U; side < 2U; side++) {
+            if ((p_grp->out[side] != 0U) && adv_out_kc_valid(&p_grp->code[side])) {
+                (void)adv_out_up(&p_grp->code[side]);
+            }
+        }
+        _socd_group_reset(i);
+    }
 }

@@ -2,7 +2,6 @@ sdk_inc(./)
 
 sdk_app_src(
     keyadv.c
-    keyadv_key.c
     keyadv_out.c
     keyadv_tab.c
 
@@ -12,8 +11,8 @@ sdk_app_src(
     keyadv_macro.c
     keyadv_mt.c
     keyadv_tgl.c
-
     keyadv_socd.c
     keyadv_rs.c
-    keyadv_dks.c
+    keyadv_mpt.c
+    keyadv_end.c
 )
