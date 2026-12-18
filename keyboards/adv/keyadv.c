@@ -385,11 +385,6 @@ uint8_t keyadv_panic(void)
     return dirty;
 }
 
-uint8_t keyadv_take_dirty(void)
-{
-    return adv_out_take_dirty();
-}
-
 static bool _enqueue_event(uint8_t ki, const rotkc_t *pkc, uint8_t act, uint8_t flags)
 {
     adv_evt_t evt;

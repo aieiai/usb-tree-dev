@@ -10,6 +10,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#include "keycore.h"
 #include "keyref.h"
 #include "keyrpt.h"
 #include "keymouse.h"
@@ -29,7 +30,6 @@ typedef struct {
 } adv_out_ctx_t;
 
 static adv_out_ctx_t adv_out_ctx;
-static volatile uint8_t s_adv_dirty;
 
 /* 安静地输出一个基本键码；调用方必须已进入临界区。 */
 static uint8_t _emit_locked(const rotkc_t *pkc, bool down)
@@ -46,12 +46,12 @@ static uint8_t _emit_locked(const rotkc_t *pkc, bool down)
             if (down) {
                 if (keyref_inc(co)) {
                     keyrpt_kbd_add(co);
-                    dirty |= ADV_DIRTY_KBD;
+                    dirty |= KEYCORE_DIRTY_KBD;
                 }
             }
             else if (keyref_dec(co)) {
                 keyrpt_kbd_del(co);
-                dirty |= ADV_DIRTY_KBD;
+                dirty |= KEYCORE_DIRTY_KBD;
             }
             break;
         }
@@ -68,7 +68,7 @@ static uint8_t _emit_locked(const rotkc_t *pkc, bool down)
             else {
                 keyrpt_sys_del(sc);
             }
-            dirty |= ADV_DIRTY_SYS;
+            dirty |= KEYCORE_DIRTY_SYS;
             break;
         }
 
@@ -84,7 +84,7 @@ static uint8_t _emit_locked(const rotkc_t *pkc, bool down)
             else {
                 keyrpt_csm_del(cc);
             }
-            dirty |= ADV_DIRTY_CSM;
+            dirty |= KEYCORE_DIRTY_CSM;
             break;
         }
 
@@ -101,7 +101,7 @@ static uint8_t _emit_locked(const rotkc_t *pkc, bool down)
             break;
     }
 
-    s_adv_dirty |= dirty;
+    keycore_dirty_set(dirty);
     return dirty;
 }
 
@@ -265,16 +265,7 @@ uint8_t adv_out_panic(void)
     }
     p_ctx->out_cnt = 0U;
     memset(p_ctx->out, 0, sizeof(p_ctx->out));
-    s_adv_dirty |= dirty;
     taskEXIT_CRITICAL();
-    return dirty;
-}
-
-uint8_t adv_out_take_dirty(void)
-{
-    uint8_t dirty = s_adv_dirty;
-
-    s_adv_dirty = 0U;
     return dirty;
 }
 
@@ -282,6 +273,5 @@ void adv_out_reset(void)
 {
     taskENTER_CRITICAL();
     memset(&adv_out_ctx, 0, sizeof(adv_out_ctx));
-    s_adv_dirty = 0U;
     taskEXIT_CRITICAL();
 }

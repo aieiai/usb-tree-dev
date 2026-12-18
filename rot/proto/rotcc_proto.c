@@ -12,6 +12,7 @@
 #include "keycalib.h"
 #include "keymagnet.h"
 #include "keyevt.h"
+#include "keynom.h"
 
 
 #include "rotcc.h"
@@ -1002,6 +1003,7 @@ static void _handle_adv_def_set(const rotcc_msg_t *msg)
     _adv_wire_to_slot(ty, idx, &msg->payload[4]);
     p_oba->used_mask[ty] |= (uint16_t)(1U << idx);
     keyadv_cfg_end();
+    keynom_update_trg();
 
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
     if (state == rotsta_success) {
@@ -1043,6 +1045,7 @@ static void _handle_adv_def_del(const rotcc_msg_t *msg)
 
     map_changed = _adv_map_clear_slot(ty, idx);
     if (map_changed) {
+        keynom_update_trg();
         map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
     }
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
@@ -1084,6 +1087,7 @@ static rotsta_t _adv_reset_types(uint32_t mask)
         }
     }
     if (map_changed) {
+        keynom_update_trg();
         map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
     }
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
@@ -1120,6 +1124,7 @@ static rotsta_t _adv_factory_reset(void)
         }
     }
     if (map_changed) {
+        keynom_update_trg();
         map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
     }
 

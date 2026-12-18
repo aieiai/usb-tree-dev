@@ -41,11 +41,6 @@
 #define ADV_TAP_HOLD_MS     (10U)
 #define ADV_COMBO_TERM_MS   (30U)
 
-/* keyadv_take_dirty() / keyadv_panic() dirty mask. */
-#define ADV_DIRTY_KBD (1U << 0)
-#define ADV_DIRTY_CSM (1U << 1)
-#define ADV_DIRTY_SYS (1U << 2)
-
 /* keyadv_post_press()/release() event flags. */
 #define ADV_EVT_F_ADV      (1U << 0) /* mapping is KCT_ADV */
 #define ADV_EVT_F_WITHHELD (1U << 1) /* core suppressed output, adv owns it */
@@ -195,8 +190,6 @@ bool keyadv_key_owns(uint8_t ki);
 bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags);
 bool keyadv_post_release(uint8_t ki, const rotkc_t *pkc, uint8_t flags);
 
-/* 读取并清除 adv 线程直接输出产生的报告脏标记，由 core 每帧调用。 */
-uint8_t keyadv_take_dirty(void);
 uint8_t keyadv_panic(void);
 
 void keyadv_cfg_begin(void);

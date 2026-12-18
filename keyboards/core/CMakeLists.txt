@@ -7,4 +7,5 @@ sdk_app_src(
     keyfn.c
     keyosd.c
     keyprop.c
+    keynom.c
 )

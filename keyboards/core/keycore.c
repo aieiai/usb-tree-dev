@@ -65,10 +65,8 @@ typedef struct {
     volatile uint32_t frame_ntf_cnt;
     uint32_t *frame;
     uint16_t buf[2][KBD_KEY_MAX];
+    volatile uint8_t key_dirty;
     uint8_t  buf_idx : 1;
-    uint8_t  dirty_kbd :1;
-    uint8_t  dirty_csm :1;
-    uint8_t  dirty_sys :1;
     uint8_t  is_mon :1;
     uint8_t  is_flt :1;
     uint8_t  cal_susp :1;
@@ -79,19 +77,15 @@ static keycore_t g_keycore = {0};
 /* Press-time snapshot of keys suppressed by the advanced-key engine. */
 static uint8_t adv_held[KBD_KEY_MAX];
 
-static inline void _core_adv_dirty(uint8_t mask)
+void keycore_dirty_set(uint8_t mask)
 {
-    keycore_t *p_core = &g_keycore;
+    g_keycore.key_dirty |= mask;
+}
 
-    if ((mask & ADV_DIRTY_KBD) != 0U) {
-        p_core->dirty_kbd = true;
-    }
-    if ((mask & ADV_DIRTY_CSM) != 0U) {
-        p_core->dirty_csm = true;
-    }
-    if ((mask & ADV_DIRTY_SYS) != 0U) {
-        p_core->dirty_sys = true;
-    }
+/* 取走并清除当前报告脏标记。 */
+static inline uint8_t _core_dirty_take(void)
+{
+    return rotaomc_swap(g_keycore.key_dirty, 0U);
 }
 
 
@@ -155,8 +149,6 @@ static inline void _core_ms_report_enqueue(void)
 
 static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
 {
-    keycore_t *p_core = &g_keycore;
-
     rgb_effect_key_event(ki, true);
     keysnap_give(ki, 0U);
 
@@ -176,12 +168,12 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
                 }
                 /* Event queue full: release adv outputs, then degrade to a
                  * normal key so this press is not lost. */
-                _core_adv_dirty(keyadv_panic());
+                (void)keyadv_panic();
             }
 
             if (keyref_inc(co)) {
                 keyrpt_kbd_add(co);
-                p_core->dirty_kbd = true;
+                g_keycore.key_dirty |= KEYCORE_DIRTY_KBD;
             }
             (void)keyadv_post_press(ki, pkc, 0U);
             break;
@@ -190,14 +182,14 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
         case KCT_SYS:
             keysnap_give(ki, pkc->code);
             keyrpt_sys_add((uint8_t)pkc->sys.co);
-            p_core->dirty_sys = true;
+            g_keycore.key_dirty |= KEYCORE_DIRTY_SYS;
             (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
         case KCT_CSM:
             keysnap_give(ki, pkc->code);
             keyrpt_csm_add(pkc->csm.co);
-            p_core->dirty_csm = true;
+            g_keycore.key_dirty |= KEYCORE_DIRTY_CSM;
             (void)keyadv_post_press(ki, pkc, 0U);
             break;
 
@@ -210,7 +202,7 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
         case KCT_ADV:
             keysnap_give(ki, pkc->code);
             if (!keyadv_post_press(ki, pkc, ADV_EVT_F_ADV)) {
-                _core_adv_dirty(keyadv_panic());
+                (void)keyadv_panic();
             }
             break;
 
@@ -234,7 +226,6 @@ static inline void _core_press(uint8_t ki, const rotkc_t *pkc)
 /* 抬起：用按下时记录的键码判断类型，避免中途切层释放到错误的通道。 */
 static inline void _core_release(uint8_t ki)
 {
-    keycore_t *p_core = &g_keycore;
     rotkc_t *pkc = &(rotkc_t){ .code = keysnap_take(ki) };
 
     rgb_effect_key_event(ki, false);
@@ -257,19 +248,19 @@ static inline void _core_release(uint8_t ki)
             uint8_t co = (uint8_t)pkc->kbd.co;
             if (keyref_dec(co)) {
                 keyrpt_kbd_del(co);
-                p_core->dirty_kbd = true;
+                g_keycore.key_dirty |= KEYCORE_DIRTY_KBD;
             }
             break;
         }
 
         case KCT_SYS:
             keyrpt_sys_del((uint8_t)pkc->sys.co);
-            p_core->dirty_sys = true;
+            g_keycore.key_dirty |= KEYCORE_DIRTY_SYS;
             break;
 
         case KCT_CSM:
             keyrpt_csm_del(pkc->csm.co);
-            p_core->dirty_csm = true;
+            g_keycore.key_dirty |= KEYCORE_DIRTY_CSM;
             break;
 
         case KCT_MS:
@@ -306,9 +297,6 @@ static void core_process(uint32_t frames)
     /* HID 发送关闭时该参数仅用于鼠标补帧 */
     (void)frames;
 
-    /* adv 线程直接输出并置脏标记；这里只合并待刷新的报告位。 */
-    _core_adv_dirty(keyadv_take_dirty());
-
     uint8_t cur_layer = keymap_get_effective_layer();
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
         keyevt_t *p_evt = &g_keyevt[ki];
@@ -329,20 +317,18 @@ static void core_process(uint32_t frames)
     }
 
 #if KEYHID_EN
-    keycore_t *p_core = &g_keycore;
+    uint8_t dirty = _core_dirty_take();
+
     /* 键盘报告先行，保证打字延迟不受鼠标周期上报影响。 */
-    if (p_core->dirty_kbd) {
-        p_core->dirty_kbd = false;
+    if ((dirty & KEYCORE_DIRTY_KBD) != 0U) {
         _core_report_enqueue_id(keyprop_is_6kro() ? KRPT_ID_6KRO : KRPT_ID_NKRO);
     }
 
-    if (p_core->dirty_csm) {
-        p_core->dirty_csm = false;
+    if ((dirty & KEYCORE_DIRTY_CSM) != 0U) {
         _core_report_enqueue_id(KRPT_ID_CSM);
     }
 
-    if (p_core->dirty_sys) {
-        p_core->dirty_sys = false;
+    if ((dirty & KEYCORE_DIRTY_SYS) != 0U) {
         _core_report_enqueue_id(KRPT_ID_SYS);
     }
 
@@ -361,11 +347,10 @@ static void core_process(uint32_t frames)
 /* 校准等禁止打字的场景：释放所有键并清空鼠标状态。 */
 static void core_report_clr(void)
 {
-    keycore_t *p_core = &g_keycore;
     bool active = keymouse_active();
 
     /* 先释放 adv 已输出的所有键，避免校准期间残留。 */
-    _core_adv_dirty(keyadv_panic());
+    (void)keyadv_panic();
 
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         _core_release(ki);
@@ -374,18 +359,17 @@ static void core_report_clr(void)
     keymouse_reset();
     keyrpt_ms_clr();
 
-    if (p_core->dirty_kbd) {
-        p_core->dirty_kbd = false;
+    uint8_t dirty = _core_dirty_take();
+
+    if ((dirty & KEYCORE_DIRTY_KBD) != 0U) {
         _core_report_enqueue_id(keyprop_is_6kro() ? KRPT_ID_6KRO : KRPT_ID_NKRO);
     }
 
-    if (p_core->dirty_csm) {
-        p_core->dirty_csm = false;
+    if ((dirty & KEYCORE_DIRTY_CSM) != 0U) {
         _core_report_enqueue_id(KRPT_ID_CSM);
     }
 
-    if (p_core->dirty_sys) {
-        p_core->dirty_sys = false;
+    if ((dirty & KEYCORE_DIRTY_SYS) != 0U) {
         _core_report_enqueue_id(KRPT_ID_SYS);
     }
 
@@ -488,7 +472,7 @@ static void _thread_entry_core(void *arg)
         uint32_t usb_gen = hal_kbd_usb_generation();
         if (usb_gen != p_core->usb_gen) {
             p_core->usb_gen = usb_gen;
-            _core_adv_dirty(keyadv_panic());
+            (void)keyadv_panic();
             _core_ms_state_clear();
             keyhid_queue_clear();
             _core_report_enqueue_id(KRPT_ID_MS);

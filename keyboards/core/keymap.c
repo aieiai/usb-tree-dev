@@ -2,6 +2,7 @@
 #include "flash_layout.h"
 #include "keymap.h"
 #include "keycode.h"
+#include "keynom.h"
 
 #define TAG "keymap: "
 
@@ -94,6 +95,7 @@ rotsta_t keymap_reset(void)
 {
     _keymap_load_defaults();
     keymap_set_layer_override(KEYMAP_LAYER_NONE);
+    keynom_update_trg();
     return rotsta_success;
 }
 
@@ -126,6 +128,7 @@ rotsta_t keymap_set_kc(uint8_t layer, uint8_t key, uint32_t code)
     }
 
     p_obm->keymap[p_obm->sys_cur][layer][key] = code;
+    keynom_update_trg();
     return rotsta_success;
 }
 
@@ -141,6 +144,7 @@ rotsta_t keymap_set_active_layer(uint8_t layer)
         return rotsta_invalid_argument;
     }
     g_obm.map_cur = layer;
+    keynom_update_trg();
     return rotsta_success;
 }
 
@@ -159,6 +163,7 @@ uint8_t keymap_get_effective_layer(void)
 void keymap_set_layer_override(uint8_t layer)
 {
     s_layer_override = (layer < KBD_MAP_MAX) ? layer : KEYMAP_LAYER_NONE;
+    keynom_update_trg();
 }
 
 uint8_t keymap_get_active_sys(void)
@@ -173,6 +178,7 @@ rotsta_t keymap_set_active_sys(uint8_t sys)
         return rotsta_invalid_argument;
     }
     g_obm.sys_cur = sys;
+    keynom_update_trg();
     return rotsta_success;
 }
 

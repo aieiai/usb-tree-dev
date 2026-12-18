@@ -6,12 +6,11 @@
 #include "keyevt.h"
 #include "keyaxis.h"
 #include "keyprop.h"
-#include "keymagnet.h"
+#include "keynom.h"
 
 #include <string.h>
 
 keyevt_t g_keyevt[KBD_KEY_MAX] = {0};
-
 
 /**
  * @brief:
@@ -25,10 +24,9 @@ void keyevt_init(void)
         keyattr_t *p_attr = &g_obkp.attr[ki];
         
         memset(p_evt, 0, sizeof(keyevt_t));
-        p_evt->pv = keymag_du2pt(ki, p_attr->nom.dst_p);
-        p_evt->rv = keymag_du2pt(ki, p_attr->nom.dst_r);
         p_evt->axis_para = &g_keyaxis_para[p_attr->axis.ty];
     }
+    keynom_init();
 }
 
 void keyevt_reload(void)
@@ -37,8 +35,7 @@ void keyevt_reload(void)
         keyevt_t *p_evt = &g_keyevt[ki];
         keyattr_t *p_attr = &g_obkp.attr[ki];
         
-        p_evt->pv = keymag_du2pt(ki, p_attr->nom.dst_p);
-        p_evt->rv = keymag_du2pt(ki, p_attr->nom.dst_r);
         p_evt->axis_para = &g_keyaxis_para[p_attr->axis.ty];
     }
+    keynom_reload();
 }

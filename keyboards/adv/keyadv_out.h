@@ -22,11 +22,8 @@ bool adv_out_up(const rotkc_t *pkc);
 /* 与 demo 的 adv_vkey_apply 一致：输出后等待一帧周期，避免连续变化被主机合并。 */
 void adv_vkey_apply(const rotkc_t *pkc, bool pressed);
 
-/* 释放 adv 账本中的全部输出，返回需要刷新的报告位（ADV_DIRTY_*）。 */
+/* 释放 adv 账本中的全部输出，返回需要刷新的报告位（KEYCORE_DIRTY_*）。 */
 uint8_t adv_out_panic(void);
-
-/* 读取并清除 adv 输出产生的报告脏标记。 */
-uint8_t adv_out_take_dirty(void);
 
 /* 初始化/重新初始化账本；只允许在初始化阶段调用。 */
 void adv_out_reset(void);

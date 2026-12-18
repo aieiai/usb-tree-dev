@@ -78,8 +78,8 @@ typedef struct {
     uint16_t    valp; // value pre
     int16_t     vald; // value delta
     int16_t     valdp; // value delta pre
-    uint16_t    pv; //press value
-    uint16_t    rv; //release value
+    uint16_t    pv; //press value (当前生效阈值)
+    uint16_t    rv; //release value (当前生效阈值)
     float       dst;
 } __attribute__((aligned(4))) keyevt_t;
 
