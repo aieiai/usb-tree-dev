@@ -34,6 +34,7 @@ static const uint8_t s_slot_max[ADV_MAX] = {
     [ADV_RS]       = KBD_ADV_RS_MAX,
     [ADV_MPT]      = KBD_ADV_MPT_MAX,
     [ADV_END]      = KBD_ADV_END_MAX,
+    [ADV_DKS]      = KBD_ADV_DKS_MAX,
 };
 
 uint8_t keyadv_slot_max(uint8_t ty)
@@ -54,6 +55,7 @@ static void *_slot_addr(oba_t *p_oba, uint8_t ty, uint8_t idx)
         case ADV_RS:       return &p_oba->rs[idx];
         case ADV_MPT:      return &p_oba->mpt[idx];
         case ADV_END:      return &p_oba->end[idx];
+        case ADV_DKS:      return &p_oba->dks[idx];
         default:           return NULL;
     }
 }
@@ -71,6 +73,7 @@ static uint16_t _slot_size(uint8_t ty)
         case ADV_RS:       return (uint16_t)sizeof(kadv_rs_t);
         case ADV_MPT:      return (uint16_t)sizeof(kadv_mpt_t);
         case ADV_END:      return (uint16_t)sizeof(kadv_end_t);
+        case ADV_DKS:      return (uint16_t)sizeof(kadv_dks_t);
         default:           return 0U;
     }
 }
@@ -194,6 +197,33 @@ static bool _end_valid(const kadv_end_t *p)
            (p->release_code.code == 0U || valid1);
 }
 
+/* DKS：顶部/底部阈值合法，最多 8 个完整键码且至少有一个绑定了动作事件。 */
+static bool _dks_valid(const kadv_dks_t *p)
+{
+    bool any = false;
+
+    if ((p->top_depth < 100U) || (p->top_depth > 3900U) ||
+        (p->bot_depth < 200U) || (p->bot_depth > 4000U) ||
+        (p->bot_depth < (uint16_t)(p->top_depth + 100U))) {
+        return false;
+    }
+    for (uint8_t i = 0U; i < KBD_ADV_DKS_KEY_MAX; i++) {
+        if (p->key_code[i].code == 0U) {
+            if (p->key_event[i].buffer != 0U) {
+                return false;
+            }
+            continue;
+        }
+        if (!_out_code_valid(p->key_code[i].code)) {
+            return false;
+        }
+        if (p->key_event[i].buffer != 0U) {
+            any = true;
+        }
+    }
+    return any;
+}
+
 static bool _socd_valid(const kadv_socd_t *p)
 {
     return (p->mode < ADV_SOCD_MODE_MAX) &&
@@ -280,6 +310,7 @@ static bool _slot_valid(uint8_t ty, const void *p)
         case ADV_RS:       return _rs_valid((const kadv_rs_t *)p);
         case ADV_MPT:      return _mpt_valid((const kadv_mpt_t *)p);
         case ADV_END:      return _end_valid((const kadv_end_t *)p);
+        case ADV_DKS:      return _dks_valid((const kadv_dks_t *)p);
         default:           return false;
     }
 }

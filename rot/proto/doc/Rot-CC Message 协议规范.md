@@ -342,26 +342,26 @@
 
 # 高级键
 
-参数区 `g_oba`：格式版本 1，采用按类型独立槽位布局。每类高级键固定 16 个槽位（`ADV_SLOT_MAX=16`），
+参数区 `g_oba`：格式版本 4，采用按类型独立槽位布局。每类高级键固定 16 个槽位（`ADV_SLOT_MAX=16`），
 `used_mask[ty]` 的 bit(idx) 表示该槽位已启用；键位映射通过 `rotkc.adv.sy`（类型）和 `rotkc.adv.co`（类型内槽位下标）引用。
-类型枚举：0 COMBO / 1 SHORTCUT / 2 REPLACE / 3 MACRO / 4 MT / 5 TGL / 6 SOCD / 7 RS / 8 MPT / 9 END。
+类型枚举：0 COMBO / 1 SHORTCUT / 2 REPLACE / 3 MACRO / 4 MT / 5 TGL / 6 SOCD / 7 RS / 8 MPT / 9 END / 10 DKS。
 
 |cmd|subcmd|reserve|payload|response|
 |---|---|---|---|---|
-|0x07|0x00|0x0000||32 byte 信息（布局见下）|
-|0x07|0x01|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|32 byte 定义条目（未启用槽位返回全 0）|
-|0x07|0x08|0x0000|`{u8 ty; u8 start; u8 count; u8 rsv}`|`count * 32` byte 定义条目|
+|0x07|0x00|0x0000||36 byte 信息（布局见下）|
+|0x07|0x01|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|定义条目（DKS 48 byte，其余 32 byte；未启用槽位返回全 0）|
+|0x07|0x08|0x0000|`{u8 ty; u8 start; u8 count; u8 rsv}`|`count * 条目长度` byte（DKS 48，其余 32）|
 |0x07|0x09|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|0x00: succeed（清空槽位并清除映射到该槽位的键位）|
-|0x07|0x02|0x0000|`{u8 ty; u8 idx; u8 rsv[2]; 32 byte 定义条目}`|0x00: succeed（置 used_mask）|
+|0x07|0x02|0x0000|`{u8 ty; u8 idx; u8 rsv[2]; 定义条目}`|0x00: succeed（置 used_mask；条目长度按 ty 区分）|
 |0x07|0x03|0x0000|`{u8 slot; u8 rsv; u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤（slot 为宏槽位，每槽最多 16 步）|
 |0x07|0x04|0x0000|`{u8 slot; u8 rsv; u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
 |0x07|0x05|0x0000||0x00: succeed（整表校验 + 落盘）|
 |0x07|0x06|0x0000||0x00: succeed（恢复全部高级键默认值，破坏性）|
 |0x07|0x07|0x0000|`{u16 combo_term_ms; u16 tap_hold_ms}`|0x00: succeed|
 
-INFO 32 byte：`{u16 version; u8 slot_max; u8 rsv; u16 macro_step_max; u16 rsv2; u16 combo_term_ms; u16 tap_hold_ms; u16 used_mask[10]}`。
+INFO 36 byte：`{u16 version; u8 slot_max; u8 rsv; u16 macro_step_max; u16 rsv2; u16 combo_term_ms; u16 tap_hold_ms; u16 used_mask[11]; u16 rsv3}`。
 
-定义条目固定 32 byte（小端），不同 ty 复用同一容器：
+定义条目小端：普通类型 32 byte，DKS 为 48 byte（容纳 `rotkc_t key_code[8]`），不同 ty 复用同一头部：
 
 |偏移|字段|
 |---|---|
@@ -382,17 +382,19 @@ INFO 32 byte：`{u16 version; u8 slot_max; u8 rsv; u16 macro_step_max; u16 rsv2;
 |RS|同 SOCD：`rotkc_t code[2]` @4；`u8 mode` @12 |
 |MPT|`u16 depth[3]` @4（µm，0 表示该级不启用）；`rotkc_t code[3]` @12（每级输出）|
 |END|`rotkc_t code` @4（按住输出）；`rotkc_t release_code` @8（松开点按）|
+|DKS（48 byte）|`u16 top_depth` @4（起始/完全释放深度，µm，≥100）；`u16 bot_depth` @6（触底/抬起深度，µm，≤4000 且 ≥top_depth+100）；`rotkc_t key_code[8]` @8（完整键码 8×4B，code==0 为空槽）；`u8 key_event[8]` @40（每键 8 bit 事件：`buffer` 或按位 `act0_u2d/act0_d2u/act1_u2d/act1_d2u/act2_u2d/act2_d2u/act3_u2d/act3_d2u`，bit(2a)=阶段a按下，bit(2a+1)=阶段a抬起；阶段0按下初段/1按下触底/2抬起初段/3完全释放，阶段3按下为点按）；flags @1|
 
 宏步骤固定 8 byte：`{u16 delay_ms; u8 op; u8 rsv; rotkc_t code}`。`op`：0 TAP、1 DOWN、2 UP。每槽独立保存，最大 16 步。
 
 映射说明：
 
-- MT/TGL/MPT/END/SHORTCUT/REPLACE/MACRO 等通过映射键的 `adv.sy=ty`、`adv.co=槽位` 触发。
+- MT/TGL/MPT/END/DKS/SHORTCUT/REPLACE/MACRO 等通过映射键的 `adv.sy=ty`、`adv.co=槽位` 触发。
+- DKS 行为参考量产 `sk_dks.c`：阶段 0（按下过 top_depth）、阶段 1（按下过 bot_depth）、阶段 2（从触底回升过 bot_depth）、阶段 3（完全释放，回升过 top_depth-100µm）；阶段 1/2/3 会自动抬起之前按下且未配置抬起的键码，阶段 3 的按下事件为点按；输出事件入队后按 5ms（不同键）/8ms（同键）间隔派发；运行时按轴体实际行程钳制阈值。
 - SOCD/RS 每槽位需要两个物理键分别映射到 A/B 侧：`adv.co = (slot << 1) | side`（side 0=A，1=B），输出码取自槽位 `code[2]`。
 - COMBO 的参与键由定义中的物理键索引 `keys[]` 决定，core 按下时抑制这些普通键并交给高级键线程判定；也可以额外映射 `ADV_COMBO(slot)`。
 - `DEF_DEL` 只清空该槽位和 used_mask，并清除引用该槽位的键位映射；槽位号保持稳定，不再前移后续槽位。
 - `COMMIT` 校验整表（头部、used_mask、所有启用槽位的参数合法性）；校验失败返回参数错误且不落盘。
-- 系统复位 0x00/0x04 的高级键位：bit2 MT、bit3 COMBO、bit4 SHORTCUT、bit5 REPLACE、bit6 MACRO、bit7 TGL、bit8 SOCD、bit9 RS、bit10 MPT、bit11 END。
+- 系统复位 0x00/0x04 的高级键位：bit2 MT、bit3 COMBO、bit4 SHORTCUT、bit5 REPLACE、bit6 MACRO、bit7 TGL、bit8 SOCD、bit9 RS、bit10 MPT、bit11 END、bit12 DKS。
 
 ---
 

@@ -16,7 +16,7 @@
 #include "keycode.h"
 
 #define MAGIC_OBA 0x4B414244U /* 'KABD' */
-#define OBA_VER   1U
+#define OBA_VER   4U /* 格式版本；DKS 改为完整 rotkc_t 键码后升级，旧数据自动回默认值 */
 
 /* 每类高级键独立的槽位数量上限，映射键的 adv.co 是本类型槽位下标。 */
 #define ADV_SLOT_MAX            (16U)
@@ -30,10 +30,12 @@
 #define KBD_ADV_SHORTCUT_MAX    (ADV_SLOT_MAX)
 #define KBD_ADV_REPLACE_MAX     (ADV_SLOT_MAX)
 #define KBD_ADV_MACRO_MAX       (ADV_SLOT_MAX)
+#define KBD_ADV_DKS_MAX         (ADV_SLOT_MAX)
 
 #define ADV_COMBO_KEY_MAX   (4U)
 #define ADV_CHORD_MAX       (4U)
 #define KBD_ADV_MPT_LEVELS  (3U)
+#define KBD_ADV_DKS_KEY_MAX (8U)
 /* 每个宏槽位独立保存的步骤数上限（不再使用全局共享步骤池）。 */
 #define KBD_ADV_MACRO_STEP_MAX (16U)
 
@@ -99,6 +101,40 @@ typedef struct {
     rotkc_t release_code;
 } __attribute__((aligned(4))) kadv_end_t;
 
+/*
+ * DKS 键码事件：buffer 为原始 8 bit 事件掩码，bit 为按位定义，调试时可直接展开查看。
+ * bit(2*a)=阶段 a 按下(U2D)，bit(2*a+1)=阶段 a 抬起(D2U)：
+ *   阶段0 按下初段、阶段1 按下触底、阶段2 抬起初段、阶段3 完全释放。
+ */
+typedef union {
+    uint8_t buffer;
+    struct {
+        uint8_t act0_u2d:1;
+        uint8_t act0_d2u:1;
+        uint8_t act1_u2d:1;
+        uint8_t act1_d2u:1;
+        uint8_t act2_u2d:1;
+        uint8_t act2_d2u:1;
+        uint8_t act3_u2d:1;
+        uint8_t act3_d2u:1;
+    } bit;
+} kadv_dks_evt_t;
+
+_Static_assert(sizeof(kadv_dks_evt_t) == 1U, "kadv_dks_evt_t must be 1 byte");
+
+/*
+ * DKS（Dynamic Keystroke）：两个深度阈值 + 最多 8 个完整 rotkc_t 键码，
+ * 每个键码通过 8 bit 事件位绑定到 4 个动作阶段（参考量产 sk_dks.c）。
+ */
+typedef struct {
+    uint16_t top_depth;                  /* 起始/完全释放深度（µm，距顶部） */
+    uint16_t bot_depth;                  /* 触底/抬起深度（µm，距顶部） */
+    rotkc_t  key_code[KBD_ADV_DKS_KEY_MAX]; /* 完整键码，code==0 为空槽 */
+    kadv_dks_evt_t key_event[KBD_ADV_DKS_KEY_MAX];
+    uint8_t  flags;
+    uint8_t  rsv[3];
+} __attribute__((aligned(4))) kadv_dks_t;
+
 typedef struct {
     rotkc_t code[2];
     uint8_t mode;
@@ -161,6 +197,7 @@ typedef struct {
     kadv_rs_t       rs[KBD_ADV_RS_MAX];
     kadv_mpt_t      mpt[KBD_ADV_MPT_MAX];
     kadv_end_t      end[KBD_ADV_END_MAX];
+    kadv_dks_t      dks[KBD_ADV_DKS_MAX];
 } __attribute__((aligned(4))) oba_t;
 
 _Static_assert(sizeof(kadv_step_t) == 8U, "kadv_step_t must be 8 bytes");
@@ -168,6 +205,7 @@ _Static_assert(sizeof(kadv_mt_t) == 12U, "kadv_mt_t must be 12 bytes");
 _Static_assert(sizeof(kadv_tgl_t) == 8U, "kadv_tgl_t must be 8 bytes");
 _Static_assert(sizeof(kadv_mpt_t) == 20U, "kadv_mpt_t must be 20 bytes");
 _Static_assert(sizeof(kadv_end_t) == 8U, "kadv_end_t must be 8 bytes");
+_Static_assert(sizeof(kadv_dks_t) == 48U, "kadv_dks_t must be 48 bytes");
 _Static_assert(sizeof(kadv_socd_t) == 12U, "kadv_socd_t must be 12 bytes");
 _Static_assert(sizeof(kadv_rs_t) == 12U, "kadv_rs_t must be 12 bytes");
 _Static_assert(sizeof(kadv_combo_t) == 28U, "kadv_combo_t must be 28 bytes");

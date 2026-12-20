@@ -601,6 +601,7 @@ enum {
     ADV_RS,
     ADV_MPT,
     ADV_END,
+    ADV_DKS,
     ADV_MAX,
 };
 _Static_assert((ADV_MAX-1) <= (0x01 << KCS_MRG), "ADV_MAX must be 'KCS_MRG' bits!");

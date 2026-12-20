@@ -74,6 +74,17 @@ typedef struct {
 } keyadv_sta_end_t;
 
 typedef struct {
+    uint8_t  active;      /* 一次按压周期进行中（阶段0..3） */
+    uint8_t  bottom;      /* 已触底（阶段1进行中，等待抬起触发阶段2） */
+    uint8_t  down_mask;   /* 本键各行 KCT_KBD 输出当前是否按住 */
+    uint8_t  rsv;
+    uint16_t top_depth;
+    uint16_t bot_depth;
+    rotkc_t  key_code[KBD_ADV_DKS_KEY_MAX];
+    kadv_dks_evt_t key_event[KBD_ADV_DKS_KEY_MAX];
+} keyadv_sta_dks_t;
+
+typedef struct {
     uint8_t  idx;
     uint8_t  side;
     uint8_t  active;
@@ -112,6 +123,7 @@ typedef struct {
         keyadv_sta_tgl_t tgl;
         keyadv_sta_mpt_t mpt;
         keyadv_sta_end_t end;
+        keyadv_sta_dks_t dks;
         keyadv_sta_socd_t socd;
         keyadv_sta_rs_t rs;
         keyadv_sta_combo_t combo;
@@ -169,6 +181,13 @@ void adv_mpt_clear(keyadv_sta_t *p_st, uint8_t ki);
 void adv_end_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
 void adv_end_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
 void adv_end_clear(keyadv_sta_t *p_st, uint8_t ki);
+
+void adv_dks_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
+void adv_dks_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_dks_clear(keyadv_sta_t *p_st, uint8_t ki);
+bool adv_dks_tick(uint32_t now, uint32_t *next);
+bool adv_dks_busy(void);
+void adv_dks_reset(void);
 
 void adv_socd_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
 void adv_socd_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);

@@ -395,6 +395,9 @@ static void _handle_sys_reset(const rotcc_msg_t *msg)
     if ((options & ROTCC_RESET_ADV_END) != 0U) {
         adv_mask |= (1UL << ADV_END);
     }
+    if ((options & ROTCC_RESET_ADV_DKS) != 0U) {
+        adv_mask |= (1UL << ADV_DKS);
+    }
 
     if (options == ROTCC_RESET_ALL) {
         /* 0xFFFFFFFF：键盘/高级键全部恢复出厂；RGB 模块当前不存在。 */
@@ -673,11 +676,16 @@ static void _adv_get_kc(const uint8_t *p, rotkc_t *kc)
     kc->code = rotutil_get_le32(p);
 }
 
-/* 把某个槽位编码成 32 B 上线条目。 */
+static uint16_t _adv_wire_len(uint8_t ty)
+{
+    return (ty == ADV_DKS) ? ROTCC_ADV_DKS_WIRE_LEN : ROTCC_ADV_DEF_WIRE_LEN;
+}
+
+/* 把某个槽位编码成线定义条目（DKS 48 B，其余 32 B）。 */
 static void _adv_slot_to_wire(uint8_t ty, uint8_t idx, uint8_t *wire)
 {
     oba_t *p_oba = &g_oba;
-    memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
+    memset(wire, 0, _adv_wire_len(ty));
     wire[0] = ty;
 
     switch (ty) {
@@ -749,6 +757,17 @@ static void _adv_slot_to_wire(uint8_t ty, uint8_t idx, uint8_t *wire)
             _adv_put_kc(&wire[4], &p_oba->end[idx].code);
             _adv_put_kc(&wire[8], &p_oba->end[idx].release_code);
             break;
+        case ADV_DKS: {
+            const kadv_dks_t *p = &p_oba->dks[idx];
+            wire[1] = p->flags;
+            rotutil_put_le16(&wire[4], p->top_depth);
+            rotutil_put_le16(&wire[6], p->bot_depth);
+            for (uint8_t i = 0U; i < KBD_ADV_DKS_KEY_MAX; i++) {
+                _adv_put_kc(&wire[8U + i * 4U], &p->key_code[i]);
+                wire[40U + i] = p->key_event[i].buffer;
+            }
+            break;
+        }
         default:
             break;
     }
@@ -838,6 +857,18 @@ static void _adv_wire_to_slot(uint8_t ty, uint8_t idx, const uint8_t *wire)
             _adv_get_kc(&wire[4], &p_oba->end[idx].code);
             _adv_get_kc(&wire[8], &p_oba->end[idx].release_code);
             break;
+        case ADV_DKS: {
+            kadv_dks_t *p = &p_oba->dks[idx];
+            memset(p, 0, sizeof(*p));
+            p->flags = wire[1];
+            p->top_depth = rotutil_get_le16(&wire[4]);
+            p->bot_depth = rotutil_get_le16(&wire[6]);
+            for (uint8_t i = 0U; i < KBD_ADV_DKS_KEY_MAX; i++) {
+                _adv_get_kc(&wire[8U + i * 4U], &p->key_code[i]);
+                p->key_event[i].buffer = wire[40U + i];
+            }
+            break;
+        }
         default:
             break;
     }
@@ -858,6 +889,7 @@ static void _adv_type_clear(uint8_t ty)
         case ADV_RS:       memset(p_oba->rs, 0, sizeof(p_oba->rs)); break;
         case ADV_MPT:      memset(p_oba->mpt, 0, sizeof(p_oba->mpt)); break;
         case ADV_END:      memset(p_oba->end, 0, sizeof(p_oba->end)); break;
+        case ADV_DKS:      memset(p_oba->dks, 0, sizeof(p_oba->dks)); break;
         default:           return;
     }
     p_oba->used_mask[ty] = 0U;
@@ -913,12 +945,13 @@ static void _handle_adv_info(const rotcc_msg_t *msg)
     (void)rotcc_proto_reply(msg, info, sizeof(info));
 }
 
-/* 0x07/01：按类型+槽位读取一条定义。 */
+/* 0x07/01：按类型+槽位读取一条定义（DKS 返回 48 B，其余 32 B）。 */
 static void _handle_adv_def_get(const rotcc_msg_t *msg)
 {
-    uint8_t wire[ROTCC_ADV_DEF_WIRE_LEN];
+    uint8_t wire[ROTCC_ADV_DKS_WIRE_LEN];
     uint8_t ty;
     uint8_t idx;
+    uint16_t len;
 
     if (msg->payload_len != 4U) {
         _reply_status(msg, rotsta_invalid_argument);
@@ -930,14 +963,15 @@ static void _handle_adv_def_get(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
+    len = _adv_wire_len(ty);
     if (!keyadv_slot_used(ty, idx)) {
-        memset(wire, 0, sizeof(wire));
+        memset(wire, 0, len);
         wire[0] = ty;
     }
     else {
         _adv_slot_to_wire(ty, idx, wire);
     }
-    (void)rotcc_proto_reply(msg, wire, sizeof(wire));
+    (void)rotcc_proto_reply(msg, wire, len);
 }
 
 /* 0x07/08：批量读取同一类型的槽位。 */
@@ -946,6 +980,7 @@ static void _handle_adv_def_list(const rotcc_msg_t *msg)
     uint8_t ty;
     uint8_t start;
     uint8_t count;
+    uint16_t entry_len;
     uint32_t size;
 
     if (msg->payload_len != 4U) {
@@ -960,20 +995,21 @@ static void _handle_adv_def_list(const rotcc_msg_t *msg)
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    size = (uint32_t)count * ROTCC_ADV_DEF_WIRE_LEN;
+    entry_len = _adv_wire_len(ty);
+    size = (uint32_t)count * entry_len;
     if (size > sizeof(s_key_payload)) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
     for (uint8_t i = 0U; i < count; i++) {
         uint8_t idx = (uint8_t)(start + i);
-        uint8_t *wire = &s_key_payload[i * ROTCC_ADV_DEF_WIRE_LEN];
+        uint8_t *wire = &s_key_payload[(uint32_t)i * entry_len];
 
         if (keyadv_slot_used(ty, idx)) {
             _adv_slot_to_wire(ty, idx, wire);
         }
         else {
-            memset(wire, 0, ROTCC_ADV_DEF_WIRE_LEN);
+            memset(wire, 0, entry_len);
             wire[0] = ty;
         }
     }
@@ -988,13 +1024,21 @@ static void _handle_adv_def_set(const rotcc_msg_t *msg)
     uint8_t idx;
     rotsta_t state;
 
-    if (msg->payload_len != (4U + ROTCC_ADV_DEF_WIRE_LEN)) {
+    if (msg->payload_len < 4U) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
     ty = msg->payload[0];
+    if (ty >= ADV_MAX) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    if (msg->payload_len != (uint16_t)(4U + _adv_wire_len(ty))) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
     idx = msg->payload[1];
-    if ((ty >= ADV_MAX) || (idx >= keyadv_slot_max(ty))) {
+    if (idx >= keyadv_slot_max(ty)) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
@@ -1018,7 +1062,7 @@ static void _handle_adv_def_del(const rotcc_msg_t *msg)
     oba_t *p_oba = &g_oba;
     uint8_t ty;
     uint8_t idx;
-    uint8_t wire[ROTCC_ADV_DEF_WIRE_LEN];
+    uint8_t wire[ROTCC_ADV_DKS_WIRE_LEN];
     rotsta_t state;
     rotsta_t map_state = rotsta_success;
     bool map_changed;

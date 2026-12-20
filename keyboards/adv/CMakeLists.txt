@@ -15,4 +15,5 @@ sdk_app_src(
     keyadv_rs.c
     keyadv_mpt.c
     keyadv_end.c
+    keyadv_dks.c
 )

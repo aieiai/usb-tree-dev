@@ -17,7 +17,7 @@
     --hpm-build-type  HPM 构建类型，默认 flash_xip
     --config          编译配置，可选 debug / release，默认 debug
     --release         等同于 --config release
-    --clean           编译前清理编译产物（保留 build/segger_embedded_studio，SES 可保持打开）
+    --clean           编译前清理编译产物并清除 CMake 缓存（保留 build/segger_embedded_studio，SES 可保持打开）
     --refresh-toolchain 重新复制 tools/ 和 toolchain/（需要原 SDK）
 
 使用示例：
@@ -45,6 +45,7 @@
 """
 
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -124,7 +125,7 @@ def main(argv=None):
     parser.add_argument(
         "--clean",
         action="store_true",
-        help="编译前清理编译产物（保留 build/segger_embedded_studio）。"
+        help="编译前清理编译产物并清除 CMake 缓存（保留 build/segger_embedded_studio）。"
         "示例：python script/build.py --clean",
     )
     parser.add_argument(
@@ -226,28 +227,30 @@ def main(argv=None):
         # 无法写入系统 TEMP（Medium IL），gcc 会报
         # "Cannot create temporary file ... Permission denied"。
         # 把临时目录指到工程内部，避免依赖系统 TEMP 权限。
+        #
+        # 需要清理时清空 build 下的编译产物和 CMake 缓存，使 CMakeLists 中的默认
+        # 配置（如 KBD_MAP）重新生效；保留 build/segger_embedded_studio，避免
+        # SES 打开工程时目录被占用。
+        if args.clean and build_dir.is_dir():
+            print("[clean] 清理编译产物并清除 CMake 缓存 ...", flush=True)
+            for child in build_dir.iterdir():
+                if child.name == "segger_embedded_studio":
+                    continue
+                try:
+                    if child.is_dir():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                except OSError as exc:
+                    print("[clean] 跳过无法清理的 %s：%s" % (child.name, exc), flush=True)
+        elif args.clean:
+            print("[clean] 构建目录不存在，跳过清理。", flush=True)
+
         temp_dir = build_dir / ".tmp"
         temp_dir.mkdir(parents=True, exist_ok=True)
         env["TEMP"] = str(temp_dir)
         env["TMP"] = str(temp_dir)
         env["TMPDIR"] = str(temp_dir)
-
-        # 需要清理时只清理编译产物，保留 build 目录
-        # （SES 打开工程时会占用 build/segger_embedded_studio，直接删除整个 build 会失败）
-        if args.clean and build_dir.is_dir():
-            print("[clean] 清理上次的编译产物 ...", flush=True)
-            rc = subprocess.run(
-                [str(cmake), "--build", str(build_dir), "--target", "clean"],
-                env=env,
-                check=False,
-            ).returncode
-            if rc != 0:
-                print(
-                    "[clean] 清理失败（exit=%d），继续编译（可能不是全量）。" % rc,
-                    flush=True,
-                )
-        elif args.clean:
-            print("[clean] 构建目录不存在，跳过清理。", flush=True)
 
         print(
             "开始编译：工程=%s，板卡=%s，构建类型=%s，配置=%s"

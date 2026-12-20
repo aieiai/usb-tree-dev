@@ -104,6 +104,7 @@ static void _key_clear(keyadv_sta_t *p_st, uint8_t ki)
         case ADV_RS:        adv_rs_clear(p_st, ki);                 return;
         case ADV_MPT:       adv_mpt_clear(p_st, ki);                return;
         case ADV_END:       adv_end_clear(p_st, ki);                return;
+        case ADV_DKS:       adv_dks_clear(p_st, ki);                return;
         case ADV_MACRO:     memset(&p_st->u, 0, sizeof(p_st->u));   break;
         default:            memset(&p_st->u, 0, sizeof(p_st->u));   break;
     }
@@ -136,6 +137,7 @@ static void _adv_reset_all(void)
     adv_macro_reset();
     adv_socd_reset();
     adv_rs_reset();
+    adv_dks_reset();
     _ctx_refresh();
 }
 
@@ -168,6 +170,7 @@ static void _dispatch_down(const adv_evt_t *evt, uint32_t now)
             case ADV_RS:        adv_rs_event(p_st, ki, &kc, true, evt->phc, now);   break;
             case ADV_MPT:       adv_mpt_event(p_st, ki, &kc, true, evt->phc, now);  break;
             case ADV_END:       adv_end_event(p_st, ki, &kc, true, evt->phc, now);  break;
+            case ADV_DKS:       adv_dks_event(p_st, ki, &kc, true, evt->phc, now);  break;
             default:
                 break;
         }
@@ -222,6 +225,7 @@ static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
         case ADV_RS:    adv_rs_event(p_st, ki, &kc, false, evt->phc, now);      break;
         case ADV_MPT:   adv_mpt_event(p_st, ki, &kc, false, evt->phc, now);     break;
         case ADV_END:   adv_end_event(p_st, ki, &kc, false, evt->phc, now);     break;
+        case ADV_DKS:   adv_dks_event(p_st, ki, &kc, false, evt->phc, now);     break;
 
         default:
             break;
@@ -272,6 +276,7 @@ static void _run_timeouts(uint32_t now)
             case ADV_RS:   adv_rs_timeout(p_st, ki, now);   break;
             case ADV_MPT:  adv_mpt_timeout(p_st, ki, now);  break;
             case ADV_END:  adv_end_timeout(p_st, ki, now);  break;
+            case ADV_DKS:  adv_dks_timeout(p_st, ki, now);  break;
             default:       p_st->deadline = 0U;             break;
         }
     }
@@ -303,7 +308,7 @@ static bool _adv_busy(uint32_t next)
     if (next != 0U) {
         return true;
     }
-    return adv_combo_busy() || adv_macro_busy();
+    return adv_combo_busy() || adv_macro_busy() || adv_dks_busy();
 }
 
 static void _thread_entry_adv(void *arg)
@@ -337,6 +342,9 @@ static void _thread_entry_adv(void *arg)
         }
         if (adv_macro_busy()) {
             (void)adv_macro_tick(now, &next);
+        }
+        if (adv_dks_busy()) {
+            (void)adv_dks_tick(now, &next);
         }
 
         next = _collect_deadlines(now, next);

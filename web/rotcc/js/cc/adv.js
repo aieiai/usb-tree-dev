@@ -13,6 +13,7 @@ const ADV_TYPES = [
   { ty: 7, name: 'RS 快速切换', short: 'RS', max: 16 },
   { ty: 8, name: 'MPT 多段触发', short: 'MPT', max: 16 },
   { ty: 9, name: 'END 松手附加键', short: 'END', max: 16 },
+  { ty: 10, name: 'DKS 动态键程', short: 'DKS', max: 16 },
 ];
 
 const ADV_TYPE_NAMES = ADV_TYPES.map(item => item.name);
@@ -24,8 +25,8 @@ const ADV_MACRO_STEP_MAX = 16;
 const ADV_SOCD_MODE_NAMES = ['关闭', '后输入优先', 'A 优先', 'B 优先', '中立'];
 
 /* 系统复位 0x00/0x04 的高级键类型位：索引为 ty。 */
-const ADV_RESET_OPTIONS = [0x8, 0x10, 0x20, 0x40, 0x4, 0x80, 0x100, 0x200, 0x400, 0x800];
-const ADV_RESET_ALL_OPTIONS = 0xffc;
+const ADV_RESET_OPTIONS = [0x8, 0x10, 0x20, 0x40, 0x4, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000];
+const ADV_RESET_ALL_OPTIONS = 0x1ffc;
 
 const $advList = document.getElementById('advList');
 const $advListInfo = document.getElementById('advListInfo');
@@ -56,12 +57,27 @@ const $btnAdvReset = document.getElementById('btnAdvReset');
 const $btnAdvConfigSave = document.getElementById('btnAdvConfigSave');
 const $btnAdvStepsRead = document.getElementById('btnAdvStepsRead');
 const $btnAdvStepsSave = document.getElementById('btnAdvStepsSave');
+const $advDksEditor = document.getElementById('advDksEditor');
+const $advDksTop = document.getElementById('advDksTop');
+const $advDksBot = document.getElementById('advDksBot');
+const $advDksKeyList = document.getElementById('advDksKeyList');
+const $advDksRows = document.getElementById('advDksRows');
+const $advDksCount = document.getElementById('advDksCount');
+const $advDksAddCode = document.getElementById('advDksAddCode');
+const $advDksAddBtn = document.getElementById('advDksAddBtn');
+const $advDksNote = document.getElementById('advDksNote');
 
 let advBusy = false;
 let advInfoCache = null;
 let advDefsCache = [];
 let advDefsLoading = false;
 let advDefsLoaded = false;
+
+const ADV_DKS_MAX_KEYS = 8;
+const ADV_DKS_STAGE_NAMES = ['按下初段', '按下触底', '抬起初段', '完全释放'];
+const advDksState = { rows: [] };
+let advDksDrag = null;
+let advDksLocked = false;
 
 function advSetState(text, className = '') {
   if (!$advState) return;
@@ -129,6 +145,572 @@ function advFormatKc(code) {
     return `X:${sy}`;
   }
   return `0x${value.toString(16).padStart(8, '0')}`;
+}
+
+/* DKS 可视化编辑：每行一个键码，拖动/单击 4 个阶段节点生成事件掩码。 */
+function advDksFormatDepth(um) {
+  const v = Number(um);
+  if (!Number.isFinite(v) || v <= 0) return '--';
+  return `${parseFloat((v / 1000).toFixed(2))}mm`;
+}
+
+function advDksKeyLabel(code) {
+  const v = code >>> 0;
+  const ty = (v >>> 1) & 0x1f;
+  if (ty === 0) {
+    const usage = (v >>> 24) & 0xff;
+    if (typeof KC_USAGE_NAMES !== 'undefined' && KC_USAGE_NAMES[usage]) {
+      return KC_USAGE_NAMES[usage];
+    }
+  }
+  return advFormatKc(v);
+}
+
+/*
+ * DKS 单行事件以“图元 token”保存，而不是只靠 8 bit 掩码反推：
+ *   hold  = 连续按住区间 start→end（start<end）
+ *   tap   = 某阶段单点触发（按下+抬起）
+ *   partial = 外部读入的单边位残留
+ * 同一行可同时有多个 tap、多个 hold；允许相邻区间共端点（链式 hold），
+ * 也允许 hold 终点与 tap 共存。写入固件时再把 token 按位或合成 8 bit key_event。
+ */
+function advDksTokensToMask(tokens) {
+  let mask = 0;
+  for (const tok of tokens || []) {
+    if (tok.type === 'hold') {
+      mask |= (1 << (2 * tok.start)) | (1 << (2 * tok.end + 1));
+    } else if (tok.type === 'tap') {
+      mask |= (3 << (2 * tok.stage));
+    } else if (tok.type === 'partial') {
+      mask |= 1 << (2 * tok.stage + (tok.kind === 'up' ? 1 : 0));
+    }
+  }
+  return mask & 0xff;
+}
+
+function advDksMaskText(mask) {
+  const m = mask & 0xff;
+  return `ev 0x${m.toString(16).toLowerCase().padStart(2, '0')} · 0b${m.toString(2).padStart(8, '0')}`;
+}
+
+/* 从固件 8 bit 掩码恢复可视化 token：优先还原相邻链式 hold，剩余位作为 tap。 */
+function advDksDecodeTokens(mask) {
+  const m = mask & 0xff;
+  const tokens = [];
+  let open = -1;
+  const hasFutureUp = stage => {
+    for (let t = stage + 1; t < 4; t++) {
+      if ((m & (1 << (2 * t + 1))) !== 0) return true;
+    }
+    return false;
+  };
+  for (let s = 0; s < 4; s++) {
+    const down = (m & (1 << (2 * s))) !== 0;
+    const up = (m & (1 << (2 * s + 1))) !== 0;
+    if (open >= 0) {
+      if (up) {
+        tokens.push({ type: 'hold', start: open, end: s });
+        open = -1;
+        if (down) {
+          if (hasFutureUp(s)) open = s;
+          else tokens.push({ type: 'tap', stage: s });
+        }
+      } else if (down) {
+        tokens.push({ type: 'partial', stage: open, kind: 'down' });
+        open = s;
+      }
+    } else if (down && up) {
+      tokens.push({ type: 'tap', stage: s });
+    } else if (down) {
+      open = s;
+    } else if (up) {
+      tokens.push({ type: 'partial', stage: s, kind: 'up' });
+    }
+  }
+  if (open >= 0) {
+    tokens.push({ type: 'partial', stage: open, kind: 'down' });
+  }
+  return tokens;
+}
+
+function advDksTokensAtStage(tokens, stage) {
+  const taps = [];
+  const partial = [];
+  const holdStart = [];
+  const holdEnd = [];
+  const holdCover = [];
+  const holdSpan = [];
+  for (const tok of tokens || []) {
+    if (tok.type === 'tap' && tok.stage === stage) taps.push(tok);
+    else if (tok.type === 'partial' && tok.stage === stage) partial.push(tok);
+    else if (tok.type === 'hold') {
+      if (tok.start === stage) holdStart.push(tok);
+      if (tok.end === stage) holdEnd.push(tok);
+      if (stage >= tok.start && stage < tok.end) holdCover.push(tok);
+      if (stage >= tok.start && stage <= tok.end) holdSpan.push(tok);
+    }
+  }
+  return { taps, partial, holdStart, holdEnd, holdCover, holdSpan };
+}
+
+/*
+ * 在 token 表上设置/调整连续区间 [lo, hi]（lo<hi）或单点（lo==hi）：
+ *  - origin 为被拖动/调整的原 token，会被替换；
+ *  - 允许与已有区间仅端点相接（链式区间），例如 hold0-1 + hold1-2；
+ *  - 清除新区间内部的旧区间/单点；端点上的单点保留，从而支持 hold 终点 + tap 共存。
+ */
+function advDksSetHoldTokens(baseTokens, origin, p, q) {
+  const lo = Math.min(p, q);
+  const hi = Math.max(p, q);
+  const out = [];
+  for (const tok of baseTokens || []) {
+    if (origin && tok === origin) continue;
+    if (tok.type === 'hold') {
+      if (tok.end <= lo || tok.start >= hi) out.push(tok);
+      continue;
+    }
+    if (tok.type === 'tap') {
+      if (tok.stage > lo && tok.stage < hi) continue;
+      out.push(tok);
+      continue;
+    }
+    if (tok.type === 'partial') {
+      if (tok.stage >= lo && tok.stage <= hi) continue;
+      out.push(tok);
+    }
+  }
+  if (lo === hi) {
+    if (!out.some(tok => tok.type === 'tap' && tok.stage === lo)) {
+      out.push({ type: 'tap', stage: lo });
+    }
+  } else if (!out.some(tok => tok.type === 'hold' && tok.start === lo && tok.end === hi)) {
+    out.push({ type: 'hold', start: lo, end: hi });
+  }
+  return out;
+}
+
+function advDksParseDepths() {
+  const topRaw = Number($advDksTop ? $advDksTop.value : NaN);
+  const botRaw = Number($advDksBot ? $advDksBot.value : NaN);
+  if (!Number.isFinite(topRaw) || !Number.isFinite(botRaw)) {
+    throw new Error('DKS 深度必须为数值（单位 µm）');
+  }
+  const top = Math.round(topRaw);
+  const bot = Math.round(botRaw);
+  if (top < 100 || top > 3900 || bot < 200 || bot > 4000 || bot < top + 100) {
+    throw new Error('DKS 深度需满足：顶部 100~3900µm、底部 200~4000µm 且底部 ≥ 顶部 + 100µm');
+  }
+  return { top, bot };
+}
+
+function advDksUpdateDepthLabels() {
+  const top = advDksFormatDepth($advDksTop ? $advDksTop.value : NaN);
+  const bot = advDksFormatDepth($advDksBot ? $advDksBot.value : NaN);
+  for (const [id, text] of [
+    ['advDksDepthTop0', top],
+    ['advDksDepthBot0', bot],
+    ['advDksDepthBot1', bot],
+    ['advDksDepthTop1', top],
+  ]) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+}
+
+function advDksSetNote(text, color = '') {
+  if (!$advDksNote) return;
+  $advDksNote.textContent = text;
+  $advDksNote.style.color = color;
+}
+
+function advDksUpdateNote() {
+  try {
+    advDksParseDepths();
+  } catch (error) {
+    advDksSetNote(error.message || String(error), '#fc8181');
+    return;
+  }
+  const unbound = advDksState.rows.filter(row => advDksTokensToMask(row.tokens) === 0).length;
+  if (unbound > 0) {
+    advDksSetNote(`有 ${unbound} 个键码尚未设置事件阶段：点击 + 添加单点，或拖动生成连续区间。`, '#f6c177');
+    return;
+  }
+  advDksSetNote('单击 + 添加单点触发（圆点）；拖动生成连续区间（胶囊），多个区间可首尾相接成链，末端仍可点 + 加单点；右键清除。');
+}
+
+function advDksApplyLock() {
+  if (!$advDksEditor) return;
+  const full = advDksState.rows.length >= ADV_DKS_MAX_KEYS;
+  for (const el of $advDksEditor.querySelectorAll('button, input')) {
+    if (el.id === 'advDksAddBtn' || el === $advDksAddCode) {
+      el.disabled = advDksLocked || full;
+    } else {
+      el.disabled = advDksLocked;
+    }
+  }
+}
+
+function advDksRefreshRow(rowIdx) {
+  const row = advDksState.rows[rowIdx];
+  const vrow = $advDksRows ? $advDksRows.querySelector(`.dks-vrow[data-row="${rowIdx}"]`) : null;
+  if (!row || !vrow) return;
+  const card = $advDksKeyList
+    ? $advDksKeyList.querySelector(`.dks-key-card[data-row="${rowIdx}"]`) : null;
+  const evEl = card ? card.querySelector('.dks-key-ev') : null;
+  const mask = advDksTokensToMask(row.tokens);
+  if (evEl) {
+    evEl.textContent = advDksMaskText(mask);
+  }
+  const taps = new Set();
+  const covered = new Set();
+  const partial = new Set();
+  for (const tok of row.tokens) {
+    if (tok.type === 'tap') {
+      taps.add(tok.stage);
+    } else if (tok.type === 'hold') {
+      /* 连续区间覆盖 [start, end)，结束阶段仍保留独立动作点（可显示 + 或单点圆点） */
+      for (let s = tok.start; s < tok.end; s++) covered.add(s);
+    } else if (tok.type === 'partial') {
+      partial.add(tok.stage);
+    }
+  }
+  for (const pill of vrow.querySelectorAll('.dks-pill')) pill.remove();
+  for (const cell of vrow.querySelectorAll('.dks-cell')) {
+    const s = Number(cell.dataset.stage);
+    cell.classList.remove('tap', 'inside', 'partial');
+    if (taps.has(s)) cell.classList.add('tap');
+    else if (partial.has(s)) cell.classList.add('partial');
+    else if (covered.has(s)) cell.classList.add('inside');
+  }
+  for (const tok of row.tokens) {
+    if (tok.type !== 'hold' || tok.start >= tok.end) continue;
+    const pill = document.createElement('span');
+    pill.className = 'dks-pill';
+    pill.style.left = `calc((${tok.start} + 0.5) * 25% - 10px)`;
+    pill.style.width = `calc((${tok.end} - ${tok.start}) * 25%)`;
+    vrow.insertBefore(pill, vrow.firstChild);
+  }
+}
+
+function advDksRender() {
+  if (!$advDksKeyList || !$advDksRows) return;
+  advDksUpdateDepthLabels();
+  $advDksKeyList.textContent = '';
+  $advDksRows.textContent = '';
+  if ($advDksCount) $advDksCount.textContent = `${advDksState.rows.length}/${ADV_DKS_MAX_KEYS}`;
+
+  if (advDksState.rows.length === 0) {
+    const emptyKeys = document.createElement('div');
+    emptyKeys.className = 'dks-row-empty';
+    emptyKeys.textContent = '未绑定键码';
+    $advDksKeyList.appendChild(emptyKeys);
+    const emptyRows = document.createElement('div');
+    emptyRows.className = 'dks-row-empty';
+    emptyRows.textContent = '添加键码后点击 + 添加单点，或拖动生成连续区间';
+    $advDksRows.appendChild(emptyRows);
+  } else {
+    advDksState.rows.forEach((row, idx) => {
+      const card = document.createElement('div');
+      card.className = 'dks-key-card';
+      card.dataset.row = String(idx);
+      const info = document.createElement('div');
+      info.className = 'dks-key-info';
+      const main = document.createElement('b');
+      main.textContent = advDksKeyLabel(row.code);
+      main.title = advFormatKc(row.code);
+      const codeEl = document.createElement('small');
+      codeEl.className = 'dks-key-code';
+      codeEl.textContent = advFormatKc(row.code);
+      const evEl = document.createElement('small');
+      evEl.className = 'dks-key-ev';
+      evEl.textContent = advDksMaskText(advDksTokensToMask(row.tokens));
+      info.append(main, codeEl, evEl);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'dks-key-del';
+      del.textContent = '×';
+      del.title = '移除该键码';
+      del.addEventListener('click', () => {
+        if (advDksLocked) return;
+        advDksState.rows.splice(idx, 1);
+        advDksDrag = null;
+        advDksRender();
+      });
+      card.append(info, del);
+      $advDksKeyList.appendChild(card);
+
+      const vrow = document.createElement('div');
+      vrow.className = 'dks-vrow';
+      vrow.dataset.row = String(idx);
+      for (let s = 0; s < 4; s++) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'dks-cell';
+        cell.dataset.row = String(idx);
+        cell.dataset.stage = String(s);
+        cell.title = `阶段${s} ${ADV_DKS_STAGE_NAMES[s]}（bit${2 * s} 按下 / bit${2 * s + 1} 抬起）：单击 + 添加/移除单点，拖动生成或调整连续区间，右键清除`;
+        const plus = document.createElement('span');
+        plus.className = 'dks-plus';
+        plus.textContent = '+';
+        const node = document.createElement('span');
+        node.className = 'dks-node';
+        cell.append(plus, node);
+        vrow.appendChild(cell);
+      }
+      $advDksRows.appendChild(vrow);
+      advDksRefreshRow(idx);
+    });
+  }
+  advDksApplyLock();
+  advDksUpdateNote();
+}
+
+function advDksFindCell(target) {
+  if (!target || !target.closest) return null;
+  const cell = target.closest('.dks-cell');
+  if (!cell || !$advDksEditor || !$advDksEditor.contains(cell)) return null;
+  return cell;
+}
+
+/* 单击阶段：空白 + 添加单点；已有单点则移除（不影响经过该点的连续区间）。 */
+function advDksToggleStage(rowIdx, stage) {
+  const row = advDksState.rows[rowIdx];
+  if (!row) return false;
+  const info = advDksTokensAtStage(row.tokens, stage);
+  if (info.taps.length) {
+    row.tokens = row.tokens.filter(tok => !(tok.type === 'tap' && tok.stage === stage));
+  } else if (info.holdCover.length) {
+    /* 连续区间的起点/内部没有 +，不能添加单点 */
+    return false;
+  } else if (info.partial.length) {
+    row.tokens = row.tokens.filter(tok => !(tok.type === 'partial' && tok.stage === stage));
+  } else {
+    /* 空白 + 或连续区间终点：追加单点，终点可与 hold 共存 */
+    row.tokens = [...row.tokens, { type: 'tap', stage }];
+  }
+  advDksRefreshRow(rowIdx);
+  advDksUpdateNote();
+  return true;
+}
+
+function advDksOnPointerDown(e) {
+  const cell = advDksFindCell(e.target);
+  if (!cell || advDksLocked || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const rowIdx = Number(cell.dataset.row);
+  const stage = Number(cell.dataset.stage);
+  const row = advDksState.rows[rowIdx];
+  if (!row) return;
+  const baseTokens = row.tokens.map(tok => ({ ...tok }));
+  const info = advDksTokensAtStage(baseTokens, stage);
+  let mode = 'new';
+  let origin = null;
+  if (info.taps.length) {
+    mode = 'tap';
+    origin = info.taps[0];
+  } else if (info.holdStart.length) {
+    mode = 'start';
+    origin = info.holdStart[0];
+  } else if (info.holdCover.length) {
+    mode = 'end';
+    origin = info.holdCover[0];
+  } else if (info.holdEnd.length) {
+    mode = 'end';
+    origin = info.holdEnd[0];
+  } else if (info.partial.length) {
+    mode = 'tap';
+    origin = info.partial[0];
+  }
+  e.preventDefault();
+  advDksDrag = {
+    row: rowIdx,
+    startStage: stage,
+    lastStage: stage,
+    pointerId: e.pointerId,
+    mode,
+    origin,
+    baseTokens,
+    moved: false,
+  };
+}
+
+function advDksOnPointerMove(e) {
+  if (!advDksDrag) return;
+  if (advDksDrag.pointerId !== undefined && e.pointerId !== advDksDrag.pointerId) return;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const cell = advDksFindCell(el);
+  if (!cell) return;
+  const rowIdx = Number(cell.dataset.row);
+  const stage = Number(cell.dataset.stage);
+  if (rowIdx !== advDksDrag.row || stage === advDksDrag.lastStage) return;
+  const drag = advDksDrag;
+  const row = advDksState.rows[rowIdx];
+  if (!row) return;
+  drag.moved = true;
+  drag.lastStage = stage;
+  if (drag.mode === 'new' || drag.mode === 'tap') {
+    row.tokens = advDksSetHoldTokens(drag.baseTokens, drag.origin, drag.startStage, stage);
+  } else if (drag.mode === 'start' && drag.origin) {
+    const fixed = drag.origin.end;
+    row.tokens = advDksSetHoldTokens(
+      drag.baseTokens, drag.origin, Math.min(stage, fixed), Math.max(stage, fixed));
+  } else if (drag.mode === 'end' && drag.origin) {
+    const fixed = drag.origin.start;
+    row.tokens = advDksSetHoldTokens(
+      drag.baseTokens, drag.origin, Math.min(fixed, stage), Math.max(fixed, stage));
+  }
+  advDksRefreshRow(rowIdx);
+  advDksUpdateNote();
+}
+
+function advDksOnPointerUp(e) {
+  if (!advDksDrag) return;
+  if (advDksDrag.pointerId !== undefined && e && e.pointerId !== undefined &&
+      e.pointerId !== advDksDrag.pointerId) return;
+  const drag = advDksDrag;
+  advDksDrag = null;
+  if (!drag.moved) {
+    advDksToggleStage(drag.row, drag.startStage);
+  } else {
+    advDksUpdateNote();
+  }
+}
+
+function advDksOnCellClick(e) {
+  if (advDksLocked || e.detail !== 0) return;
+  const cell = advDksFindCell(e.target);
+  if (!cell) return;
+  advDksToggleStage(Number(cell.dataset.row), Number(cell.dataset.stage));
+}
+
+function advDksOnContextMenu(e) {
+  if (advDksLocked) return;
+  const cell = advDksFindCell(e.target);
+  if (!cell) return;
+  const rowIdx = Number(cell.dataset.row);
+  const stage = Number(cell.dataset.stage);
+  const row = advDksState.rows[rowIdx];
+  if (!row) return;
+  const info = advDksTokensAtStage(row.tokens, stage);
+  let tokens = row.tokens;
+  if (info.taps.length) {
+    tokens = tokens.filter(tok => !(tok.type === 'tap' && tok.stage === stage));
+  } else if (info.partial.length) {
+    tokens = tokens.filter(tok => !(tok.type === 'partial' && tok.stage === stage));
+  } else if (info.holdSpan.length) {
+    const target = info.holdStart[0] || info.holdEnd[0] || info.holdSpan[0];
+    tokens = tokens.filter(tok => tok !== target);
+  } else {
+    return;
+  }
+  e.preventDefault();
+  advDksDrag = null;
+  row.tokens = tokens;
+  advDksRefreshRow(rowIdx);
+  advDksUpdateNote();
+}
+
+function advDksAddKey() {
+  if (advDksLocked || !$advDksAddCode) return;
+  if (advDksState.rows.length >= ADV_DKS_MAX_KEYS) {
+    advDksSetNote(`DKS 最多绑定 ${ADV_DKS_MAX_KEYS} 个键码。`, '#fc8181');
+    return;
+  }
+  const raw = String($advDksAddCode.value || '').trim();
+  if (!raw) return;
+  try {
+    const code = advParseOutput(raw) >>> 0;
+    if (advDksState.rows.some(row => (row.code >>> 0) === code)) {
+      throw new Error(`键码 ${advFormatKc(code)} 已存在`);
+    }
+    advDksState.rows.push({ code, tokens: [] });
+    $advDksAddCode.value = '';
+    advDksDrag = null;
+    advDksRender();
+  } catch (error) {
+    advDksSetNote(error.message || String(error), '#fc8181');
+  }
+}
+
+function advDksLoadItem(item) {
+  if ($advDksTop) $advDksTop.value = String(item.topDepth || 700);
+  if ($advDksBot) $advDksBot.value = String(item.botDepth || 3500);
+  const rows = [];
+  const codes = item.codes || [];
+  const events = item.events || [];
+  for (let i = 0; i < codes.length && i < ADV_DKS_MAX_KEYS; i++) {
+    if (!codes[i]) continue;
+    rows.push({ code: codes[i] >>> 0, tokens: advDksDecodeTokens(events[i] || 0) });
+  }
+  advDksState.rows = rows;
+  advDksDrag = null;
+  advDksRender();
+}
+
+function advDksDefaultItem() {
+  return {
+    topDepth: 700,
+    botDepth: 3500,
+    codes: [advParseOutput('0x04'), advParseOutput('0x07')],
+    events: [0x21, 0x30],
+  };
+}
+
+function advDksSerialize(item) {
+  const { top, bot } = advDksParseDepths();
+  if (advDksState.rows.length < 1) throw new Error('DKS 至少需要 1 个键码');
+  if (advDksState.rows.length > ADV_DKS_MAX_KEYS) {
+    throw new Error(`DKS 最多绑定 ${ADV_DKS_MAX_KEYS} 个键码`);
+  }
+  item.topDepth = top;
+  item.botDepth = bot;
+  item.codes = [];
+  item.events = [];
+  for (const row of advDksState.rows) {
+    if (!row.code) throw new Error('DKS 存在空键码');
+    const mask = advDksTokensToMask(row.tokens);
+    if (mask === 0) {
+      throw new Error(`键码 ${advDksKeyLabel(row.code)} 尚未设置事件阶段`);
+    }
+    item.codes.push(row.code >>> 0);
+    item.events.push(mask);
+  }
+  if (!item.events.some(ev => ev !== 0)) {
+    throw new Error('至少需要为 1 个键码配置事件阶段');
+  }
+}
+
+function advDksInit() {
+  if (!$advDksEditor) return;
+  $advDksEditor.addEventListener('pointerdown', advDksOnPointerDown);
+  window.addEventListener('pointermove', advDksOnPointerMove);
+  window.addEventListener('pointerup', advDksOnPointerUp);
+  window.addEventListener('pointercancel', advDksOnPointerUp);
+  if ($advDksRows) {
+    $advDksRows.addEventListener('click', advDksOnCellClick);
+    $advDksRows.addEventListener('contextmenu', advDksOnContextMenu);
+  }
+  if ($advDksTop) {
+    $advDksTop.addEventListener('input', () => {
+      advDksUpdateDepthLabels();
+      advDksUpdateNote();
+    });
+  }
+  if ($advDksBot) {
+    $advDksBot.addEventListener('input', () => {
+      advDksUpdateDepthLabels();
+      advDksUpdateNote();
+    });
+  }
+  if ($advDksAddBtn) $advDksAddBtn.addEventListener('click', advDksAddKey);
+  if ($advDksAddCode) {
+    $advDksAddCode.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        advDksAddKey();
+      }
+    });
+  }
+  advDksLoadItem(advDksDefaultItem());
 }
 
 function advParseOutputList(text, min, max) {
@@ -205,12 +787,29 @@ function advDecodeEntry(ty, buf) {
   } else if (ty === 9) {
     item.code = readLe32(buf, 4);
     item.releaseCode = readLe32(buf, 8);
+  } else if (ty === 10) {
+    item.topDepth = readLe16(buf, 4);
+    item.botDepth = readLe16(buf, 6);
+    item.codes = [];
+    item.events = [];
+    for (let i = 0; i < 8; i++) {
+      const code = readLe32(buf, 8 + i * 4) >>> 0;
+      const ev = buf[40 + i];
+      if (code === 0 && ev === 0) continue;
+      if (code === 0) continue;
+      item.codes.push(code);
+      item.events.push(ev);
+    }
   }
   return item;
 }
 
+function advWireLen(ty) {
+  return ty === 10 ? CC.ADV_DKS_DEF_WIRE_LEN : CC.ADV_DEF_WIRE_LEN;
+}
+
 function advEncodeEntry(item) {
-  const buf = new Uint8Array(CC.ADV_DEF_WIRE_LEN);
+  const buf = new Uint8Array(advWireLen(item.ty));
   buf[0] = item.ty;
   buf[1] = item.flags & 0xff;
   writeLe16(buf, 2, item.term & 0xffff);
@@ -242,6 +841,13 @@ function advEncodeEntry(item) {
   } else if (item.ty === 9) {
     writeLe32(buf, 4, item.code);
     writeLe32(buf, 8, item.releaseCode);
+  } else if (item.ty === 10) {
+    writeLe16(buf, 4, item.topDepth);
+    writeLe16(buf, 6, item.botDepth);
+    for (let i = 0; i < item.codes.length && i < 8; i++) {
+      writeLe32(buf, 8 + i * 4, item.codes[i] >>> 0);
+      buf[40 + i] = item.events[i] & 0xff;
+    }
   }
   return buf;
 }
@@ -267,6 +873,11 @@ function advDefSummary(item) {
       return `深度 ${(item.depths || []).join('/')} → ${(item.codes || []).map(advFormatKc).join('/')}`;
     case 9:
       return `${advFormatKc(item.code || 0)} → 松手 ${advFormatKc(item.releaseCode || 0)}`;
+    case 10: {
+      const binds = (item.codes || []).map((c, i) =>
+        `${c ? advFormatKc(c) : '0'}:0x${((item.events || [])[i] || 0).toString(16).padStart(2, '0')}`);
+      return `深度 ${item.topDepth || 0}/${item.botDepth || 0}µm · ${binds.join(' ')}`;
+    }
     default:
       return '';
   }
@@ -362,6 +973,7 @@ function advNewDefaults(ty) {
   document.getElementById('advMptCode').value = '0x06,0x07,0x08';
   document.getElementById('advEndCode').value = '0x09';
   document.getElementById('advEndRelease').value = '0x0A';
+  advDksLoadItem(advDksDefaultItem());
 }
 
 function advApplyDef(item) {
@@ -398,6 +1010,8 @@ function advApplyDef(item) {
   } else if (item.ty === 9) {
     document.getElementById('advEndCode').value = advFormatKc(item.code || 0);
     document.getElementById('advEndRelease').value = advFormatKc(item.releaseCode || 0);
+  } else if (item.ty === 10) {
+    advDksLoadItem(item);
   }
   advRenderFields();
   advUpdateSlotLabel();
@@ -441,6 +1055,8 @@ function advSerializeDef() {
   } else if (ty === 9) {
     item.code = advParseOutput(document.getElementById('advEndCode').value);
     item.releaseCode = advParseOutput(document.getElementById('advEndRelease').value);
+  } else if (ty === 10) {
+    advDksSerialize(item);
   }
   return advEncodeEntry(item);
 }
@@ -517,7 +1133,9 @@ async function advLoadDefs() {
         const mask = advInfoCache.usedMask[ty] || 0;
         if (mask === 0) continue;
         const slotMax = Math.min(ADV_SLOT_MAX, advInfoCache.slotMax || ADV_SLOT_MAX);
-        const chunk = 12;
+        const wireLen = advWireLen(ty);
+        /* DKS 条目 48 B，按单帧上限缩小批量分片，避免超出 CC 512 B 帧 */
+        const chunk = ty === 10 ? 8 : 12;
         for (let start = 0; start < slotMax; start += chunk) {
           const n = Math.min(chunk, slotMax - start);
           let any = false;
@@ -530,15 +1148,15 @@ async function advLoadDefs() {
           payload[1] = start;
           payload[2] = n;
           const data = await client.readPayload(
-            CC.CMD_ADV, CC.ADV_DEF_LIST, n * CC.ADV_DEF_WIRE_LEN,
+            CC.CMD_ADV, CC.ADV_DEF_LIST, n * wireLen,
             { payload, label: `读取 ${ADV_SHORT_NAMES[ty]} ${start}..${start + n - 1}` }
           );
           for (let i = 0; i < n; i++) {
             const slot = start + i;
             if ((mask & (1 << slot)) === 0) continue;
             const item = advDecodeEntry(ty, data.subarray(
-              i * CC.ADV_DEF_WIRE_LEN,
-              (i + 1) * CC.ADV_DEF_WIRE_LEN
+              i * wireLen,
+              (i + 1) * wireLen
             ));
             item.ty = ty;
             item.slot = slot;
@@ -634,7 +1252,7 @@ async function advReadDef() {
   advSetState(`正在读取 ${ADV_SHORT_NAMES[ty]}${idx}...`);
   try {
     const data = await ccCall(target, client => client.readPayload(
-      CC.CMD_ADV, CC.ADV_DEF_GET, CC.ADV_DEF_WIRE_LEN,
+      CC.CMD_ADV, CC.ADV_DEF_GET, advWireLen(ty),
       { payload, label: `读取 ${ADV_SHORT_NAMES[ty]}${idx}` }
     ));
     const item = advDecodeEntry(ty, data);
@@ -666,7 +1284,7 @@ async function advSaveDef() {
     advSetState(error.message || String(error), 'err');
     return;
   }
-  const payload = new Uint8Array(4 + CC.ADV_DEF_WIRE_LEN);
+  const payload = new Uint8Array(4 + advWireLen(ty));
   payload[0] = ty;
   payload[1] = idx;
   payload.set(def, 4);
@@ -1041,9 +1659,12 @@ function advRefreshControls() {
     document.getElementById('advRsCode2'), document.getElementById('advRsMd'),
     document.getElementById('advMptDepth'), document.getElementById('advMptCode'),
     document.getElementById('advEndCode'), document.getElementById('advEndRelease'),
+    document.getElementById('advDksTop'), document.getElementById('advDksBot'),
   ]) {
     if (input) input.disabled = busy || !ready;
   }
+  advDksLocked = busy || !ready;
+  advDksApplyLock();
   if ($btnAdvNew) {
     $btnAdvNew.disabled = busy || !ready || !advInfoCache;
   }
@@ -1056,6 +1677,7 @@ function advRefreshControls() {
 }
 
 function advInit() {
+  advDksInit();
   advRenderFields();
   advRenderList();
   advRefreshControls();

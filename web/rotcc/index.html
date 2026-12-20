@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 <title> USB Debug Tool </title>
-  <link rel="stylesheet" href="./css/app.css?v=9">
+  <link rel="stylesheet" href="./css/app.css?v=12">
 </head>
 <body>
 <header>
@@ -187,6 +187,7 @@
             <label><input id="chkResetAdvRs" type="checkbox"> RS</label>
             <label><input id="chkResetAdvMpt" type="checkbox"> MPT</label>
             <label><input id="chkResetAdvEnd" type="checkbox"> END</label>
+            <label><input id="chkResetAdvDks" type="checkbox"> DKS</label>
           </div>
           <div class="upgrade-row">
             <button id="btnSysReset" class="secondary" disabled>恢复所选</button>
@@ -309,6 +310,7 @@
                 <option value="7">RS 快速切换</option>
                 <option value="8">MPT 多段触发</option>
                 <option value="9">END 松手附加键</option>
+                <option value="10">DKS 动态键程</option>
               </select>
             </label>
             <label>flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；macro bit0=stop-on-release"></label>
@@ -370,6 +372,41 @@
               <label>按住输出 <input id="advEndCode" type="text" value="0x09" size="12"></label>
               <label>松开点按 <input id="advEndRelease" type="text" value="0x0A" size="12"></label>
             </div>
+            <div class="upgrade-row adv-field" data-adv="10">
+              <div class="dks-editor" id="advDksEditor">
+                <div class="dks-toolbar">
+                  <span class="dks-desc">单个按键实现多种功能：按不同按压程度绑定输出（最多 8 个键码）；单击 + 添加单点触发，拖动生成连续区间，拖动胶囊端点可调整范围。</span>
+                  <label>顶部深度(µm) <input id="advDksTop" type="number" min="100" max="3900" step="10" value="700" title="起始/完全释放深度（距顶部）"></label>
+                  <label>底部深度(µm) <input id="advDksBot" type="number" min="200" max="4000" step="10" value="3500" title="触底/抬起深度（距顶部），需比顶部深至少 100µm"></label>
+                </div>
+                <div class="dks-grid">
+                  <div class="dks-keys-col">
+                    <div class="dks-col-head"><span>绑定键码</span><span id="advDksCount" class="muted">0/8</span></div>
+                    <div id="advDksKeyList" class="dks-key-list"></div>
+                  </div>
+                  <div class="dks-stage-col">
+                    <div class="dks-stage-head">
+                      <div class="dks-head-cell dks-press-head"><span class="dks-dir">↧</span><b id="advDksDepthTop0">0.7mm</b><small>阶段0 按下初段</small></div>
+                      <div class="dks-head-cell dks-press-head"><span class="dks-dir">↧</span><b id="advDksDepthBot0">3.5mm</b><small>阶段1 按下触底</small></div>
+                      <div class="dks-head-cell dks-release-head"><span class="dks-dir">↥</span><b id="advDksDepthBot1">3.5mm</b><small>阶段2 抬起初段</small></div>
+                      <div class="dks-head-cell dks-release-head"><span class="dks-dir">↥</span><b id="advDksDepthTop1">0.7mm</b><small>阶段3 完全释放</small></div>
+                    </div>
+                    <div class="dks-stage-body">
+                      <div class="dks-panel-bg dks-panel-press"></div>
+                      <div class="dks-panel-bg dks-panel-release"></div>
+                      <div id="advDksRows" class="dks-rows"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="dks-foot">
+                  <div class="dks-add">
+                    <input id="advDksAddCode" type="text" placeholder="输入键码，如 0x04 / B:0x01" size="28">
+                    <button id="advDksAddBtn" type="button" class="secondary">+ 添加键码</button>
+                  </div>
+                  <span id="advDksNote" class="muted">单击 + 添加单点触发（圆点）；拖动生成连续区间（胶囊），多个区间可首尾相接成链，末端仍可点 + 加单点；右键清除。</span>
+                </div>
+              </div>
+            </div>
           </div>
           <div id="advState" class="hint">连接设备后读取高级键信息。</div>
         </div>
@@ -408,6 +445,7 @@
                 <option value="7">RS 快速切换</option>
                 <option value="8">MPT 多段触发</option>
                 <option value="9">END 松手附加键</option>
+                <option value="10">DKS 动态键程</option>
               </select>
             </label>
             <button id="btnAdvResetType" class="danger" disabled>恢复该类型</button>
@@ -533,28 +571,28 @@
   </main>
 </div>
 
-  <script src="./js/core.js?v=7"></script>
+  <script src="./js/core.js?v=8"></script>
   <script src="./js/protocol/rotgen.js?v=2"></script>
-  <script src="./js/protocol/rotcc.js?v=11"></script>
+  <script src="./js/protocol/rotcc.js?v=13"></script>
   <script src="./js/cc/client.js?v=1"></script>
   <script src="./js/cc/endpoint.js"></script>
   <script src="./js/cc/request.js?v=1"></script>
   <script src="./js/cc/device-info.js"></script>
-  <script src="./js/cc/system.js?v=5"></script>
+  <script src="./js/cc/system.js?v=6"></script>
   <script src="./js/cc/gamepad.js?v=6"></script>
   <script src="./js/xlsx.js?v=1"></script>
   <script src="./js/cc/calib.js?v=18"></script>
   <script src="./js/cc/sensor.js?v=4"></script>
-  <script src="./js/keymap/data.js?v=3"></script>
+  <script src="./js/keymap/data.js?v=4"></script>
   <script src="./js/keymap/picker.js?v=4"></script>
   <script src="./js/keymap/keyboard.js?v=3"></script>
   <script src="./js/keymap/params.js"></script>
   <script src="./js/keymap/axis.js?v=2"></script>
   <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/cc/adv.js?v=7"></script>
+  <script src="./js/cc/adv.js?v=15"></script>
   <script src="./js/ui.js?v=7"></script>
   <script src="./js/interfaces.js?v=4"></script>
   <script src="./js/keymap/layers.js"></script>
-  <script src="./js/app.js?v=12"></script>
+  <script src="./js/app.js?v=13"></script>
 </body>
 </html>

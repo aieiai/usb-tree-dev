@@ -115,6 +115,7 @@ $btnSysReset.addEventListener('click', () => {
     [$chkResetAdvRs, SYS_RESET_ADV_RS],
     [$chkResetAdvMpt, SYS_RESET_ADV_MPT],
     [$chkResetAdvEnd, SYS_RESET_ADV_END],
+    [$chkResetAdvDks, SYS_RESET_ADV_DKS],
   ];
   for (const [chk, bit] of advResetBits) {
     if (chk.checked) options |= bit;

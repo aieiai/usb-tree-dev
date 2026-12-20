@@ -215,7 +215,7 @@ const KC_ADV_NAMES = {
   0x00: 'COMBO 组合键', 0x01: 'SHORTCUT 快捷键', 0x02: 'REPLACE 替换',
   0x03: 'MACRO 宏', 0x04: 'MT 长按点按', 0x05: 'TGL 切换',
   0x06: 'SOCD 方向净化', 0x07: 'RS 快速切换', 0x08: 'MPT 多段触发',
-  0x09: 'END 松手附加键',
+  0x09: 'END 松手附加键', 0x0a: 'DKS 动态键程',
 };
 
 /* 游戏手柄类型（sy 位域），按经典/Xbox 两种模式（md 位域）区分。 */
@@ -557,7 +557,7 @@ const KC_PICKER = [
         ['COMBO 组合键', 0x00], ['SHORTCUT 快捷键', 0x01], ['REPLACE 替换', 0x02],
         ['MACRO 宏', 0x03], ['MT 长按点按', 0x04], ['TGL 切换', 0x05],
         ['SOCD 方向净化', 0x06], ['RS 快速切换', 0x07], ['MPT 多段触发', 0x08],
-        ['END 松手附加键', 0x09],
+        ['END 松手附加键', 0x09], ['DKS 动态键程', 0x0a],
       ]],
     ],
   },
