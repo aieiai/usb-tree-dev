@@ -10,29 +10,28 @@
  *   电源控制引脚（常开），相关函数保持空操作。
  */
 #if defined(CHIP_SERIES_HPM5100)
-#define HAL_GPIO_RGB_PWR_PIN  B3
-#define HAL_GPIO_HALL_PWR_PIN1   C14
-#define HAL_GPIO_HALL_PWR_PIN2   C15
-#elif defined(CHIP_SERIES_HPM5300)
+#define HAL_GPIO_RGB_PWR_PIN    B3
+#define HAL_GPIO_HALL_PWR_PIN1  C14
+#define HAL_GPIO_HALL_PWR_PIN2  C15
 #endif
 
 void hal_gpio_rgb_power_en(bool en)
 {
-    (void)en;
 #ifdef HAL_GPIO_RGB_PWR_PIN
     gpio_write_pin(HAL_GPIO_RGB_PWR_PIN, en ? 1 : 0);
 #endif
+    (void)en;
 }
 
 void hal_gpio_hall_power_en(bool en)
 {
-    (void)en;
 #ifdef HAL_GPIO_HALL_PWR_PIN1
     gpio_write_pin(HAL_GPIO_HALL_PWR_PIN1, en ? 1 : 0);
 #endif
 #ifdef HAL_GPIO_HALL_PWR_PIN2
     gpio_write_pin(HAL_GPIO_HALL_PWR_PIN2, en ? 1 : 0);
 #endif
+    (void)en;
 }
 
 void hal_gpio_init(void)

@@ -38,7 +38,7 @@
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
-#define KEYHID_EN 01
+#define KEYHID_EN 0
 
 
 #define KEYCORE_FRAME_CATCHUP_MAX 4U

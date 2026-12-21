@@ -18,7 +18,7 @@ set(CONFIG_SEGGER_RTT 1)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/git.cmake)
 
 # 由本地化脚本注入：APP_NAME 必须在 find_package 之前定义
-set(APP_NAME rot40)
+set(APP_NAME rayu_xx)
 # 引入工程内本地化 SDK、编译工具链和构建工具路径
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/localized_sdk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/localized_sdk.cmake)

@@ -4,7 +4,10 @@
  *          - 最多 8 个键码，每个键码用 8 bit 事件掩码绑定到 4 个动作阶段：
  *            bit(2*a)=阶段 a 按下(U2D)，bit(2*a+1)=阶段 a 抬起(D2U)；
  *          - 阶段0 按下初段、阶段1 按下触底、阶段2 抬起初段、阶段3 完全释放；
- *          - 阶段1/2/3 会自动抬起之前处于“按下未抬起”的键码，阶段3 按下事件为点按；
+ *          - 每个阶段的按下/抬起位独立生效；某阶段出现按下时会自动抬起该行之前
+ *            按下但未抬起的键码（如链式事件 down0/down1/up2 在阶段1先抬起阶段0
+ *            的键码再按下阶段1的键码），抬起位只释放当前按住的键码；
+ *          - 一次按压周期结束时兜底释放仍未抬起的所有行，避免卡键；
  *          - 所有输出事件进入队列，按 5ms（不同键）/8ms（同键）间隔依次派发，
  *            避免快速连发被主机合并丢键。
  */
@@ -188,25 +191,23 @@ static void _dks_force_release(keyadv_sta_t *p_st)
     _dks_state_reset(p_st);
 }
 
-/* 生成一行键码的按下/抬起事件；KCT_KBD 按 down_mask 去重。 */
+/* 生成一行键码的按下/抬起事件；按 down_mask 去重，避免重复按下/抬起。 */
 static void _dks_emit_row(keyadv_sta_t *p_st, uint8_t row, const rotkc_t *pkc, bool down)
 {
     keyadv_sta_dks_t *p_dks = &p_st->u.dks;
     uint8_t bit = (uint8_t)(1U << row);
 
-    if (pkc->ty == KCT_KBD) {
-        if (down) {
-            if ((p_dks->down_mask & bit) != 0U) {
-                return;
-            }
-            p_dks->down_mask |= bit;
+    if (down) {
+        if ((p_dks->down_mask & bit) != 0U) {
+            return;
         }
-        else {
-            if ((p_dks->down_mask & bit) == 0U) {
-                return;
-            }
-            p_dks->down_mask &= (uint8_t)~bit;
+        p_dks->down_mask |= bit;
+    }
+    else {
+        if ((p_dks->down_mask & bit) == 0U) {
+            return;
         }
+        p_dks->down_mask &= (uint8_t)~bit;
     }
     _dks_q_push(pkc, down);
 }
@@ -282,8 +283,9 @@ static void _dks_push_action(keyadv_sta_t *p_st, uint8_t act)
                     _dks_emit_row(p_st, row, pkc, false);
                 }
                 if ((ev & (1U << 6)) != 0U) {
-                    /* 完全释放阶段为点按：按下后立即抬起 */
                     _dks_emit_row(p_st, row, pkc, true);
+                }
+                if ((ev & (1U << 7)) != 0U) {
                     _dks_emit_row(p_st, row, pkc, false);
                 }
                 break;

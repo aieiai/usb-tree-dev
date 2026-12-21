@@ -76,7 +76,7 @@ typedef struct {
 typedef struct {
     uint8_t  active;      /* 一次按压周期进行中（阶段0..3） */
     uint8_t  bottom;      /* 已触底（阶段1进行中，等待抬起触发阶段2） */
-    uint8_t  down_mask;   /* 本键各行 KCT_KBD 输出当前是否按住 */
+    uint8_t  down_mask;   /* 本键各行输出当前是否按住（按下/抬起去重与兜底释放） */
     uint8_t  rsv;
     uint16_t top_depth;
     uint16_t bot_depth;

@@ -109,14 +109,10 @@ typedef struct {
 typedef union {
     uint8_t buffer;
     struct {
-        uint8_t act0_u2d:1;
-        uint8_t act0_d2u:1;
-        uint8_t act1_u2d:1;
-        uint8_t act1_d2u:1;
-        uint8_t act2_u2d:1;
-        uint8_t act2_d2u:1;
-        uint8_t act3_u2d:1;
-        uint8_t act3_d2u:1;
+        uint8_t evtd0:1; uint8_t evtu0:1;
+        uint8_t evtd1:1; uint8_t evtu1:1;
+        uint8_t evtd2:1; uint8_t evtu2:1;
+        uint8_t evtd3:1; uint8_t evtu3:1;
     } bit;
 } kadv_dks_evt_t;
 

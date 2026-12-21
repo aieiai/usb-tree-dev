@@ -172,52 +172,71 @@ function advDksKeyLabel(code) {
  *   tap   = 某阶段单点触发（按下+抬起）
  *   partial = 外部读入的单边位残留
  * 同一行可同时有多个 tap、多个 hold；允许相邻区间共端点（链式 hold），
- * 也允许 hold 终点与 tap 共存。写入固件时再把 token 按位或合成 8 bit key_event。
+ * 也允许 hold 终点与 tap 共存。
+ *
+ * 按固件事件规则合成 8 bit key_event（bit(2a)=阶段a按下，bit(2a+1)=阶段a抬起）：
+ *   - 某阶段有按下时，会自动抬起之前按下但未抬起的键码，因此链式 hold
+ *     在前一段终点处不再写抬起位（如 hold0-1 + hold1-2 => 0x25，而不是 0x2d）；
+ *   - hold 终点与 tap 共存时，该阶段按下+抬起就是点按，保留抬起位（如 0x0d）；
+ *   - partial 单边位按原样保留，partial 按下同样会抑制该阶段的 hold 终点抬起位。
  */
 function advDksTokensToMask(tokens) {
-  let mask = 0;
+  let downMask = 0;
+  let explicitUpMask = 0;
+  let holdEndUpMask = 0;
+  let holdStartStages = 0;
+  let partialDownStages = 0;
   for (const tok of tokens || []) {
     if (tok.type === 'hold') {
-      mask |= (1 << (2 * tok.start)) | (1 << (2 * tok.end + 1));
+      downMask |= 1 << (2 * tok.start);
+      holdStartStages |= 1 << tok.start;
+      holdEndUpMask |= 1 << (2 * tok.end + 1);
     } else if (tok.type === 'tap') {
-      mask |= (3 << (2 * tok.stage));
+      downMask |= 1 << (2 * tok.stage);
+      explicitUpMask |= 1 << (2 * tok.stage + 1);
     } else if (tok.type === 'partial') {
-      mask |= 1 << (2 * tok.stage + (tok.kind === 'up' ? 1 : 0));
+      if (tok.kind === 'up') {
+        explicitUpMask |= 1 << (2 * tok.stage + 1);
+      } else {
+        downMask |= 1 << (2 * tok.stage);
+        partialDownStages |= 1 << tok.stage;
+      }
     }
   }
-  return mask & 0xff;
+  /* 终点处同时有新按下（链式 hold 起点或 partial 按下）时，按下本身已自动抬起旧 hold */
+  const suppressStages = holdStartStages | partialDownStages;
+  for (let s = 0; s < 4; s++) {
+    if ((suppressStages & (1 << s)) !== 0) {
+      holdEndUpMask &= ~(1 << (2 * s + 1));
+    }
+  }
+  return (downMask | explicitUpMask | holdEndUpMask) & 0xff;
 }
 
 function advDksMaskText(mask) {
   const m = mask & 0xff;
-  return `ev 0x${m.toString(16).toLowerCase().padStart(2, '0')} · 0b${m.toString(2).padStart(8, '0')}`;
+  const bits = m.toString(2).padStart(8, '0');
+  return `ev 0x${m.toString(16).toLowerCase().padStart(2, '0')} · 0b${bits.match(/../g).join(' ')}`;
 }
 
-/* 从固件 8 bit 掩码恢复可视化 token：优先还原相邻链式 hold，剩余位作为 tap。 */
+/* 从固件 8 bit 掩码恢复可视化 token：按事件规则还原链式 hold、tap 与单边残留。 */
 function advDksDecodeTokens(mask) {
   const m = mask & 0xff;
   const tokens = [];
   let open = -1;
-  const hasFutureUp = stage => {
-    for (let t = stage + 1; t < 4; t++) {
-      if ((m & (1 << (2 * t + 1))) !== 0) return true;
-    }
-    return false;
-  };
   for (let s = 0; s < 4; s++) {
     const down = (m & (1 << (2 * s))) !== 0;
     const up = (m & (1 << (2 * s + 1))) !== 0;
     if (open >= 0) {
-      if (up) {
+      if (down) {
+        /* 本阶段有按下：旧 hold 在此自动抬起；若同时有抬起位，本阶段为点按 */
         tokens.push({ type: 'hold', start: open, end: s });
         open = -1;
-        if (down) {
-          if (hasFutureUp(s)) open = s;
-          else tokens.push({ type: 'tap', stage: s });
-        }
-      } else if (down) {
-        tokens.push({ type: 'partial', stage: open, kind: 'down' });
-        open = s;
+        if (up) tokens.push({ type: 'tap', stage: s });
+        else open = s;
+      } else if (up) {
+        tokens.push({ type: 'hold', start: open, end: s });
+        open = -1;
       }
     } else if (down && up) {
       tokens.push({ type: 'tap', stage: s });
@@ -335,7 +354,7 @@ function advDksUpdateNote() {
     advDksSetNote(`有 ${unbound} 个键码尚未设置事件阶段：点击 + 添加单点，或拖动生成连续区间。`, '#f6c177');
     return;
   }
-  advDksSetNote('单击 + 添加单点触发（圆点）；拖动生成连续区间（胶囊），多个区间可首尾相接成链，末端仍可点 + 加单点；右键清除。');
+  advDksSetNote('单击 + 添加单点触发（圆点）；拖动生成连续区间（胶囊），多个区间首尾相接成链时，后一阶段按下会自动抬起前一阶段；末端仍可点 + 加单点；右键清除。');
 }
 
 function advDksApplyLock() {
