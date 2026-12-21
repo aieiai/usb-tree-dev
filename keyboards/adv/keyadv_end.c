@@ -18,8 +18,11 @@ static void _end_reset(keyadv_sta_t *p_st)
     p_st->deadline = 0U;
 }
 
-void adv_end_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+void adv_end_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
 {
+    uint8_t ki = evt->ki;
+    bool pressed = (evt->act == ADV_EVT_DOWN);
+    uint32_t phc = evt->phc;
     keyadv_sta_end_t *p_end = &p_st->u.end;
     uint8_t idx = (uint8_t)p_kc->adv.co;
     kadv_end_t slot;
@@ -31,7 +34,7 @@ void adv_end_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pre
 
     if (pressed) {
         if (p_st->phase != ADV_END_PH_IDLE) {
-            adv_end_clear(p_st, ki);
+            adv_end_clr(p_st, ki);
         }
         if (!adv_out_kc_valid(&slot.code) && !adv_out_kc_valid(&slot.release_code)) {
             return;
@@ -65,7 +68,7 @@ void adv_end_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pre
     }
 }
 
-void adv_end_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
+void adv_end_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
     (void)ki;
     (void)now;
@@ -82,7 +85,7 @@ void adv_end_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     p_st->deadline = 0U;
 }
 
-void adv_end_clear(keyadv_sta_t *p_st, uint8_t ki)
+void adv_end_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     (void)ki;
     keyadv_sta_end_t *p_end = &p_st->u.end;

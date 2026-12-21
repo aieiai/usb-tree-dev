@@ -171,7 +171,7 @@ static void _advance(uint32_t now)
 }
 
 /* 按下：校验/复制该宏槽位步骤并启动宏；已有宏在播放时先结束旧的。 */
-bool adv_macro_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
+static bool adv_macro_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
     macro_ctx_t *p_macro = &macro_ctx;
     uint8_t idx;
@@ -210,7 +210,7 @@ bool adv_macro_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
     return true;
 }
 
-void adv_macro_on_release(uint8_t ki, uint32_t now)
+static void adv_macro_on_release(uint8_t ki, uint32_t now)
 {
     macro_ctx_t *p_macro = &macro_ctx;
 
@@ -218,6 +218,18 @@ void adv_macro_on_release(uint8_t ki, uint32_t now)
     if ((p_macro->active != 0U) && (p_macro->stop_on_release != 0U) &&
         (p_macro->key == ki)) {
         _finish();
+    }
+}
+
+/* 统一事件入口。 */
+void adv_macro_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
+{
+    (void)p_st;
+    if (evt->act == ADV_EVT_DOWN) {
+        (void)adv_macro_on_press(evt->ki, pkc, now);
+    }
+    else {
+        adv_macro_on_release(evt->ki, now);
     }
 }
 
@@ -288,12 +300,12 @@ bool adv_macro_busy(void)
     return macro_ctx.active != 0U;
 }
 
-void adv_macro_clear(void)
+void adv_macro_clr(void)
 {
     memset(&macro_ctx, 0, sizeof(macro_ctx));
 }
 
-void adv_macro_reset(void)
+void adv_macro_rst(void)
 {
     memset(&macro_ctx, 0, sizeof(macro_ctx));
 }

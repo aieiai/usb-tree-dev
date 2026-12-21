@@ -95,8 +95,11 @@ static void _rs_recalc(adv_rs_grp_st_t *p_grp)
     }
 }
 
-void adv_rs_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+void adv_rs_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
 {
+    uint8_t ki = evt->ki;
+    bool pressed = (evt->act == ADV_EVT_DOWN);
+    uint32_t phc = evt->phc;
     uint16_t raw = p_kc->adv.co;
     uint8_t idx = (uint8_t)(raw >> 1);
     uint8_t side = (uint8_t)(raw & 1U);
@@ -147,7 +150,7 @@ void adv_rs_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pres
     }
 }
 
-void adv_rs_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
+void adv_rs_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
     uint8_t idx = p_st->u.rs.idx;
     adv_rs_grp_st_t *p_grp;
@@ -167,7 +170,7 @@ void adv_rs_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     }
 }
 
-void adv_rs_clear(keyadv_sta_t *p_st, uint8_t ki)
+void adv_rs_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     uint8_t idx = p_st->u.rs.idx;
     adv_rs_grp_st_t *p_grp;
@@ -185,7 +188,7 @@ void adv_rs_clear(keyadv_sta_t *p_st, uint8_t ki)
     p_st->deadline = 0U;
 }
 
-void adv_rs_reset(void)
+void adv_rs_rst(void)
 {
     for (uint8_t i = 0U; i < KBD_ADV_RS_MAX; i++) {
         adv_rs_grp_st_t *p_grp = &m_rs[i];

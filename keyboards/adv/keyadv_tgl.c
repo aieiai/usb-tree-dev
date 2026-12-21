@@ -18,8 +18,11 @@ static void _tgl_reset(keyadv_sta_t *p_st)
     p_st->deadline = 0U;
 }
 
-void adv_tgl_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+void adv_tgl_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
 {
+    uint8_t ki = evt->ki;
+    bool pressed = (evt->act == ADV_EVT_DOWN);
+    uint32_t phc = evt->phc;
     uint8_t idx = (uint8_t)p_kc->adv.co;
     kadv_tgl_t slot;
     uint32_t held_frames;
@@ -94,7 +97,7 @@ void adv_tgl_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pre
     }
 }
 
-void adv_tgl_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
+void adv_tgl_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
     uint32_t elapsed;
 
@@ -124,7 +127,7 @@ void adv_tgl_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     p_st->deadline = 0U;
 }
 
-void adv_tgl_clear(keyadv_sta_t *p_st, uint8_t ki)
+void adv_tgl_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     (void)ki;
     if (p_st->u.tgl.code.code != 0U) {

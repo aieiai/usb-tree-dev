@@ -312,7 +312,7 @@ static bool _try_trigger(uint32_t now)
 
 /* 按下处理：ADV 映射或 core withhold 的普通键都进入这里。
  * combo 已激活时透传非 ADV 键；否则加入 pending 并尝试触发。 */
-bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t now)
+static bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t now)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
     keyadv_sta_combo_t *p_combo;
@@ -382,7 +382,7 @@ bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t 
 }
 
 /* 抬起处理：pending 键在最后一个键松开时整体回退；已输出的键补 up。 */
-void adv_combo_on_release(uint8_t ki, uint32_t now)
+static void adv_combo_on_release(uint8_t ki, uint32_t now)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
     keyadv_sta_combo_t *p_combo;
@@ -432,6 +432,18 @@ void adv_combo_on_release(uint8_t ki, uint32_t now)
         case C_NONE:
         default:
             break;
+    }
+}
+
+/* 统一事件入口：ADV 映射或 core withhold 的普通键都从这里进入 combo。 */
+void adv_combo_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
+{
+    (void)p_st;
+    if (evt->act == ADV_EVT_DOWN) {
+        (void)adv_combo_on_press(evt->ki, pkc, evt->flags, now);
+    }
+    else {
+        adv_combo_on_release(evt->ki, now);
     }
 }
 
@@ -506,7 +518,7 @@ bool adv_combo_busy(void)
 }
 
 /* 只有仍有 pending 键时才需要普通键上下文（下一个普通键按下会 flush）。 */
-bool adv_combo_need_ctx(void)
+bool adv_combo_ctx(void)
 {
     /* Normal key events are only needed while a combo is still undecided:
      * any other key press flushes the pending participants immediately. */
@@ -548,7 +560,7 @@ void adv_combo_cancel_key(keyadv_sta_t *p_st, uint8_t ki)
 }
 
 /* 复位 combo 全局状态；per-key union 由 adv_key_reset_all() 统一清。 */
-void adv_combo_reset(void)
+void adv_combo_rst(void)
 {
     combo_ctx_t *p_ctx = &combo_ctx;
 

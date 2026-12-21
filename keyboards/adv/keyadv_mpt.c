@@ -62,8 +62,11 @@ static void _mpt_release_mask(keyadv_sta_t *p_st)
     }
 }
 
-void adv_mpt_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+void adv_mpt_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
 {
+    uint8_t ki = evt->ki;
+    bool pressed = (evt->act == ADV_EVT_DOWN);
+    uint32_t phc = evt->phc;
     keyadv_sta_mpt_t *p_mpt = &p_st->u.mpt;
     uint8_t idx = (uint8_t)p_kc->adv.co;
     kadv_mpt_t slot;
@@ -83,7 +86,7 @@ void adv_mpt_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pre
 
     if (pressed) {
         if (p_st->phase != ADV_MPT_PH_IDLE) {
-            adv_mpt_clear(p_st, ki);
+            adv_mpt_clr(p_st, ki);
         }
         if (!enabled) {
             return;
@@ -112,7 +115,7 @@ void adv_mpt_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pre
     }
 }
 
-void adv_mpt_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
+void adv_mpt_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
     keyadv_sta_mpt_t *p_mpt = &p_st->u.mpt;
     if (p_st->phase == ADV_MPT_PH_ACTIVE) {
@@ -128,7 +131,7 @@ void adv_mpt_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     p_st->deadline = 0U;
 }
 
-void adv_mpt_clear(keyadv_sta_t *p_st, uint8_t ki)
+void adv_mpt_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     (void)ki;
     _mpt_release_mask(p_st);

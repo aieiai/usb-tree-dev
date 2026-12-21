@@ -6,7 +6,7 @@
 #include "keyadv_int.h"
 
 /* 按下：保存目标码并输出 down。 */
-bool adv_replace_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
+static bool adv_replace_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t idx;
     kadv_replace_t slot;
@@ -33,7 +33,7 @@ bool adv_replace_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 }
 
 /* 抬起：用保存的目标码补 up。 */
-void adv_replace_on_release(uint8_t ki, uint32_t now)
+static void adv_replace_on_release(uint8_t ki, uint32_t now)
 {
     keyadv_sta_replace_t *p_replace;
 
@@ -49,7 +49,19 @@ void adv_replace_on_release(uint8_t ki, uint32_t now)
     p_replace->active = 0U;
 }
 
-void adv_replace_clear(keyadv_sta_t *p_st, uint8_t ki)
+/* 统一事件入口。 */
+void adv_replace_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
+{
+    (void)p_st;
+    if (evt->act == ADV_EVT_DOWN) {
+        (void)adv_replace_on_press(evt->ki, pkc, now);
+    }
+    else {
+        adv_replace_on_release(evt->ki, now);
+    }
+}
+
+void adv_replace_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     keyadv_sta_replace_t *p_replace = &p_st->u.replace;
 
@@ -63,7 +75,7 @@ void adv_replace_clear(keyadv_sta_t *p_st, uint8_t ki)
     }
 }
 
-void adv_replace_reset(void)
+void adv_replace_rst(void)
 {
     /* per-key state is reset by keyadv.c. */
 }

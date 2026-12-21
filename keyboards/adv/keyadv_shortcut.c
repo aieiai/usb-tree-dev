@@ -33,7 +33,7 @@ static void _release(keyadv_sta_shortcut_t *p_shortcut, bool immediate)
 }
 
 /* 按下：先释放可能残留的旧输出，再按 modifiers-first 顺序输出。 */
-bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
+static bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t idx;
     kadv_shortcut_t slot;
@@ -75,7 +75,7 @@ bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 }
 
 /* 抬起：释放本键的和弦输出。 */
-void adv_shortcut_on_release(uint8_t ki, uint32_t now)
+static void adv_shortcut_on_release(uint8_t ki, uint32_t now)
 {
     (void)now;
     if (ki < KBD_KEY_MAX) {
@@ -83,7 +83,19 @@ void adv_shortcut_on_release(uint8_t ki, uint32_t now)
     }
 }
 
-void adv_shortcut_clear(keyadv_sta_t *p_st, uint8_t ki)
+/* 统一事件入口。 */
+void adv_shortcut_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
+{
+    (void)p_st;
+    if (evt->act == ADV_EVT_DOWN) {
+        (void)adv_shortcut_on_press(evt->ki, pkc, now);
+    }
+    else {
+        adv_shortcut_on_release(evt->ki, now);
+    }
+}
+
+void adv_shortcut_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     if (ki >= KBD_KEY_MAX) {
         return;
@@ -94,7 +106,7 @@ void adv_shortcut_clear(keyadv_sta_t *p_st, uint8_t ki)
     p_st->deadline = 0U;
 }
 
-void adv_shortcut_reset(void)
+void adv_shortcut_rst(void)
 {
     /* per-key state is reset by keyadv.c. */
 }

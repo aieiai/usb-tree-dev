@@ -165,66 +165,60 @@ uint32_t adv_term_frames(uint16_t term_ms);
 uint32_t adv_frames_to_ticks(uint32_t frames);
 bool adv_key_still_down(uint8_t ki);
 
-/* ---- demo 风格逐键状态机 ---- */
-void adv_mt_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_mt_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_mt_clear(keyadv_sta_t *p_st, uint8_t ki);
+void adv_mt_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_mt_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_mt_clr(keyadv_sta_t *p_st, uint8_t ki);
 
-void adv_tgl_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_tgl_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_tgl_clear(keyadv_sta_t *p_st, uint8_t ki);
+void adv_tgl_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_tgl_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_tgl_clr(keyadv_sta_t *p_st, uint8_t ki);
 
-void adv_mpt_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_mpt_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_mpt_clear(keyadv_sta_t *p_st, uint8_t ki);
+void adv_mpt_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_mpt_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_mpt_clr(keyadv_sta_t *p_st, uint8_t ki);
 
-void adv_end_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_end_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_end_clear(keyadv_sta_t *p_st, uint8_t ki);
+void adv_end_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_end_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_end_clr(keyadv_sta_t *p_st, uint8_t ki);
 
-void adv_dks_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_dks_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_dks_clear(keyadv_sta_t *p_st, uint8_t ki);
+void adv_dks_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_dks_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_dks_clr(keyadv_sta_t *p_st, uint8_t ki);
 bool adv_dks_tick(uint32_t now, uint32_t *next);
 bool adv_dks_busy(void);
-void adv_dks_reset(void);
+void adv_dks_rst(void);
 
-void adv_socd_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_socd_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_socd_clear(keyadv_sta_t *p_st, uint8_t ki);
-void adv_socd_reset(void);
+void adv_socd_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_socd_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_socd_clr(keyadv_sta_t *p_st, uint8_t ki);
+void adv_socd_rst(void);
 
-void adv_rs_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now);
-void adv_rs_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
-void adv_rs_clear(keyadv_sta_t *p_st, uint8_t ki);
-void adv_rs_reset(void);
+void adv_rs_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now);
+void adv_rs_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+void adv_rs_clr(keyadv_sta_t *p_st, uint8_t ki);
+void adv_rs_rst(void);
 
-/* ---- 原有功能：适配新存储与直接输出 ---- */
-bool adv_combo_on_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags, uint32_t now);
-void adv_combo_on_release(uint8_t ki, uint32_t now);
+void adv_combo_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now);
 void adv_combo_flush(uint32_t now);
 bool adv_combo_tick(uint32_t now, uint32_t *next);
 bool adv_combo_busy(void);
-bool adv_combo_need_ctx(void);
+bool adv_combo_ctx(void);
 void adv_combo_cancel_key(keyadv_sta_t *p_st, uint8_t ki);
-void adv_combo_reset(void);
+void adv_combo_rst(void);
 
-bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now);
-void adv_shortcut_on_release(uint8_t ki, uint32_t now);
-void adv_shortcut_clear(keyadv_sta_t *p_st, uint8_t ki);
-void adv_shortcut_reset(void);
+void adv_shortcut_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now);
+void adv_shortcut_clr(keyadv_sta_t *p_st, uint8_t ki);
+void adv_shortcut_rst(void);
 
-bool adv_replace_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now);
-void adv_replace_on_release(uint8_t ki, uint32_t now);
-void adv_replace_clear(keyadv_sta_t *p_st, uint8_t ki);
-void adv_replace_reset(void);
+void adv_replace_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now);
+void adv_replace_clr(keyadv_sta_t *p_st, uint8_t ki);
+void adv_replace_rst(void);
 
-bool adv_macro_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now);
-void adv_macro_on_release(uint8_t ki, uint32_t now);
+void adv_macro_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now);
 bool adv_macro_tick(uint32_t now, uint32_t *next);
 bool adv_macro_busy(void);
-void adv_macro_clear(void);
-void adv_macro_reset(void);
+void adv_macro_clr(void);
+void adv_macro_rst(void);
 
 extern volatile uint8_t g_adv_epoch;
 extern volatile uint32_t g_oba_cfg_gen;

@@ -87,8 +87,11 @@ static void _socd_recalc(adv_socd_grp_st_t *p_grp)
     }
 }
 
-void adv_socd_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+void adv_socd_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
 {
+    uint8_t ki = evt->ki;
+    bool pressed = (evt->act == ADV_EVT_DOWN);
+    uint32_t phc = evt->phc;
     uint16_t raw = p_kc->adv.co;
     uint8_t idx = (uint8_t)(raw >> 1);
     uint8_t side = (uint8_t)(raw & 1U);
@@ -128,14 +131,14 @@ void adv_socd_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pr
     _socd_recalc(p_grp);
 }
 
-void adv_socd_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
+void adv_socd_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
     (void)ki;
     (void)now;
     p_st->deadline = 0U;
 }
 
-void adv_socd_clear(keyadv_sta_t *p_st, uint8_t ki)
+void adv_socd_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     uint8_t idx = p_st->u.socd.idx;
     adv_socd_grp_st_t *p_grp;
@@ -155,7 +158,7 @@ void adv_socd_clear(keyadv_sta_t *p_st, uint8_t ki)
     p_st->deadline = 0U;
 }
 
-void adv_socd_reset(void)
+void adv_socd_rst(void)
 {
     for (uint8_t i = 0U; i < KBD_ADV_SOCD_MAX; i++) {
         adv_socd_grp_st_t *p_grp = &m_socd[i];

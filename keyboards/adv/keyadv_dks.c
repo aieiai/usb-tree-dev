@@ -157,7 +157,7 @@ bool adv_dks_busy(void)
     return dks_ctx.count != 0U;
 }
 
-void adv_dks_reset(void)
+void adv_dks_rst(void)
 {
     memset(&dks_ctx, 0, sizeof(dks_ctx));
 }
@@ -331,8 +331,11 @@ static void _dks_finish(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     p_st->deadline = 0U;
 }
 
-void adv_dks_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pressed, uint32_t phc, uint32_t now)
+void adv_dks_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
 {
+    uint8_t ki = evt->ki;
+    bool pressed = (evt->act == ADV_EVT_DOWN);
+    uint32_t phc = evt->phc;
     keyadv_sta_dks_t *p_dks = &p_st->u.dks;
     uint8_t idx;
     kadv_dks_t slot;
@@ -381,7 +384,7 @@ void adv_dks_event(keyadv_sta_t *p_st, uint8_t ki, const rotkc_t *p_kc, bool pre
     }
 }
 
-void adv_dks_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
+void adv_dks_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
     keyadv_sta_dks_t *p_dks = &p_st->u.dks;
     int32_t depth;
@@ -412,7 +415,7 @@ void adv_dks_timeout(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     p_st->deadline = now + 1U;
 }
 
-void adv_dks_clear(keyadv_sta_t *p_st, uint8_t ki)
+void adv_dks_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
     (void)ki;
     _dks_force_release(p_st);

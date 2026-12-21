@@ -48,6 +48,41 @@ volatile uint8_t g_adv_epoch;
 static TaskHandle_t thread_handle_adv = NULL;
 static adv_ctx_t adv_ctx;
 
+/*
+ * 高级键类型操作表：keyadv.c 只按类型查表调用，不再在各处分发 switch。
+ * 新增类型时只需实现对应回调并在 s_adv_ops 中注册一行。
+ */
+#define ADV_OPS_F_CLEAR_ON_RELEASE (1U << 0)
+
+typedef struct {
+    void (*evt)(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now);
+    void (*to)(keyadv_sta_t *p_st, uint8_t ki, uint32_t now);
+    void (*clr)(keyadv_sta_t *p_st, uint8_t ki);
+    void (*rst)(void);
+    bool (*tick)(uint32_t now, uint32_t *next);
+    bool (*busy)(void);
+    bool (*ctx)(void);
+    uint8_t flags;
+} adv_ops_t;
+
+static const adv_ops_t s_adv_ops[ADV_MAX] = {
+    [ADV_COMBO]    = { .evt = adv_combo_evt, .clr = adv_combo_cancel_key, .rst = adv_combo_rst, .tick = adv_combo_tick, .busy = adv_combo_busy, .ctx = adv_combo_ctx, },
+    [ADV_SHORTCUT] = { .evt = adv_shortcut_evt, .clr = adv_shortcut_clr, .rst = adv_shortcut_rst, .flags = ADV_OPS_F_CLEAR_ON_RELEASE, },
+    [ADV_REPLACE]  = { .evt = adv_replace_evt, .clr = adv_replace_clr, .rst = adv_replace_rst, .flags = ADV_OPS_F_CLEAR_ON_RELEASE, },
+    [ADV_MACRO]    = { .evt = adv_macro_evt, .rst = adv_macro_rst, .tick = adv_macro_tick, .busy = adv_macro_busy, .flags = ADV_OPS_F_CLEAR_ON_RELEASE, },
+    [ADV_MT]       = { .evt = adv_mt_evt, .to = adv_mt_to, .clr = adv_mt_clr, },
+    [ADV_TGL]      = { .evt = adv_tgl_evt, .to = adv_tgl_to, .clr = adv_tgl_clr, },
+    [ADV_SOCD]     = { .evt = adv_socd_evt, .to = adv_socd_to, .clr = adv_socd_clr, .rst = adv_socd_rst, },
+    [ADV_RS]       = { .evt = adv_rs_evt, .to = adv_rs_to, .clr = adv_rs_clr, .rst = adv_rs_rst, },
+    [ADV_MPT]      = { .evt = adv_mpt_evt, .to = adv_mpt_to, .clr = adv_mpt_clr, },
+    [ADV_END]      = { .evt = adv_end_evt, .to = adv_end_to, .clr = adv_end_clr, },
+    [ADV_DKS]      = { .evt = adv_dks_evt, .to = adv_dks_to, .clr = adv_dks_clr, .rst = adv_dks_rst, .tick = adv_dks_tick, .busy = adv_dks_busy, },
+};
+
+static const adv_ops_t *_ops_of(uint8_t ty)
+{
+    return (ty < ADV_MAX) ? &s_adv_ops[ty] : NULL;
+}
 
 /* 根据 combo pending 状态重新计算 core 是否需要普通键事件流。 */
 static void _ctx_refresh(void)
@@ -55,7 +90,14 @@ static void _ctx_refresh(void)
     bool need = false;
 
     if (keyadv_cfg_active()) {
-        need = adv_combo_need_ctx();
+        for (uint8_t ty = 0U; ty < ADV_MAX; ty++) {
+            if ((s_adv_ops[ty].ctx != NULL)) {
+                if (s_adv_ops[ty].ctx()) {
+                    need = true;
+                    break;
+                }
+            }
+        }
     }
     rotaomc_write(adv_ctx.ctx_need, need ? 1U : 0U);
 }
@@ -94,20 +136,13 @@ bool adv_key_still_down(uint8_t ki)
 /* 清理一个物理键当前归属 feature 的运行状态（不主动输出，panic 由账本处理）。 */
 static void _key_clear(keyadv_sta_t *p_st, uint8_t ki)
 {
-    switch (p_st->sty) {
-        case ADV_COMBO:     adv_combo_cancel_key(p_st, ki);         return;
-        case ADV_SHORTCUT:  adv_shortcut_clear(p_st, ki);           return;
-        case ADV_REPLACE:   adv_replace_clear(p_st, ki);            return;
-        case ADV_MT:        adv_mt_clear(p_st, ki);                 return;
-        case ADV_TGL:       adv_tgl_clear(p_st, ki);                return;
-        case ADV_SOCD:      adv_socd_clear(p_st, ki);               return;
-        case ADV_RS:        adv_rs_clear(p_st, ki);                 return;
-        case ADV_MPT:       adv_mpt_clear(p_st, ki);                return;
-        case ADV_END:       adv_end_clear(p_st, ki);                return;
-        case ADV_DKS:       adv_dks_clear(p_st, ki);                return;
-        case ADV_MACRO:     memset(&p_st->u, 0, sizeof(p_st->u));   break;
-        default:            memset(&p_st->u, 0, sizeof(p_st->u));   break;
+    const adv_ops_t *ops = _ops_of(p_st->sty);
+
+    if ((ops != NULL) && (ops->clr != NULL)) {
+        ops->clr(p_st, ki);
+        return;
     }
+    memset(&p_st->u, 0, sizeof(p_st->u));
     p_st->phase = 0U;
     p_st->deadline = 0U;
 }
@@ -131,13 +166,11 @@ static void _adv_reset_all(void)
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         keyadv_sta[ki].sty = ADV_STY_NONE;
     }
-    adv_combo_reset();
-    adv_shortcut_reset();
-    adv_replace_reset();
-    adv_macro_reset();
-    adv_socd_reset();
-    adv_rs_reset();
-    adv_dks_reset();
+    for (uint8_t ty = 0U; ty < ADV_MAX; ty++) {
+        if (s_adv_ops[ty].rst != NULL) {
+            s_adv_ops[ty].rst();
+        }
+    }
     _ctx_refresh();
 }
 
@@ -150,36 +183,28 @@ static void _dispatch_down(const adv_evt_t *evt, uint32_t now)
 
     if ((evt->flags & ADV_EVT_F_ADV) != 0U) {
         uint8_t sy = (uint8_t)kc.adv.sy;
+        const adv_ops_t *ops;
 
         if (sy >= ADV_MAX) {
             return;
         }
+        ops = &s_adv_ops[sy];
         if (sy != ADV_COMBO) {
             /* 非 combo 的高级键按下也会结束待判定的 combo，避免 pending 挂住。 */
             adv_combo_flush(now);
         }
         _state_begin(p_st, ki, sy);
-        switch (sy) {
-            case ADV_COMBO:     adv_combo_on_press(ki, &kc, evt->flags, now);       break;
-            case ADV_SHORTCUT:  adv_shortcut_on_press(ki, &kc, now);                break;
-            case ADV_REPLACE:   adv_replace_on_press(ki, &kc, now);                 break;
-            case ADV_MACRO:     adv_macro_on_press(ki, &kc, now);                   break;
-            case ADV_MT:        adv_mt_event(p_st, ki, &kc, true, evt->phc, now);   break;
-            case ADV_TGL:       adv_tgl_event(p_st, ki, &kc, true, evt->phc, now);  break;
-            case ADV_SOCD:      adv_socd_event(p_st, ki, &kc, true, evt->phc, now); break;
-            case ADV_RS:        adv_rs_event(p_st, ki, &kc, true, evt->phc, now);   break;
-            case ADV_MPT:       adv_mpt_event(p_st, ki, &kc, true, evt->phc, now);  break;
-            case ADV_END:       adv_end_event(p_st, ki, &kc, true, evt->phc, now);  break;
-            case ADV_DKS:       adv_dks_event(p_st, ki, &kc, true, evt->phc, now);  break;
-            default:
-                break;
+        if (ops->evt != NULL) {
+            ops->evt(p_st, evt, &kc, now);
         }
     }
     else if ((evt->flags & ADV_EVT_F_WITHHELD) != 0U) {
         if (p_st->sty != ADV_COMBO) {
             _state_begin(p_st, ki, ADV_COMBO);
         }
-        (void)adv_combo_on_press(ki, &kc, evt->flags, now);
+        if (s_adv_ops[ADV_COMBO].evt != NULL) {
+            s_adv_ops[ADV_COMBO].evt(p_st, evt, &kc, now);
+        }
     }
     else {
         /* 普通键按下：让 pending 的 combo 立即结算，避免按住不放。 */
@@ -193,42 +218,15 @@ static void _dispatch_up(const adv_evt_t *evt, uint32_t now)
     uint8_t ki = evt->ki;
     rotkc_t kc = { .code = evt->code };
     keyadv_sta_t *p_st = &keyadv_sta[ki];
+    const adv_ops_t *ops = _ops_of(p_st->sty);
 
-    switch (p_st->sty) {
-        case ADV_COMBO:
-            adv_combo_on_release(ki, now);
-            break;
-
-        case ADV_SHORTCUT:
-            adv_shortcut_on_release(ki, now);
-            _key_clear(p_st, ki);
-            p_st->sty = ADV_STY_NONE;
-            break;
-
-        case ADV_REPLACE:
-            adv_replace_on_release(ki, now);
-            _key_clear(p_st, ki);
-            p_st->sty = ADV_STY_NONE;
-            break;
-
-        case ADV_MACRO:
-            adv_macro_on_release(ki, now);
-            memset(&p_st->u, 0, sizeof(p_st->u));
-            p_st->phase = 0U;
-            p_st->deadline = 0U;
-            p_st->sty = ADV_STY_NONE;
-            break;
-
-        case ADV_MT:    adv_mt_event(p_st, ki, &kc, false, evt->phc, now);      break;
-        case ADV_TGL:   adv_tgl_event(p_st, ki, &kc, false, evt->phc, now);     break;
-        case ADV_SOCD:  adv_socd_event(p_st, ki, &kc, false, evt->phc, now);    break;
-        case ADV_RS:    adv_rs_event(p_st, ki, &kc, false, evt->phc, now);      break;
-        case ADV_MPT:   adv_mpt_event(p_st, ki, &kc, false, evt->phc, now);     break;
-        case ADV_END:   adv_end_event(p_st, ki, &kc, false, evt->phc, now);     break;
-        case ADV_DKS:   adv_dks_event(p_st, ki, &kc, false, evt->phc, now);     break;
-
-        default:
-            break;
+    if ((ops == NULL) || (ops->evt == NULL)) {
+        return;
+    }
+    ops->evt(p_st, evt, &kc, now);
+    if ((ops->flags & ADV_OPS_F_CLEAR_ON_RELEASE) != 0U) {
+        _key_clear(p_st, ki);
+        p_st->sty = ADV_STY_NONE;
     }
 }
 
@@ -269,15 +267,13 @@ static void _run_timeouts(uint32_t now)
         if ((int32_t)(now - p_st->deadline) < 0) {
             continue;
         }
-        switch (p_st->sty) {
-            case ADV_MT:   adv_mt_timeout(p_st, ki, now);   break;
-            case ADV_TGL:  adv_tgl_timeout(p_st, ki, now);  break;
-            case ADV_SOCD: adv_socd_timeout(p_st, ki, now); break;
-            case ADV_RS:   adv_rs_timeout(p_st, ki, now);   break;
-            case ADV_MPT:  adv_mpt_timeout(p_st, ki, now);  break;
-            case ADV_END:  adv_end_timeout(p_st, ki, now);  break;
-            case ADV_DKS:  adv_dks_timeout(p_st, ki, now);  break;
-            default:       p_st->deadline = 0U;             break;
+        const adv_ops_t *ops = _ops_of(p_st->sty);
+
+        if ((ops != NULL) && (ops->to != NULL)) {
+            ops->to(p_st, ki, now);
+        }
+        else {
+            p_st->deadline = 0U;
         }
     }
 }
@@ -308,7 +304,12 @@ static bool _adv_busy(uint32_t next)
     if (next != 0U) {
         return true;
     }
-    return adv_combo_busy() || adv_macro_busy() || adv_dks_busy();
+    for (uint8_t ty = 0U; ty < ADV_MAX; ty++) {
+        if ((s_adv_ops[ty].busy != NULL) && s_adv_ops[ty].busy()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void _thread_entry_adv(void *arg)
@@ -337,14 +338,12 @@ static void _thread_entry_adv(void *arg)
 
         uint32_t next = 0U;
 
-        if (adv_combo_busy()) {
-            (void)adv_combo_tick(now, &next);
-        }
-        if (adv_macro_busy()) {
-            (void)adv_macro_tick(now, &next);
-        }
-        if (adv_dks_busy()) {
-            (void)adv_dks_tick(now, &next);
+        for (uint8_t ty = 0U; ty < ADV_MAX; ty++) {
+            const adv_ops_t *ops = &s_adv_ops[ty];
+
+            if ((ops->busy != NULL) && (ops->tick != NULL) && ops->busy()) {
+                (void)ops->tick(now, &next);
+            }
         }
 
         next = _collect_deadlines(now, next);
