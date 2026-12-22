@@ -40,8 +40,9 @@ typedef struct {
     keymag_lmt_t dif;
 } __attribute__((aligned(4))) keyaxis_para_t;
 
+
+const keyaxis_para_t *keyaxis_get_para(kaxis_ty ty);
 extern const kaxis_ty g_kbd_axis_support[];
-extern const kaxis_udef_ty g_kbd_axis_udef_support[];
-extern const keyaxis_para_t g_keyaxis_para[KAXIS_MAX];
+
 
 #endif  /* KEYAXIS_H */

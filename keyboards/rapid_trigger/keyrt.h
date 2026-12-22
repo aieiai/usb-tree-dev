@@ -9,10 +9,16 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-bool keyrt_is_en(uint8_t ki);
-bool keyrt_is_ctn(uint8_t ki);
+
 void keyrt_init(void);
+void keyrt_reload(uint8_t ki);
 void keyrt_reset(uint8_t ki);
+void keyrt_reset_force(uint8_t ki);
 void keyrt_process(uint8_t ki);
+
+
+#define _keyrt_is_en(p_attr)    (p_attr->trg_ty != KTRG_TY_NOM)
+#define _keyrt_is_ctn(p_attr)   (p_attr->trg_ty == KTRG_TY_RT_CTN)
+
 
 #endif  /* KEY_RAPID_TRIGGER_H */

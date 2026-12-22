@@ -1,6 +1,7 @@
 #include "keymagnet.h"
 #include "keyaxis.h"
 #include "keyprop.h"
+#include "keyevt.h"
 #include "kbd_config.h"
 #include "db.h"
 
@@ -26,8 +27,7 @@ keymag_t g_keymag[KBD_KEY_MAX];
 // float keymag_pt2du(uint8_t ki, uint16_t point)
 // {
 //     keymag_t *p_mag = &g_keymag[ki];
-//     keyattr_t *p_attr = &g_obkp.attr[ki];
-//     const keyaxis_para_t *p_axis = &g_keyaxis_para[p_attr->axis.ty];
+//     const keyaxis_para_t *p_axis = (g_keyevt[ki].axis != NULL) ? (const keyaxis_para_t *)g_keyevt[ki].axis : keyaxis_get_para((kaxis_ty)g_obkp.attr[ki].axis.ty);
 //     return (p_axis->t2h_dst - (p_mag->k / ((float)point - p_mag->b)));
 // }
 
@@ -42,27 +42,25 @@ keymag_t g_keymag[KBD_KEY_MAX];
  *          where b is the y-intercept of the line and k is the slope of the line.
  *          The line is defined by the key's attribute, such as the top and bottom values.
  */
-uint16_t keymag_du2pt(uint8_t ki, float dist_um)
-{
-    keymag_t *p_mag = &g_keymag[ki];
-    keyattr_t *p_attr = &g_obkp.attr[ki];
-    const keyaxis_para_t *p_axis = &g_keyaxis_para[p_attr->axis.ty];
-    return (uint16_t)((p_mag->k / (p_axis->t2h_dst - dist_um)) + p_mag->b);
-}
+// uint16_t keymag_du2pt(uint8_t ki, float dist_um)
+// {
+//     keymag_t *p_mag = &g_keymag[ki];
+//     const keyaxis_para_t *p_axis = (g_keyevt[ki].axis != NULL) ? (const keyaxis_para_t *)g_keyevt[ki].axis : keyaxis_get_para((kaxis_ty)g_obkp.attr[ki].axis.ty);
+//     return (uint16_t)((p_mag->k / (p_axis->t2h_dst - dist_um)) + p_mag->b);
+// }
 
-/**
- * @brief: Same conversion as _keymag_pt2du_lmt(), for values that are not the
- *         current event value (for example the unfiltered sensor sample).
- */
-float keymag_pt2du_lmt(uint8_t ki, uint16_t point)
-{
-    keymag_t *p_mag = &g_keymag[ki];
-    keyattr_t *p_attr = &g_obkp.attr[ki];
-    const keyaxis_para_t *p_axis = &g_keyaxis_para[p_attr->axis.ty];
-    float dst = p_axis->t2h_dst - (p_mag->k / ((float)point - p_mag->b));
+// /**
+//  * @brief: Same conversion as _keymag_pt2du_lmt(), for values that are not the
+//  *         current event value (for example the unfiltered sensor sample).
+//  */
+// float keymag_pt2du_lmt(uint8_t ki, uint16_t point)
+// {
+//     keymag_t *p_mag = &g_keymag[ki];
+//     const keyaxis_para_t *p_axis = (g_keyevt[ki].axis != NULL) ? (const keyaxis_para_t *)g_keyevt[ki].axis : keyaxis_get_para((kaxis_ty)g_obkp.attr[ki].axis.ty);
+//     float dst = p_axis->t2h_dst - (p_mag->k / ((float)point - p_mag->b));
 
-    return (dst > (KAXIS_STROKE_MAX * 1.1f)) ? -0.2f : dst;
-}
+//     return (dst > (KAXIS_STROKE_MAX * 1.1f)) ? (KEYMAG_BOT_DFT) : dst;
+// }
 
 /**
  * @brief:  Update the coefficient that calculates the distance between key.
@@ -72,9 +70,8 @@ float keymag_pt2du_lmt(uint8_t ki, uint16_t point)
 void keymag_update_factor(uint8_t ki)
 {
     keymag_t *p_mag = &g_keymag[ki];
-    keyattr_t *p_attr = &g_obkp.attr[ki];
     keymag_lmt_t *p_lmt = &g_obmag.cal.lmt[ki];
-    const keyaxis_para_t *p_axis = &g_keyaxis_para[p_attr->axis.ty];
+    const keyaxis_para_t *p_axis = (g_keyevt[ki].axis != NULL) ? (const keyaxis_para_t *)g_keyevt[ki].axis : keyaxis_get_para((kaxis_ty)g_obkp.attr[ki].axis.ty);
 
     float topv  = p_lmt->top;
     float botv  = p_lmt->bot;
@@ -159,5 +156,6 @@ rotsta_t keymag_init(void)
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
         keymag_update_factor(ki);
     }
+    keyevt_reload();
     return result;
 }

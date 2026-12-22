@@ -2,189 +2,194 @@
  * @Author: wj
  * @Brief:  key rapid trigger.
  * @Date:   2024/07/02
+ * @Note:   快速触发在常规触发门控内按按键运动方向跟踪极值：
+ *            - KTRG_TY_RT：按键越过常规触发阈值进入跟踪区，回到常规释放
+ *              阈值时退出；跟踪区内向上回弹超过抬起灵敏度即抬起，向下压
+ *              超过按下灵敏度即再次按下；
+ *            - KTRG_TY_RT_CTN：整个行程持续跟踪，不依赖常规触发阈值，
+ *              向下超过按下灵敏度触发、向上超过抬起灵敏度抬起。
  */
 #include "keyrt.h"
 #include "keyevt.h"
 #include "keyprop.h"
+#include "keyaxis.h"
 #include "kbd_config.h"
 
-#define S16_MIN     ( 0x8000 )
-#define S16_MAX     ( 0x7FFF )
-
-
-typedef enum {
-    KRT_EVT_ENT_U2U = 0,
-    KRT_EVT_ENT_D2D,
-} keyrt_evt_ent_t;
-
-typedef enum {
-    KRT_EVT_TRG_U2U = 0,
-    KRT_EVT_TRG_D2U,
-    KRT_EVT_TRG_D2D,
-    KRT_EVT_TRG_U2D,
-} keyrt_evt_trg_t;
-
-typedef enum {
-    KRT_PLS_MD_RDT = 0,
-    KRT_PLS_MD_MAX,
-} keyrt_pls_type_t;
-
-
-typedef struct _key_rt {
-    bool rst;
-    keyrt_evt_ent_t evt_ent;
-    keyrt_evt_trg_t evt_trg;
-
-    int16_t dst_pd;      /* press depth dist */
-    int16_t dst_rd;      /* raise depth dist */
-    int16_t dst_pnm;     /* press need move dist */
-    int16_t dst_rnm;     /* raise need move dist */
+typedef struct {
+    uint8_t gate;       /* RT 常规触发门控：1 表示处于按下阈值内 */
+    uint8_t active;     /* 1 表示已进入快速触发跟踪区 */
+    uint8_t pressed;    /* 1 表示当前输出按下态 */
+    uint8_t rsv;
+    int32_t min_dst;    /* 跟踪区内最小深度（um） */
+    int32_t max_dst;    /* 跟踪区内最大深度（um） */
+    int32_t sens_p;
+    int32_t sens_r;
 } __attribute__((aligned(4))) keyrt_t;
-
 
 static keyrt_t keyrt[KBD_KEY_MAX];
 
-bool keyrt_is_en(uint8_t ki)
-{
-    return (g_obkp.attr[ki].trg_ty != KTRG_TY_NOM) ? true : false;
-}
-
-bool keyrt_is_ctn(uint8_t ki)
-{
-    return (g_obkp.attr[ki].trg_ty == KTRG_TY_RT_CTN) ? true : false;
-}
 
 /**
- * @brief:  Record the release depth dist
- * @param:  The index of the key
- * @param:  The current depth dist
+ * @brief:  Read the latest quick trigger sensitivity parameter of the key and cache it to the running state.
+ * @param:  None
  * @return: None
- *
- *          If the current depth dist is smaller than the previous one, the
- *          previous one will be updated.
  */
-static inline void _record_depth_release_dst(uint8_t ki, int16_t cur_dst)
+void keyrt_reload(uint8_t ki)
 {
     keyrt_t *p_rt = &keyrt[ki];
-    const keyaxis_para_t *p_axis = g_keyevt[ki].axis_para;
+    const keyattr_t *p_attr = &g_obkp.attr[ki];
 
-    if (p_rt->dst_rd <= cur_dst) {
-        return;    
-    }
-    float dst     = cur_dst + g_obkp.attr[ki].rt.dst_p;
-    p_rt->dst_rd  = cur_dst;
-    p_rt->dst_pd  = S16_MIN;
-    p_rt->dst_pnm = (dst > p_axis->t2b_dst) ? p_axis->t2b_dst : dst;
-    p_rt->dst_rnm = 0;
+    uint16_t dst_p = p_attr->rt.dst_p;
+    uint16_t dst_r = p_attr->rt.dst_r;
+    p_rt->sens_p   = (dst_p == 0) ? 1 : (int32_t)dst_p;
+    p_rt->sens_r   = (dst_r == 0) ? 1 : (int32_t)dst_r;
 }
 
+
 /**
- * @brief:  Record the press depth dist
+ * @brief:  处理按键的快速触发事件，并直接更新 g_keyevt[ki].trg。
  * @param:  The index of the key
- * @param:  The current depth dist
  * @return: None
  *
- *          If the current depth dist is smaller than the previous one, the
- *          previous one will be updated.
- */
-static inline void _record_depth_press_dst(uint8_t ki, int16_t cur_dst)
-{
-    keyrt_t *p_rt = &keyrt[ki];
-    if (p_rt->dst_pd >= cur_dst) {
-        return;
-    }
-    int16_t dst   = cur_dst - g_obkp.attr[ki].rt.dst_r;
-    p_rt->dst_rd  = cur_dst;
-    p_rt->dst_pd  = S16_MAX;
-    p_rt->dst_rnm = (dst < 0) ? 0 : dst;
-    p_rt->dst_pnm = 0;
-}
-
-
-/**
- * @brief:  Process the key rapid trigger event.
- * @param:  The index of the key.
- * @return: None
- *
- *          This function is used to process the key rapid trigger event.
- *          If the key is pressed from up to up, the keyrt.rst will be set to true.
- *          If the key is pressed from up to down, the keyrt.evt_ent will be set to
- *          KRT_EVT_ENT_D2D, and the keyrt.evt_trg will be set to KRT_EVT_TRG_U2D.
- *          The press depth dist will be recorded.
- *          If the key is pressed from down to down, the keyrt.evt_trg will be set to
- *          KRT_EVT_TRG_D2D, and the raise depth dist will be recorded.
- *          If the key is pressed from down to up, the keyrt.evt_trg will be set to
- *          KRT_EVT_TRG_D2U, and the press depth dist will be recorded.
+ *          常规模式（KTRG_TY_NOM）不会调用本函数。进入跟踪区后输出按下/
+ *          抬起边沿与保持态，供 core 的按键事件分发直接使用。
  */
 void keyrt_process(uint8_t ki)
 {
     keyrt_t *p_rt = &keyrt[ki];
-    int16_t cur_dst = g_keyevt[ki].dst;
-    
-    if (p_rt->evt_ent == KRT_EVT_ENT_U2U) {
-        keyrt_reset(ki);
-        return;
-    }
+    keyevt_t *p_evt = &g_keyevt[ki];
+    const keyattr_t *p_attr = &g_obkp.attr[ki];
+    int32_t cur    = (p_evt->d < 0.0f) ? 0 : (int32_t)p_evt->d;
 
-    if (p_rt->evt_ent == KRT_EVT_ENT_U2U) {
-        p_rt->rst     = true;
-        p_rt->evt_ent = KRT_EVT_ENT_D2D;
-        p_rt->evt_trg = KRT_EVT_TRG_U2D;
-        _record_depth_press_dst(ki, cur_dst);
-        return;
-    }
-    
-    if (p_rt->evt_trg < KRT_EVT_TRG_D2D) {
-        _record_depth_release_dst(ki, cur_dst);
-        p_rt->evt_trg = (p_rt->dst_pnm <= cur_dst) ? KRT_EVT_TRG_U2D : KRT_EVT_TRG_U2U;
+    if (!_keyrt_is_ctn(p_attr)) {
+        if (p_rt->gate == 0U) {
+            /* 大门前按常规触发阈值判定，未越过时保持抬起态。 */
+            if (!_keyevt_thv_is_press(p_evt)) {
+                p_evt->trg = KEVT_TRG_U2U;
+                return;
+            }
+            p_rt->gate    = 1U;
+            p_rt->active  = 1U;
+            p_rt->pressed = 1U;
+            p_rt->min_dst = cur;
+            p_rt->max_dst = cur;
+            p_evt->trg    = KEVT_TRG_U2D;
+            return;
+        }
+        /* 回到常规释放阈值即退出跟踪区，释放边沿只发一次。 */
+        if (_keyevt_thv_is_release(p_evt)) {
+            uint8_t was_pressed = p_rt->pressed;
+
+            keyrt_reset_force(ki);
+            p_evt->trg = (was_pressed != 0U) ? KEVT_TRG_D2U : KEVT_TRG_U2U;
+            return;
+        }
     }
     else {
-        _record_depth_press_dst(ki, cur_dst);
-        p_rt->evt_trg = (p_rt->dst_rnm >= cur_dst) ? KRT_EVT_TRG_D2U : KRT_EVT_TRG_D2D;
+        if (p_rt->active == 0U) {
+            /* 持续模式首次触发同样以常规触发点为起点。 */
+            if (!_keyevt_thv_is_press(p_evt)) {
+                p_evt->trg = KEVT_TRG_U2U;
+                return;
+            }
+            p_rt->active  = 1U;
+            p_rt->pressed = 1U;
+            p_rt->min_dst = cur;
+            p_rt->max_dst = cur;
+            p_evt->trg    = KEVT_TRG_U2D;
+            return;
+        }
+        /* 持续模式在按键完全回到顶部后才退出跟踪区，下次按下重新按常规触发点判定。 */
+        if (p_evt->pos == KEVT_POS_TOP) {
+            uint8_t was_pressed = p_rt->pressed;
+
+            keyrt_reset_force(ki);
+            p_evt->trg = (was_pressed != 0U) ? KEVT_TRG_D2U : KEVT_TRG_U2U;
+            return;
+        }
+    }
+
+    if (p_rt->pressed != 0U) {
+        int32_t rel;
+
+        if (cur > p_rt->max_dst) {
+            p_rt->max_dst = cur;
+        }
+        /* 相对跟踪区最深点向上回弹超过抬起灵敏度即释放。 */
+        rel = p_rt->max_dst - p_rt->sens_r;
+        if (rel < 0) {
+            rel = 0;
+        }
+        if (cur <= rel) {
+            p_rt->pressed = 0U;
+            p_rt->min_dst = cur;
+            p_evt->trg    = KEVT_TRG_D2U;
+        }
+        else {
+            p_evt->trg = KEVT_TRG_D2D;
+        }
+    }
+    else {
+        int32_t press;
+
+        if (cur < p_rt->min_dst) {
+            p_rt->min_dst = cur;
+        }
+        /* 相对跟踪区最浅点向下压超过按下灵敏度即再次按下。 */
+        press = p_rt->min_dst + p_rt->sens_p;
+        if (press > (int32_t)KAXIS_STROKE_MAX) {
+            press = (int32_t)KAXIS_STROKE_MAX;
+        }
+        if (cur >= press) {
+            p_rt->pressed = 1U;
+            p_rt->max_dst = cur;
+            p_evt->trg    = KEVT_TRG_U2D;
+        }
+        else {
+            p_evt->trg = KEVT_TRG_U2U;
+        }
     }
 }
-
 
 
 /**
- * @brief:  Reset the key rapid trigger state.
+ * @brief:  Reset only when the tracking area has been entered.
  * @param:  The index of the key.
  * @return: None
- *
- *          Reset the key rapid trigger state to uninitialized.
  */
+
 void keyrt_reset(uint8_t ki)
 {
-    keyrt_t *p_rt = &keyrt[ki];
-    if (p_rt->rst == false) {
-        return;
+    if (keyrt[ki].active) {
+        keyrt_reset_force(ki);
     }
-    p_rt->rst     = false;
-    p_rt->dst_pd  = S16_MIN;
-    p_rt->dst_rd  = S16_MAX;
-    p_rt->dst_rnm = 0;
-    p_rt->dst_pnm = 0;
-    p_rt->evt_ent = KRT_EVT_ENT_U2U;
-    p_rt->evt_trg = KRT_EVT_TRG_U2U;
 }
 
+/**
+ * @brief:  Force reset the quick trigger status of a key.
+ * @param:  The index of the key.
+ * @return: None
+ */
 void keyrt_reset_force(uint8_t ki)
 {
-    keyrt[ki].rst = true;
-    keyrt_reset(ki);
+    keyrt_t *p_rt = &keyrt[ki];
+
+    p_rt->gate    = 0U;
+    p_rt->active  = 0U;
+    p_rt->pressed = 0U;
+    p_rt->min_dst = INT32_MAX;
+    p_rt->max_dst = INT32_MIN;
 }
 
 /**
  * @brief:  Initialize the key rapid trigger module.
  * @param:  None
- * @return: The pointer to the key rapid trigger module.
- *
- *          This function is used to initialize the key rapid trigger module.
- *          It will reset all the key's rapid trigger state to uninitialized.
+ * @return: None
  */
 void keyrt_init(void)
 {
     for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
+        keyrt_reload(ki);
         keyrt_reset_force(ki);
     }
 }

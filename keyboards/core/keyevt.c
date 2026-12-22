@@ -24,7 +24,7 @@ void keyevt_init(void)
         keyattr_t *p_attr = &g_obkp.attr[ki];
         
         memset(p_evt, 0, sizeof(keyevt_t));
-        p_evt->axis_para = &g_keyaxis_para[p_attr->axis.ty];
+        p_evt->axis = keyaxis_get_para(p_attr->axis.ty);
     }
     keynom_init();
 }
@@ -35,7 +35,7 @@ void keyevt_reload(void)
         keyevt_t *p_evt = &g_keyevt[ki];
         keyattr_t *p_attr = &g_obkp.attr[ki];
         
-        p_evt->axis_para = &g_keyaxis_para[p_attr->axis.ty];
+        p_evt->axis = keyaxis_get_para(p_attr->axis.ty);
     }
     keynom_reload();
 }

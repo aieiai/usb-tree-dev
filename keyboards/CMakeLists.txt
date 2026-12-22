@@ -11,4 +11,3 @@ add_subdirectory(rapid_trigger)
 add_subdirectory(hid)
 add_subdirectory(gamepad)
 
-add_subdirectory(product)

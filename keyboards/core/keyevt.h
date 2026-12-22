@@ -71,16 +71,16 @@ typedef struct {
     kevt_md_ty  md;
     kevt_pos_ty pos;
 
-    const void *axis_para;
-    uint32_t    phc; // press count count
-    uint16_t    val; // value
-    uint16_t    raw; // value before filtering
-    uint16_t    valp; // value pre
-    int16_t     vald; // value delta
-    int16_t     valdp; // value delta pre
-    uint16_t    pv; //press value (当前生效阈值)
-    uint16_t    rv; //release value (当前生效阈值)
-    float       dst;
+    const void *axis;
+    uint32_t    phc;  // press count count
+    uint16_t    r;    // value before filtering
+    uint16_t    v;    // value
+    uint16_t    vp;   // value pre
+    int16_t     vd;   // value delta
+    int16_t     vdp;  // value delta pre
+    uint16_t    thvr; // threshold value press 
+    uint16_t    thvp; // threshold value release
+    float       d;
 } __attribute__((aligned(4))) keyevt_t;
 
 extern keyevt_t g_keyevt[KBD_KEY_MAX];
@@ -89,32 +89,24 @@ void keyevt_init(void);
 void keyevt_reload(void);
 
 
-/**
- * @brief:  Detect the move direction of the key.
- * @param:  The index of the key.
- * @return: The move direction of the key (kevt_md_ty).
- *
- *          Detect the move direction of the key by comparing the current value
- *          with the previous value. The move direction can be one of the following:
- *            - KEVT_MD_U: Move up.
- *            - KEVT_MD_D: Move down.
- *            - KEVT_MD_S: Stay still.
- */
-#define _keyevt_md_detect(p_evt)            ((p_evt)->md = (((p_evt)->vald > 0) ? KEVT_MD_U : ((p_evt)->vald < 0) ? KEVT_MD_D : KEVT_MD_S))
 
 /**
- * @brief:  Detect the position event of the key.
- * @param:  The index of the key.
- * @return: The position event of the key (kevt_pos_ty).
+ * @brief:  Detect the press event of the key.
+ * @param:  The key event.
+ * @return: TRUE if the key is pressed, FALSE otherwise.
  *
- *          Detect the position event of the key by comparing the current value
- *          with the threshold. The position event can be one of the following:
- *            - KSTA_EVT_POS_TOP: The key is released and the position is at the top.
- *            - KSTA_EVT_POS_BOT: The key is pressed and the position is at the bottom.
- *            - KSTA_EVT_POS_MID: The key is pressed and the position is between the top and the bottom.
+ *          Detect the press event of the key by comparing the current value
+ *          with the threshold value. The press event can be one of the following:
+ *            - TRUE: The key is pressed.
+ *            - FALSE: The key is released.
  */
-#define _keyevt_pos_detect(p_evt, p_axis)   ((p_evt)->pos = (((p_evt)->dst <= 50.0f) ? KEVT_POS_TOP : ((p_evt)->dst > (p_axis)->t2b_dst) ? KEVT_POS_BOT : KEVT_POS_MID))
-
+#if defined(KBD_POLAR) && ((KBD_POLAR) == SOUTHPOLE)
+#   define _keyevt_thv_is_press(p_evt)      ((p_evt)->v >= (p_evt)->thvp)
+#   define _keyevt_thv_is_release(p_evt)    ((p_evt)->v <= (p_evt)->thvr)
+#else
+#   define _keyevt_thv_is_press(p_evt)      ((p_evt)->v <= (p_evt)->thvp)
+#   define _keyevt_thv_is_release(p_evt)    ((p_evt)->v >= (p_evt)->thvr)
+#endif
 /**
  * @brief:  Detect the trigger event of the key.
  * @param:  The index of the key.
@@ -128,8 +120,37 @@ void keyevt_reload(void);
  *            - KEVT_TRG_D2D: From down to down.
  *            - KEVT_TRG_D2U: From down to up.
  */
-#define _keyevt_trg_detect(p_evt)           ((p_evt)->trg = (EVT_IS_HU((p_evt)->trg) ? (((p_evt)->val <= (p_evt)->pv) ? KEVT_TRG_U2D : KEVT_TRG_U2U) : (((p_evt)->val >= (p_evt)->rv) ? KEVT_TRG_D2U : KEVT_TRG_D2D)))
+#define _keyevt_trg_detect(p_evt)           ((p_evt)->trg = (EVT_IS_HU((p_evt)->trg) ? ((_keyevt_thv_is_press(p_evt)) ? KEVT_TRG_U2D : KEVT_TRG_U2U) : ((_keyevt_thv_is_release(p_evt)) ? KEVT_TRG_D2U : KEVT_TRG_D2D)))
 
+#define _keyevt_trg_trans(p_evt)            ((p_evt)->trg = (EVT_IS_FU((p_evt)->trg) ? KEVT_TRG_U2U : (EVT_IS_FD((p_evt)->trg) ? KEVT_TRG_D2D : (p_evt)->trg)))
+
+
+
+/**
+ * @brief:  Detect the move direction of the key.
+ * @param:  The index of the key.
+ * @return: The move direction of the key (kevt_md_ty).
+ *
+ *          Detect the move direction of the key by comparing the current value
+ *          with the previous value. The move direction can be one of the following:
+ *            - KEVT_MD_U: Move up.
+ *            - KEVT_MD_D: Move down.
+ *            - KEVT_MD_S: Stay still.
+ */
+#define _keyevt_md_detect(p_evt)            ((p_evt)->md = (((p_evt)->vd > 0) ? KEVT_MD_U : ((p_evt)->vd < 0) ? KEVT_MD_D : KEVT_MD_S))
+
+/**
+ * @brief:  Detect the position event of the key.
+ * @param:  The index of the key.
+ * @return: The position event of the key (kevt_pos_ty).
+ *
+ *          Detect the position event of the key by comparing the current value
+ *          with the threshold. The position event can be one of the following:
+ *            - KSTA_EVT_POS_TOP: The key is released and the position is at the top.
+ *            - KSTA_EVT_POS_BOT: The key is pressed and the position is at the bottom.
+ *            - KSTA_EVT_POS_MID: The key is pressed and the position is between the top and the bottom.
+ */
+#define _keyevt_pos_detect(p_evt)   ((p_evt)->pos = (((p_evt)->d <= 50.0f) ? KEVT_POS_TOP : ((p_evt)->d > ((const keyaxis_para_t *)((p_evt)->axis))->t2b_dst) ? KEVT_POS_BOT : KEVT_POS_MID))
 
 /**
  * @brief:  Trigger state transition
@@ -144,7 +165,6 @@ void keyevt_reload(void);
  *            - KEVT_TRG_D2D: From down to down.
  *            - KEVT_TRG_D2U: From down to up.
  */
-#define _keyevt_trg_trans(p_evt)            ((p_evt)->trg = (EVT_IS_FU((p_evt)->trg) ? KEVT_TRG_U2U : (EVT_IS_FD((p_evt)->trg) ? KEVT_TRG_D2D : (p_evt)->trg)))
 
 #define _keyevt_act_detect(p_evt, p_attr) {                                         \
     switch ((p_evt)->sta) {                                                         \

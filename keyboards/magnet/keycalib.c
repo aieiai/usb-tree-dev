@@ -258,7 +258,7 @@ static rotsta_t _sensor_report(void)
                     const keyevt_t *p_evt = &g_keyevt[ki];
                     p[0] = ki;
                     p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
-                    rotutil_put_le16(&p[2], p_evt->val);
+                    rotutil_put_le16(&p[2], p_evt->v);
                     rotutil_put_le16(&p[4], 0U);
                     p += ROTCC_SENSOR_DATA_LEN;
                 }
@@ -269,7 +269,7 @@ static rotsta_t _sensor_report(void)
                     const keyevt_t *p_evt = &g_keyevt[ki];
                     p[0] = ki;
                     p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
-                    rotutil_put_le16(&p[2], (uint16_t)(int16_t)p_evt->dst);
+                    rotutil_put_le16(&p[2], (uint16_t)(int16_t)p_evt->d);
                     rotutil_put_le16(&p[4], 0U);
                     p += ROTCC_SENSOR_DATA_LEN;
                 }
@@ -280,19 +280,21 @@ static rotsta_t _sensor_report(void)
                     const keyevt_t *p_evt = &g_keyevt[ki];
                     p[0] = ki;
                     p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
-                    rotutil_put_le16(&p[2], p_evt->raw);
-                    rotutil_put_le16(&p[4], p_evt->val);
+                    rotutil_put_le16(&p[2], p_evt->r);
+                    rotutil_put_le16(&p[4], p_evt->v);
                     p += ROTCC_SENSOR_DATA_LEN;
                 }
                 break;
 
             case ROTCC_SENSOR_DAT_CMP_DIST:
                 for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
-                    const keyevt_t *p_evt = &g_keyevt[ki];
+                    keyevt_t *p_evt = &g_keyevt[ki];
+                    keymag_t *p_mag = &g_keymag[ki];
                     p[0] = ki;
                     p[1] = (uint8_t)((EVT_IS_HD(p_evt->trg) ? 0x01U : 0x00U) | tag);
-                    rotutil_put_le16(&p[2], (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, p_evt->raw)));
-                    rotutil_put_le16(&p[4], (uint16_t)(int16_t)p_evt->dst);
+                    float d = _keymag_pt2du_lmt(p_evt, p_mag);
+                    rotutil_put_le16(&p[2], (uint16_t)_sensor_um(d));
+                    rotutil_put_le16(&p[4], (uint16_t)(int16_t)p_evt->d);
                     p += ROTCC_SENSOR_DATA_LEN;
                 }
                 break;
@@ -306,9 +308,10 @@ static rotsta_t _sensor_report(void)
         /* 慢路径：键数超过一帧容量，按记录边界 flush */
         for (uint8_t ki = 0; ki < KBD_KEY_MAX; ki++) {
             keyevt_t *p_evt = &g_keyevt[ki];
+            keymag_t *p_mag = &g_keymag[ki];
             uint8_t flags = EVT_IS_HD(p_evt->trg) ? 0x01 : 0x00;
-            uint16_t raw_val = p_evt->raw;
-            uint16_t flt_val = p_evt->val;
+            uint16_t raw_val = p_evt->r;
+            uint16_t flt_val = p_evt->v;
             uint16_t v1 = 0;
             uint16_t v2 = 0;
 
@@ -317,15 +320,16 @@ static rotsta_t _sensor_report(void)
                     v1 = flt_val;
                     break;
                 case ROTCC_SENSOR_DAT_DIST:
-                    v1 = (uint16_t)_sensor_um(p_evt->dst);
+                    v1 = (uint16_t)_sensor_um(p_evt->d);
                     break;
                 case ROTCC_SENSOR_DAT_CMP_VAL:
                     v1 = raw_val;
                     v2 = flt_val;
                     break;
                 case ROTCC_SENSOR_DAT_CMP_DIST:
-                    v1 = (uint16_t)_sensor_um(keymag_pt2du_lmt(ki, raw_val));
-                    v2 = (uint16_t)_sensor_um(p_evt->dst);
+                    float d = _keymag_pt2du_lmt(p_evt, p_mag);
+                    v1 = (uint16_t)_sensor_um(d);
+                    v2 = (uint16_t)_sensor_um(p_evt->d);
                     break;
                 default:
                     break;

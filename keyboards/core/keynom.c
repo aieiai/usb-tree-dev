@@ -22,9 +22,11 @@ void keynom_reload(void)
 {
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         const keyattr_t *p_attr = &g_obkp.attr[ki];
+        keyevt_t *p_evt = &g_keyevt[ki];
+        keymag_t *p_mag = &g_keymag[ki];
 
-        s_nom_pv[ki] = keymag_du2pt(ki, p_attr->nom.dst_p);
-        s_nom_rv[ki] = keymag_du2pt(ki, p_attr->nom.dst_r);
+        s_nom_pv[ki] = _keymag_du2pt(p_evt, p_mag, p_attr->nom.dst_p);
+        s_nom_rv[ki] = _keymag_du2pt(p_evt, p_mag, p_attr->nom.dst_r);
     }
     keynom_update_trg();
 }
@@ -41,6 +43,7 @@ void keynom_update_trg(void)
 
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         keyevt_t *p_evt = &g_keyevt[ki];
+        keymag_t *p_mag = &g_keymag[ki];
         const rotkc_t *p_lkc = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki);
         uint16_t press_um = 0U;
         uint16_t release_um = 0U;
@@ -73,12 +76,12 @@ void keynom_update_trg(void)
         }
 
         if (press_um != 0U) {
-            p_evt->pv = keymag_du2pt(ki, (float)press_um);
-            p_evt->rv = keymag_du2pt(ki, (float)release_um);
+            p_evt->thvp = _keymag_du2pt(p_evt, p_mag, (float)press_um);
+            p_evt->thvr = _keymag_du2pt(p_evt, p_mag, (float)release_um);
         }
         else {
-            p_evt->pv = s_nom_pv[ki];
-            p_evt->rv = s_nom_rv[ki];
+            p_evt->thvp = s_nom_pv[ki];
+            p_evt->thvr = s_nom_rv[ki];
         }
     }
 }

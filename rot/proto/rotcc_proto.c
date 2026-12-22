@@ -13,6 +13,7 @@
 #include "keymagnet.h"
 #include "keyevt.h"
 #include "keynom.h"
+#include "keyrt.h"
 
 
 #include "rotcc.h"
@@ -1446,7 +1447,13 @@ static void _handle_kc_trg_set(const rotcc_msg_t *msg)
     }
 
     for (uint32_t i = 0U; i < count; i++) {
-        g_obkp.attr[start + i].trg_ty = (ktrg_ty)trg_ty;
+        keyattr_t *p_attr = &g_obkp.attr[start + i];
+
+        if (p_attr->trg_ty != (ktrg_ty)trg_ty) {
+            p_attr->trg_ty = (ktrg_ty)trg_ty;
+            /* 触发模式变化时清掉旧的快速触发跟踪状态。 */
+            keyrt_reset_force((uint8_t)(start + i));
+        }
     }
 
     state = db_update(DB_ITEM_OBKP, DB_SAVE_TY_D5S);
@@ -1607,6 +1614,7 @@ static void _handle_kc_rt_set(const rotcc_msg_t *msg)
             is_valid = 1;
             p_attr->rt.dst_r = dst_r;
         }
+        keyrt_reload(start + i);
     }
 
     if (!is_valid) {

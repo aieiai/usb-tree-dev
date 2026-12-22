@@ -35,11 +35,6 @@ static void app_init(void)
         printf(TAG "rotdt init failed: 0x%08x\r\n", (unsigned)result);
     }
 
-    result = keycal_init();
-    if (result != rotsta_success) {
-        printf(TAG "keycal init failed: 0x%08x, using defaults\r\n", (unsigned)result);
-    }
-
     result = keygamepad_init();
     if (result != rotsta_success) {
         printf(TAG "keygamepad init failed: 0x%08x\r\n", (unsigned)result);
@@ -54,6 +49,11 @@ static void app_init(void)
     result = keycore_init();
     if (result != rotsta_success) {
         printf(TAG "keycore init failed: 0x%08x, using defaults\r\n", (unsigned)result);
+    }
+
+    result = keycal_init();
+    if (result != rotsta_success) {
+        printf(TAG "keycal init failed: 0x%08x, using defaults\r\n", (unsigned)result);
     }
 
     result = rotcc_init();

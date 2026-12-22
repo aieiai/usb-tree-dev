@@ -15,6 +15,7 @@
 
 #define KBD_ADC_BIT (16)
 #define KBD_ADC_MVEF (2500)
+#define KBD_POLAR (1)
 
 #define KBD_PCB_THICKNESS (1600)
 #define KBD_PCB_TO_HALL_DIST (510)

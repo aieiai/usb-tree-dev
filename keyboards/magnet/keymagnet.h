@@ -12,6 +12,9 @@
 #define MAGIC_OBMAG 0x47414D5FU /* "_MAG" */
 #define OBMAG_VER   0U
 
+#define KEYMAG_EXP_DIST (-9999.99f)
+
+
 typedef union {
     uint32_t buf;
     struct { uint16_t top; uint16_t bot; };
@@ -45,8 +48,6 @@ rotsta_t obmag_db_register(void);
 rotsta_t keymag_init(void);
 bool     keymag_lmt_valid(const keymag_lmt_t *p_lmt);
 void     keymag_update_factor(uint8_t ki);
-uint16_t keymag_du2pt(uint8_t ki, float dist_um);
-float    keymag_pt2du_lmt(uint8_t ki, uint16_t point);
 
 
 /**
@@ -61,7 +62,8 @@ float    keymag_pt2du_lmt(uint8_t ki, uint16_t point);
  *          The line is defined by the key's attribute, such as the top and bottom values.
  */
 
-#define  _keymag_pt2du(p_evt, p_mag, p_axis)        ((p_evt)->dst = ((p_axis)->t2h_dst - ((p_mag)->k / ((float)((p_evt)->val) - (p_mag)->b))))
-#define  _keymag_pt2du_lmt(p_evt, p_mag, p_axis)    (_keymag_pt2du(p_evt, p_mag, p_axis), (p_evt)->dst = ((p_evt)->dst > (KAXIS_STROKE_MAX * 1.1f)) ? (-0.2f) : (p_evt)->dst)
+#define  _keymag_du2pt(p_evt, p_mag, dum)   ((uint16_t)(((p_mag)->k / (((const keyaxis_para_t *)((p_evt)->axis))->t2h_dst - (dum))) + (p_mag)->b))
+#define  _keymag_pt2du(p_evt, p_mag)        ((p_evt)->d = (((const keyaxis_para_t *)((p_evt)->axis))->t2h_dst - ((p_mag)->k / ((float)((p_evt)->v) - (p_mag)->b))))
+#define  _keymag_pt2du_lmt(p_evt, p_mag)    (_keymag_pt2du(p_evt, p_mag), (p_evt)->d = ((p_evt)->d > (KAXIS_STROKE_MAX * 1.1f)) ? (KEYMAG_EXP_DIST) : (p_evt)->d)
 
 #endif  /* KEY_MAGNET_H */

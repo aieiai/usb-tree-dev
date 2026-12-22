@@ -31,11 +31,12 @@ static void _rs_group_reset(uint8_t idx)
 static float _rs_depth(uint8_t ki)
 {
     float dst;
+    keyevt_t *p_evt = &g_keyevt[ki];
 
     if (ki >= KBD_KEY_MAX) {
         return 0.0f;
     }
-    dst = g_keyevt[ki].dst;
+    dst = p_evt->d;
     return (dst > 0.0f) ? dst : 0.0f;
 }
 

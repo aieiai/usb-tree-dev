@@ -38,7 +38,7 @@
 #define TAG "core: "
 #define KI_EN 0
 #define KS_EN 0
-#define KEYHID_EN 0
+#define KEYHID_EN 01
 
 
 #define KEYCORE_FRAME_CATCHUP_MAX 4U
@@ -423,14 +423,13 @@ static void _thread_entry_core(void *arg)
             p_evt  = &g_keyevt[ki];
             p_mag  = &g_keymag[ki];
             p_attr = &g_obkp.attr[ki];
-            p_axis = p_evt->axis_para;
 
-            p_evt->raw   = cur_v = GET_ADC_VALUE(p_core->frame, p_map->ks_table[ki]);
-            p_evt->valp  = p_evt->val;
-            p_evt->valdp = p_evt->vald;
-            p_evt->val   = p_core->is_flt ? keyflt_update(ki, cur_v) : cur_v;
-            p_evt->vald  = p_evt->val - p_evt->valp;
-            p_buf[ki]    = p_evt->val;
+            p_evt->r   = cur_v = GET_ADC_VALUE(p_core->frame, p_map->ks_table[ki]);
+            p_evt->vp  = p_evt->v;
+            p_evt->vdp = p_evt->vd;
+            p_evt->v   = p_core->is_flt ? keyflt_update(ki, cur_v) : cur_v;
+            p_evt->vd  = p_evt->v - p_evt->vp;
+            p_buf[ki]  = p_evt->v;
 
             #if KI_EN
                 keycore_find_ki(i, p_buf[ki]);
@@ -439,17 +438,19 @@ static void _thread_entry_core(void *arg)
             #endif
 
             if (p_core->is_mon) {
-                keymonitor_lmt(ki, p_evt->val, p_evt->valp);
+                keymonitor_lmt(ki, p_evt->v, p_evt->vp);
             }
 
-            _keymag_pt2du_lmt(p_evt, p_mag, p_axis);
+            _keymag_pt2du_lmt(p_evt, p_mag);
             _keyevt_md_detect(p_evt);
-            _keyevt_pos_detect(p_evt, p_axis);
+            _keyevt_pos_detect(p_evt);
             
-            _keyevt_trg_detect(p_evt);
-            //if (keyrt_is_en(ki)) {
-            //    keyrt_process(ki);
-            //}
+            if (_keyrt_is_en(p_attr)) {
+                keyrt_process(ki);
+            }
+            else {
+                _keyevt_trg_detect(p_evt);
+            }
             _keyevt_act_detect(p_evt, p_attr);
             
         }
@@ -533,6 +534,7 @@ rotsta_t keycore_init(void)
     }
     
     keyevt_init();
+    keyrt_init();
     keyref_init();
     keysnap_init();
     keyrpt_kbd_mode_set(keyprop_is_6kro() == false);

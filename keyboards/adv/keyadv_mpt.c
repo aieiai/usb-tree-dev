@@ -26,7 +26,8 @@ static void _mpt_reset(keyadv_sta_t *p_st)
 static void _mpt_poll(keyadv_sta_t *p_st, uint8_t ki)
 {
     keyadv_sta_mpt_t *p_mpt = &p_st->u.mpt;
-    float df = g_keyevt[ki].dst;
+    keyevt_t *p_evt = &g_keyevt[ki];
+    float df = p_evt->d;
     int32_t depth = (df > 0.0f) ? (int32_t)(df + 0.5f) : 0;
 
     for (uint8_t i = 0U; i < KBD_ADV_MPT_LEVELS; i++) {

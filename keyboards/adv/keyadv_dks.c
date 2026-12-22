@@ -46,11 +46,12 @@ static adv_dks_ctx_t dks_ctx;
 static int32_t _dks_depth(uint8_t ki)
 {
     float df;
+    keyevt_t *p_evt = &g_keyevt[ki];
 
     if (ki >= KBD_KEY_MAX) {
         return 0;
     }
-    df = g_keyevt[ki].dst;
+    df = p_evt->d;
     return (df > 0.0f) ? (int32_t)(df + 0.5f) : 0;
 }
 
@@ -64,7 +65,7 @@ static void _next_at(uint32_t when, uint32_t *next)
 /* 按当前轴体实际行程限制阈值（对应量产 dks_scale_update 的运行时约束）。 */
 static void _dks_clamp_depth(uint8_t ki, const kadv_dks_t *slot, keyadv_sta_dks_t *p_dks)
 {
-    const keyaxis_para_t *p_axis = (const keyaxis_para_t *)g_keyevt[ki].axis_para;
+    const keyaxis_para_t *p_axis = (const keyaxis_para_t *)g_keyevt[ki].axis;
     uint32_t travel = KAXIS_STROKE_MAX;
     uint32_t top = slot->top_depth;
     uint32_t bot = slot->bot_depth;

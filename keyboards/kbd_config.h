@@ -93,6 +93,16 @@
 #define KBD_ADC_BIT (16)
 #endif
 
+// The polarity of the axis for the keyboard.
+// 0: positive(South Pole, ADC value increases)
+// 1: negative(North Pole, ADC value decreases)
+#define SOUTHPOLE (0)
+#define NORTHPOLE (1)
+
+#ifndef KBD_POLAR
+#define KBD_POLAR (NORTHPOLE)
+#endif
+
 // The effective voltage range of the ADC in millivolts.
 #ifndef KBD_ADC_MVEF
 #define KBD_ADC_MVEF (2500)

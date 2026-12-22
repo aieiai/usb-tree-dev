@@ -79,6 +79,7 @@ endif()
 
 add_subdirectory(src)
 add_subdirectory(keyboards)
+add_subdirectory(product)
 add_subdirectory(rot)
 add_subdirectory(tu)
 # add_subdirectory(tests/cst)
