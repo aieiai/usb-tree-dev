@@ -44,34 +44,38 @@ void keynom_update_trg(void)
     for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
         keyevt_t *p_evt = &g_keyevt[ki];
         keymag_t *p_mag = &g_keymag[ki];
-        const rotkc_t *p_lkc = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki);
+        const rotkc_t *pkc = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki);
         uint16_t press_um = 0U;
         uint16_t release_um = 0U;
 
-        if (p_lkc->ty == KCT_ADV) {
-            uint8_t idx = (uint8_t)p_lkc->adv.co;
+        if (pkc->ty == KCT_ADV) {
+            uint16_t idx = pkc->adv.idx;
 
-            if ((p_lkc->adv.sy == ADV_MPT) && (idx < KBD_ADV_MPT_MAX) && keyadv_slot_used(ADV_MPT, idx)) {
-                const kadv_mpt_t *p_mpt = &g_oba.mpt[idx];
+            if (pkc->adv.sy == ADV_MPT) {
+                kadv_mpt_t mpt;
 
-                for (uint8_t lv = 0U; lv < KBD_ADV_MPT_LEVELS; lv++) {
-                    uint16_t depth = p_mpt->depth[lv];
+                if (keyadv_slot_read(ADV_MPT, idx, &mpt)) {
+                    for (uint8_t lv = 0U; lv < KBD_ADV_MPT_LEVELS; lv++) {
+                        uint16_t depth = mpt.depth[lv];
 
-                    if ((depth != 0U) && ((press_um == 0U) || (depth < press_um))) {
-                        press_um = depth;
+                        if ((depth != 0U) && ((press_um == 0U) || (depth < press_um))) {
+                            press_um = depth;
+                        }
+                    }
+                    if (press_um != 0U) {
+                        release_um = (press_um > KEYNOM_MPT_RELEASE_HYST_UM) ?
+                                         (uint16_t)(press_um - KEYNOM_MPT_RELEASE_HYST_UM) : 0U;
                     }
                 }
-                if (press_um != 0U) {
-                    release_um = (press_um > KEYNOM_MPT_RELEASE_HYST_UM) ?
-                                     (uint16_t)(press_um - KEYNOM_MPT_RELEASE_HYST_UM) : 0U;
-                }
             }
-            else if ((p_lkc->adv.sy == ADV_DKS) && (idx < KBD_ADV_DKS_MAX) && keyadv_slot_used(ADV_DKS, idx)) {
-                const kadv_dks_t *p_dks = &g_oba.dks[idx];
+            else if (pkc->adv.sy == ADV_DKS) {
+                kadv_dks_t dks;
 
-                press_um = p_dks->top_depth;
-                release_um = (p_dks->top_depth > KEYNOM_DKS_TOP_RELEASE_UM) ?
-                                 (uint16_t)(p_dks->top_depth - KEYNOM_DKS_TOP_RELEASE_UM) : 0U;
+                if (keyadv_slot_read(ADV_DKS, idx, &dks)) {
+                    press_um = dks.top_depth;
+                    release_um = (dks.top_depth > KEYNOM_DKS_TOP_RELEASE_UM) ?
+                                     (uint16_t)(dks.top_depth - KEYNOM_DKS_TOP_RELEASE_UM) : 0U;
+                }
             }
         }
 

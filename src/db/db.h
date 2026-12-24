@@ -29,6 +29,7 @@ typedef enum {
     DB_ITEM_OBI,
     DB_ITEM_OBM,
     DB_ITEM_OBA,
+    DB_ITEM_OBMA,
     DB_ITEM_OBR,
     DB_ITEM_OBKP,
     DB_ITEM_MAX,

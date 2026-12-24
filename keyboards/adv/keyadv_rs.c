@@ -1,7 +1,7 @@
 /**
  * @Brief:  RS（Rappy Snappy）：监测映射为 A/B 侧的两个物理键，输出行程更深的一侧。
- * @Note:   与 demo SOCD 相同的映射方式（adv.co = idx<<1 | side），槽位保存两侧
- *          输出码和同深度判定模式；两键都按下时每 1 ms 轮询一次深度。
+ * @Note:   与  SOCD 相同的映射方式（adv.co = idx<<1 | side），运行期按 idx 动态查找活动组；
+ *          两键都按下时每 1 ms 轮询一次深度。
  */
 #include "keyadv_int.h"
 #include "keyevt.h"
@@ -11,21 +11,52 @@
 #define RS_HYST_UM   (50.0f)
 
 typedef struct {
-    uint8_t  used;
+    rotkc_t  code[2];
     uint8_t  down[2];
+    uint8_t  keys[2];
+    uint16_t idx;
+    uint8_t  used;
     uint8_t  out;      /* 0：无输出；1：输出 side0；2：输出 side1 */
     uint8_t  last;     /* 最近按下的一侧 0/1 */
     uint8_t  mode;
-    uint8_t  keys[2];
-    rotkc_t  code[2];
 } adv_rs_grp_st_t;
 
-static adv_rs_grp_st_t m_rs[KBD_ADV_RS_MAX];
+/* 同时处于按下状态的 RS 组数量不可能超过物理键数。 */
+static adv_rs_grp_st_t m_rs[KBD_KEY_MAX];
 
-static void _rs_group_reset(uint8_t idx)
+static void _rs_group_reset(adv_rs_grp_st_t *p_grp)
 {
-    memset(&m_rs[idx], 0, sizeof(m_rs[idx]));
-    m_rs[idx].last = RS_PAIR_NONE;
+    memset(p_grp, 0, sizeof(*p_grp));
+    p_grp->last = RS_PAIR_NONE;
+}
+
+static adv_rs_grp_st_t *_rs_find(uint16_t idx)
+{
+    for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
+        if ((m_rs[i].used != 0U) && (m_rs[i].idx == idx)) {
+            return &m_rs[i];
+        }
+    }
+    return NULL;
+}
+
+static adv_rs_grp_st_t *_rs_get(uint16_t idx)
+{
+    adv_rs_grp_st_t *p_grp = _rs_find(idx);
+
+    if (p_grp != NULL) {
+        return p_grp;
+    }
+    for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
+        if (m_rs[i].used == 0U) {
+            p_grp = &m_rs[i];
+            _rs_group_reset(p_grp);
+            p_grp->used = 1U;
+            p_grp->idx = idx;
+            return p_grp;
+        }
+    }
+    return NULL;
 }
 
 static float _rs_depth(uint8_t ki)
@@ -96,30 +127,26 @@ static void _rs_recalc(adv_rs_grp_st_t *p_grp)
     }
 }
 
-void adv_rs_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
+void adv_rs_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t ki = evt->ki;
     bool pressed = (evt->act == ADV_EVT_DOWN);
-    uint32_t phc = evt->phc;
-    uint16_t raw = p_kc->adv.co;
-    uint8_t idx = (uint8_t)(raw >> 1);
+    uint16_t raw = pkc->adv.idx;
+    uint16_t idx = (uint16_t)(raw >> 1);
     uint8_t side = (uint8_t)(raw & 1U);
     adv_rs_grp_st_t *p_grp;
     kadv_rs_t slot;
 
-    (void)phc;
-
-    if (idx >= KBD_ADV_RS_MAX) {
-        return;
-    }
     p_st->u.rs.idx = idx;
     p_st->u.rs.side = side;
     p_st->u.rs.active = 1U;
-    p_grp = &m_rs[idx];
 
     if (pressed) {
+        p_grp = _rs_get(idx);
+        if (p_grp == NULL) {
+            return;
+        }
         if (keyadv_slot_read(ADV_RS, idx, &slot)) {
-            p_grp->used = 1U;
             p_grp->mode = slot.mode;
             p_grp->code[0] = slot.code[0];
             p_grp->code[1] = slot.code[1];
@@ -130,12 +157,16 @@ void adv_rs_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, u
         _rs_recalc(p_grp);
     }
     else {
+        p_grp = _rs_find(idx);
+        if (p_grp == NULL) {
+            p_st->u.rs.active = 0U;
+            p_st->deadline = 0U;
+            return;
+        }
         p_grp->down[side] = 0U;
         if ((p_grp->down[0] == 0U) && (p_grp->down[1] == 0U)) {
-            if ((p_grp->out != 0U) && adv_out_kc_valid(&p_grp->code[p_grp->out - 1U])) {
-                adv_vkey_apply(&p_grp->code[p_grp->out - 1U], false);
-            }
-            _rs_group_reset(idx);
+            _rs_recalc(p_grp);
+            _rs_group_reset(p_grp);
             p_st->u.rs.active = 0U;
             p_st->deadline = 0U;
             return;
@@ -153,16 +184,10 @@ void adv_rs_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, u
 
 void adv_rs_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 {
-    uint8_t idx = p_st->u.rs.idx;
-    adv_rs_grp_st_t *p_grp;
+    adv_rs_grp_st_t *p_grp = _rs_find(p_st->u.rs.idx);
 
     (void)ki;
-    if (idx >= KBD_ADV_RS_MAX) {
-        p_st->deadline = 0U;
-        return;
-    }
-    p_grp = &m_rs[idx];
-    if ((p_grp->used != 0U) && (p_grp->down[0] != 0U) && (p_grp->down[1] != 0U)) {
+    if ((p_grp != NULL) && (p_grp->down[0] != 0U) && (p_grp->down[1] != 0U)) {
         _rs_recalc(p_grp);
         p_st->deadline = now + 1U;
     }
@@ -173,16 +198,14 @@ void adv_rs_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 
 void adv_rs_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
-    uint8_t idx = p_st->u.rs.idx;
-    adv_rs_grp_st_t *p_grp;
+    adv_rs_grp_st_t *p_grp = _rs_find(p_st->u.rs.idx);
 
     (void)ki;
-    if (idx < KBD_ADV_RS_MAX) {
-        p_grp = &m_rs[idx];
+    if (p_grp != NULL) {
         if ((p_grp->out != 0U) && adv_out_kc_valid(&p_grp->code[p_grp->out - 1U])) {
             (void)adv_out_up(&p_grp->code[p_grp->out - 1U]);
         }
-        _rs_group_reset(idx);
+        _rs_group_reset(p_grp);
     }
     memset(&p_st->u, 0, sizeof(p_st->u));
     p_st->phase = 0U;
@@ -191,12 +214,15 @@ void adv_rs_clr(keyadv_sta_t *p_st, uint8_t ki)
 
 void adv_rs_rst(void)
 {
-    for (uint8_t i = 0U; i < KBD_ADV_RS_MAX; i++) {
+    for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
         adv_rs_grp_st_t *p_grp = &m_rs[i];
 
+        if (p_grp->used == 0U) {
+            continue;
+        }
         if ((p_grp->out != 0U) && adv_out_kc_valid(&p_grp->code[p_grp->out - 1U])) {
             (void)adv_out_up(&p_grp->code[p_grp->out - 1U]);
         }
-        _rs_group_reset(i);
+        _rs_group_reset(p_grp);
     }
 }

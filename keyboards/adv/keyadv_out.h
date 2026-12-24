@@ -1,5 +1,5 @@
 /**
- * @Brief:  高级键直接输出层（参考 demo 的 key_out 思路）。
+ * @Brief:  高级键直接输出层
  * @Note:   adv 线程直接调用本层完成按键输出；本层用 FreeRTOS 临界区保护
  *          keyref/keyrpt/keymouse 的跨线程访问，并通过 dirty 标记通知 core 刷报告。
  *          core 只负责发事件和按帧刷新报告，不再消费 adv 动作队列。
@@ -19,7 +19,7 @@ bool adv_out_kc_valid(const rotkc_t *pkc);
 bool adv_out_down(const rotkc_t *pkc);
 bool adv_out_up(const rotkc_t *pkc);
 
-/* 与 demo 的 adv_vkey_apply 一致：输出后等待一帧周期，避免连续变化被主机合并。 */
+/* 与  adv_vkey_apply 一致：输出后等待一帧周期，避免连续变化被主机合并。 */
 void adv_vkey_apply(const rotkc_t *pkc, bool pressed);
 
 /* 释放 adv 账本中的全部输出，返回需要刷新的报告位（KEYCORE_DIRTY_*）。 */

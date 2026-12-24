@@ -1,5 +1,5 @@
 /**
- * @Brief:  MPT：磁轴多段触发（参考 demo adv_mpt.c）。
+ * @Brief:  MPT：磁轴多段触发
  * @Note:   按下期间每 1 ms 轮询行程深度，按各级 depth 触发对应键码；
  *          释放方向带 30µm 回差，避免深度临界抖动。
  */
@@ -63,18 +63,18 @@ static void _mpt_release_mask(keyadv_sta_t *p_st)
     }
 }
 
-void adv_mpt_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
+void adv_mpt_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t ki = evt->ki;
     bool pressed = (evt->act == ADV_EVT_DOWN);
     uint32_t phc = evt->phc;
     keyadv_sta_mpt_t *p_mpt = &p_st->u.mpt;
-    uint8_t idx = (uint8_t)p_kc->adv.co;
+    uint16_t idx = pkc->adv.idx;
     kadv_mpt_t slot;
     bool enabled = false;
 
     (void)phc;
-    if ((idx >= KBD_ADV_MPT_MAX) || !keyadv_slot_read(ADV_MPT, idx, &slot)) {
+    if (!keyadv_slot_read(ADV_MPT, idx, &slot)) {
         return;
     }
 

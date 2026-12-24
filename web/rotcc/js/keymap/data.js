@@ -210,7 +210,7 @@ const KC_MS_BTN_NAMES = {
   0x20: '键6', 0x40: '键7', 0x80: '键8',
 };
 
-/* 高级键类型（sy 位域），与 keycode.h 的 ADV_* 枚举顺序一致；每类独立 16 槽位。 */
+/* 高级键类型（sy 位域），与 keycode.h 的 ADV_* 枚举顺序一致；所有类型共享 OBA 记录区，adv.co 为 16 位下标。 */
 const KC_ADV_NAMES = {
   0x00: 'COMBO 组合键', 0x01: 'SHORTCUT 快捷键', 0x02: 'REPLACE 替换',
   0x03: 'MACRO 宏', 0x04: 'MT 长按点按', 0x05: 'TGL 切换',
@@ -243,7 +243,7 @@ function kcDescribe(code) {
     }
     case 3: {
       const sy = (code >>> 6) & 0x1f;
-      const co = (code >>> 24) & 0xff;
+      const co = (code >>> 16) & 0xffff;
       const name = KC_ADV_NAMES[sy] || `ADV ${sy}`;
       return co !== 0 ? `${name}(${co})` : name;
     }
@@ -301,7 +301,7 @@ const KC_BUILDERS = {
   CSM: usage => ((usage << 16) | (2 << 1)) >>> 0,
   MS: sy => ((sy << 6) | (4 << 1)) >>> 0,
   MS_BTN: btn => (((btn & 0xffff) << 16) | (0 << 6) | (4 << 1)) >>> 0,
-  ADV: (sy, co = 0) => ((((co & 0xff) << 24) | ((sy & 0x1f) << 6) | (3 << 1)) >>> 0),
+  ADV: (sy, co = 0) => ((((co & 0xffff) << 16) | ((sy & 0x1f) << 6) | (3 << 1)) >>> 0),
   GP_CLASSIC: sy => (((sy & 0x1f) << 6) | (5 << 1)) >>> 0,
   GP_XBOX: sy => ((1 << 11) | ((sy & 0x1f) << 6) | (5 << 1)) >>> 0,
   FN_KEY: usage => ((usage << 16) | (0 << 6) | (6 << 1)) >>> 0,

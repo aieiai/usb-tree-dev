@@ -102,7 +102,7 @@ typedef enum {
 
 /* 默认亮度：80 颗灯珠全白 255 会接近 5A，默认值兼顾可见性与 USB 供电 */
 #ifndef RGB_EFFECT_DEFAULT_BRIGHTNESS
-#define RGB_EFFECT_DEFAULT_BRIGHTNESS (16U)
+#define RGB_EFFECT_DEFAULT_BRIGHTNESS (128)
 #endif
 
 /* 默认速度：0 停止，128 为标准速度，255 约两倍速 */

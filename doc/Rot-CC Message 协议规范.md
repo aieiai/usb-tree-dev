@@ -115,7 +115,7 @@
 |cmd|subcmd|reserve|payload|explain|
 |---|---|---|---|---|
 |0x02|0x00|0x0000|0\-3 byte|byte0: start key id<br>byte1: end key id<br>byte2: rsv<br>byte3: rsv|
-|0x02|0x00|0x0000|`kc_t` byte|各类键码结构定义，由4字节组成：<br>```C++<br>// key code type<br>enum { KCT_KBD = 0x00, KCT_SYS, KCT_CSM, KCT_ADV, KCT_MS, KCT_GP, KCT_FN, KCT_MAX };<br>// function customization type<br>enum { FN_UT = 0x00, FN_RGB, FN_BT, FN_RADIO, FN_DISP, FN_SHCT, FN_MAX };<br>// key code<br>union __attribute__((aligned(4))) {<br>    uint32_t code;<br>    struct __attribute__((packed)) {<br>        uint32_t lk: 1; // Lock<br>        uint32_t ty: 6; // Easy to search/query<br>        uint32_t rv: 25;<br>    };<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t rv: 18; uint32_t co: 8;  } kbd; // Keyboard<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t rv: 18; uint32_t co: 8;  } sys; // System<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t rv: 10; uint32_t co: 16; } csm; // Consumer<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t rv: 13; uint32_t co: 8;  } adv; // Advanced<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t rv: 5;  uint32_t co: 16; } ms;  // Mouse<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t rv: 5;  uint32_t co: 16; } gp;  // Gamepad<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t fy: 5;  uint32_t co: 16; } fn;  // Function customization<br>};<br>```<br>|
+|0x02|0x00|0x0000|`kc_t` byte|各类键码结构定义，由4字节组成：<br>```C++<br>// key code type<br>enum { KCT_KBD = 0x00, KCT_SYS, KCT_CSM, KCT_ADV, KCT_MS, KCT_GP, KCT_FN, KCT_MAX };<br>// function customization type<br>enum { FN_UT = 0x00, FN_RGB, FN_BT, FN_RADIO, FN_DISP, FN_SHCT, FN_MAX };<br>// key code<br>union __attribute__((aligned(4))) {<br>    uint32_t code;<br>    struct __attribute__((packed)) {<br>        uint32_t lk: 1; // Lock<br>        uint32_t ty: 6; // Easy to search/query<br>        uint32_t rv: 25;<br>    };<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t rv: 18; uint32_t co: 8;  } kbd; // Keyboard<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t rv: 18; uint32_t co: 8;  } sys; // System<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t rv: 10; uint32_t co: 16; } csm; // Consumer<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t rv: 5; uint32_t co: 16; } adv; // Advanced（co 为 bit16..31 的 16 位下标）<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t rv: 5;  uint32_t co: 16; } ms;  // Mouse<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t rv: 5;  uint32_t co: 16; } gp;  // Gamepad<br>    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: 5; uint32_t sy: 5;  uint32_t fy: 5;  uint32_t co: 16; } fn;  // Function customization<br>};<br>```<br>|
 
 ### 设置键码
 
@@ -342,58 +342,71 @@
 
 # 高级键
 
-参数区 `g_oba`：格式版本 4，采用按类型独立槽位布局。每类高级键固定 16 个槽位（`ADV_SLOT_MAX=16`），
-`used_mask[ty]` 的 bit(idx) 表示该槽位已启用；键位映射通过 `rotkc.adv.sy`（类型）和 `rotkc.adv.co`（类型内槽位下标）引用。
+参数区 `g_oba`：格式版本 6（`OBA_VER=6`），所有类型共用同一块 0x1000 字节空间，不设每类型/每槽位数量上限。
+32 字节头部 + 4064 字节记录区（`oba_t`）：头部 `{u32 magic='KABD'; u16 version; u16 rsv0; u16 used; u16 rsv1; u8 name[16]; u8 rsv[4]}`，
+`used` 为记录区已用字节数。每条记录 8 字节头 `{u8 sty; u8 rsv; u16 idx; u16 len; u16 rsv2}` + `len` 字节规范载荷（4 字节对齐），
+记录按类型只占实际载荷长度（COMBO 28 / SHORTCUT 20 / REPLACE 8 / MACRO 8 / MT 16 / TGL 8 / SOCD 12 / RS 12 / MPT 20 / END 12 / DKS 44）。
+单类型可占满全部空闲空间；`idx` 为 16 位下标（`ADV_IDX_MAX=0x7FFF`），删除记录后后续记录前移压缩。宏步骤仍存于独立 8 KB 宏数据区（`DB_ITEM_OBMA`）。
+键位映射通过 `rotkc.adv.sy`（类型）和 `rotkc.adv.idx`（16 位下标）引用：`adv` 位域为 `lk:1; ty:5; sy:5; rv:5; idx:16`，下标位于 bit16..31。
 类型枚举：0 COMBO / 1 SHORTCUT / 2 REPLACE / 3 MACRO / 4 MT / 5 TGL / 6 SOCD / 7 RS / 8 MPT / 9 END / 10 DKS。
+
+各类型自带时间参数（单位为 ms，字段值 0 表示使用类型默认值，非 0 需落于有效范围）：
+
+|类型|字段|有效范围|默认值|
+|---|---|---|---|
+|COMBO|`term_ms` 判定窗口|5~200|30|
+|COMBO|`tap_hold_ms` 最短保持/回退 tap 保持|2~100|10|
+|MT|`tap_ms` 判定时长|10~1000|200|
+|MT / MACRO / END|`tap_hold_ms` 最小保持/步骤间隔|2~100|10|
+|TGL|`tap_ms` 判定时长|10~1000|200|
 
 |cmd|subcmd|reserve|payload|response|
 |---|---|---|---|---|
 |0x07|0x00|0x0000||36 byte 信息（布局见下）|
-|0x07|0x01|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|定义条目（DKS 48 byte，其余 32 byte；未启用槽位返回全 0）|
-|0x07|0x08|0x0000|`{u8 ty; u8 start; u8 count; u8 rsv}`|`count * 条目长度` byte（DKS 48，其余 32）|
-|0x07|0x09|0x0000|`{u8 ty; u8 idx; u8 rsv[2]}`|0x00: succeed（清空槽位并清除映射到该槽位的键位）|
-|0x07|0x02|0x0000|`{u8 ty; u8 idx; u8 rsv[2]; 定义条目}`|0x00: succeed（置 used_mask；条目长度按 ty 区分）|
-|0x07|0x03|0x0000|`{u8 slot; u8 rsv; u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤（slot 为宏槽位，每槽最多 16 步）|
-|0x07|0x04|0x0000|`{u8 slot; u8 rsv; u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
+|0x07|0x01|0x0000|`{u8 ty; u8 rsv; u16 idx}`|定义条目（DKS 46 byte，其余 32 byte；未启用下标返回全 0）|
+|0x07|0x08|0x0000|`{u8 ty; u8 count; u16 start_idx}`|8 byte 头 `{u8 n; u8 rsv[7]}` + `n * 条目长度` byte（按 idx 升序取 >= start_idx 的定义，n<=count 且受单帧容量限制；无记录返回 n=0 的 8 字节头）|
+|0x07|0x09|0x0000|`{u8 ty; u8 rsv; u16 idx}`|0x00: succeed（释放记录并清除映射到该下标/侧键的键位；删除宏时一并清除宏步骤）|
+|0x07|0x02|0x0000|`{u8 ty; u8 rsv; u16 idx; 定义条目}`|0x00: succeed（不存在则追加记录，条目长度按 ty 区分；条目的 idx 字段须与请求一致）|
+|0x07|0x03|0x0000|`{u16 slot; u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤（slot 为宏下标，每槽最多 100 步；单帧受 CC 端点帧长限制，超过时需分片读写）|
+|0x07|0x04|0x0000|`{u16 slot; u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
 |0x07|0x05|0x0000||0x00: succeed（整表校验 + 落盘）|
 |0x07|0x06|0x0000||0x00: succeed（恢复全部高级键默认值，破坏性）|
-|0x07|0x07|0x0000|`{u16 combo_term_ms; u16 tap_hold_ms}`|0x00: succeed|
 
-INFO 36 byte：`{u16 version; u8 slot_max; u8 rsv; u16 macro_step_max; u16 rsv2; u16 combo_term_ms; u16 tap_hold_ms; u16 used_mask[11]; u16 rsv3}`。
+INFO 36 byte：`{u16 version(=6); u16 total_bytes(=4096); u16 used_bytes(=32+记录区已用); u16 free_bytes(=total-used); u16 macro_step_max(=100); u16 idx_max(0x7FFF); u16 counts[11]; u16 rsv}`。
+`counts[ty]` 为该类型当前有效记录数。
 
-定义条目小端：普通类型 32 byte，DKS 为 48 byte（容纳 `rotkc_t key_code[8]`），不同 ty 复用同一头部：
+定义条目小端：普通类型 32 byte，DKS 为 46 byte（`u16 idx` + 44 byte 载荷，无 flags/保留字节）。普通类型公共前缀为 `u16 idx @0`、`u8 flags @2`，
+其余字段按类型布局如下：
 
 |偏移|字段|
 |---|---|
-|0|`u8 ty`|
-|1|`u8 flags`（combo bit0=one-shot；macro bit0=stop-on-release）|
-|2|`u16 term_ms`（MT/TGL 的 tap_ms，0 用默认 200ms）|
-|4|类型相关数据，见下表|
+|0|`u16 idx`（记录下标）|
+|2|`u8 flags`（普通类型：combo bit0=one-shot；MT bit0=permissive hold；macro bit0=stop-on-release）|
 
 |类型|布局（相对条目偏移）|
 |---|---|
-|COMBO|`u8 n` @4；`u8 keys[4]` @5；`u8 out_n` @9；`rotkc_t out[4]` @12；flags @1|
-|SHORTCUT|`u8 n` @4；`rotkc_t key[4]` @8；flags @1|
-|REPLACE|`rotkc_t target` @4；flags @1|
-|MACRO|`u8 n`（步骤数 1..16）@4；flags @1；步骤经 0x07/03/04 读写|
-|MT|`rotkc_t tap_code` @4；`rotkc_t hold_code` @8；`u16 tap_ms` @2；flags @1|
-|TGL|`rotkc_t code` @4；`u16 tap_ms` @2|
-|SOCD|`rotkc_t code[2]` @4（A 侧 / B 侧输出）；`u8 mode` @12（0 关闭 / 1 后输入优先 / 2 A 优先 / 3 B 优先 / 4 中立）|
+|COMBO|`u8 n` @3；`u8 keys[4]` @4；`u8 out_n` @8；`u8 rsv` @9；`u16 term_ms` @10；`u16 tap_hold_ms` @12；`u16 rsv` @14；`rotkc_t out[4]` @16|
+|SHORTCUT|`u8 n` @3；`u8 rsv[4]` @4；`rotkc_t key[4]` @8|
+|REPLACE|`u8 rsv` @3；`rotkc_t target` @4|
+|MACRO|`u8 n`（步骤数 1..100）@3；`u16 tap_hold_ms` @4；`u8 rsv[26]` @6；步骤经 0x07/03/04 读写|
+|MT|`u8 rsv` @3；`u16 tap_ms` @4；`u16 tap_hold_ms` @6；`rotkc_t tap_code` @8；`rotkc_t hold_code` @12|
+|TGL|`u8 rsv` @3；`u16 tap_ms` @4；`u8 rsv[2]` @6；`rotkc_t code` @8|
+|SOCD|`u8 rsv` @3；`rotkc_t code[2]` @4（A 侧 / B 侧输出）；`u8 mode` @12（0 关闭 / 1 后输入优先 / 2 A 优先 / 3 B 优先 / 4 中立）|
 |RS|同 SOCD：`rotkc_t code[2]` @4；`u8 mode` @12 |
-|MPT|`u16 depth[3]` @4（µm，0 表示该级不启用）；`rotkc_t code[3]` @12（每级输出）|
-|END|`rotkc_t code` @4（按住输出）；`rotkc_t release_code` @8（松开点按）|
-|DKS（48 byte）|`u16 top_depth` @4（起始/完全释放深度，µm，≥100）；`u16 bot_depth` @6（触底/抬起深度，µm，≤4000 且 ≥top_depth+100）；`rotkc_t key_code[8]` @8（完整键码 8×4B，code==0 为空槽）；`u8 key_event[8]` @40（每键 8 bit 事件：`buffer` 或按位 `act0_u2d/act0_d2u/act1_u2d/act1_d2u/act2_u2d/act2_d2u/act3_u2d/act3_d2u`，bit(2a)=阶段a按下，bit(2a+1)=阶段a抬起；阶段0按下初段/1按下触底/2抬起初段/3完全释放，阶段3按下为点按）；flags @1|
+|MPT|`u8 rsv` @3；`u16 depth[3]` @4（µm，0 表示该级不启用）；`u8 rsv[2]` @10；`rotkc_t code[3]` @12（每级输出）|
+|END|`u8 rsv` @3；`u16 tap_hold_ms` @4；`u8 rsv[2]` @6；`rotkc_t code` @8（按住输出）；`rotkc_t release_code` @12（松开点按）|
+|DKS（46 byte）|`u16 top_depth` @2（起始/完全释放深度，µm，≥100）；`u16 bot_depth` @4（触底/抬起深度，µm，≤4000 且 ≥top_depth+100）；`rotkc_t key_code[8]` @6（完整键码 8×4B，code==0 为空槽）；`u8 key_event[8]` @38（每键 8 bit 事件：`buffer` 或按位 `act0_u2d/act0_d2u/.../act3_u2d`，bit(2a)=阶段a按下，bit(2a+1)=阶段a抬起；阶段0按下初段/1按下触底/2抬起初段/3完全释放，阶段3按下为点按）|
 
-宏步骤固定 8 byte：`{u16 delay_ms; u8 op; u8 rsv; rotkc_t code}`。`op`：0 TAP、1 DOWN、2 UP。每槽独立保存，最大 16 步。
+宏步骤固定 8 byte：`{rotkc_t code; u16 delay; u8 op; u8 rsv}`（code @0、delay @4、op @6、rsv @7）。`op`：0 TAP、1 DOWN、2 UP。每槽独立保存，最大 100 步；步骤存于独立宏数据区（`DB_ITEM_OBMA`，8 KB arena），记录区中的宏条目只保存 `id`（等于宏下标）、`tap_hold_ms`、步数与 flags。
 
 映射说明：
 
-- MT/TGL/MPT/END/DKS/SHORTCUT/REPLACE/MACRO 等通过映射键的 `adv.sy=ty`、`adv.co=槽位` 触发。
+- MT/TGL/MPT/END/DKS/SHORTCUT/REPLACE/MACRO 等通过映射键的 `adv.sy=ty`、`adv.idx=下标`（16 位）触发。
 - DKS 行为参考量产 `sk_dks.c`：阶段 0（按下过 top_depth）、阶段 1（按下过 bot_depth）、阶段 2（从触底回升过 bot_depth）、阶段 3（完全释放，回升过 top_depth-100µm）；阶段 1/2/3 会自动抬起之前按下且未配置抬起的键码，阶段 3 的按下事件为点按；输出事件入队后按 5ms（不同键）/8ms（同键）间隔派发；运行时按轴体实际行程钳制阈值。
-- SOCD/RS 每槽位需要两个物理键分别映射到 A/B 侧：`adv.co = (slot << 1) | side`（side 0=A，1=B），输出码取自槽位 `code[2]`。
-- COMBO 的参与键由定义中的物理键索引 `keys[]` 决定，core 按下时抑制这些普通键并交给高级键线程判定；也可以额外映射 `ADV_COMBO(slot)`。
-- `DEF_DEL` 只清空该槽位和 used_mask，并清除引用该槽位的键位映射；槽位号保持稳定，不再前移后续槽位。
-- `COMMIT` 校验整表（头部、used_mask、所有启用槽位的参数合法性）；校验失败返回参数错误且不落盘。
+- SOCD/RS 每个下标组需要两个物理键分别映射到 A/B 侧：`adv.idx = (idx << 1) | side`（side 0=A，1=B，idx 为 16 位），输出码取自该组 `code[2]`。
+- COMBO 的参与键由定义中的物理键索引 `keys[]` 决定，core 按下时抑制这些普通键并交给高级键线程判定；也可以额外映射 `ADV_COMBO(idx)`。
+- `DEF_DEL` 释放该记录（记录区后续记录前移压缩）并清除引用该下标/侧的键位映射；删除宏下标时一并清除其独立步骤记录；`idx` 由上位机分配并可复用。
+- `COMMIT` 校验整表（头部、`used` 边界/对齐、记录头 `len` 与类型规范载荷一致、下标范围、同类型无重复 idx、所有记录参数与各类型时间参数）；宏下标同时校验独立宏数据区中的步骤；校验失败返回参数错误且不落盘。
 - 系统复位 0x00/0x04 的高级键位：bit2 MT、bit3 COMBO、bit4 SHORTCUT、bit5 REPLACE、bit6 MACRO、bit7 TGL、bit8 SOCD、bit9 RS、bit10 MPT、bit11 END、bit12 DKS。
 
 ---

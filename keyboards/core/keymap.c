@@ -109,7 +109,7 @@ rotsta_t keymap_set_kc(uint8_t layer, uint8_t key, uint32_t code)
         case KCT_KBD: printf(TAG "%08x, layer: %d, KBD - lock:%d, co: 0x%02x\r\n",                 code, layer, pkc->lk, pkc->co); break;
         case KCT_SYS: printf(TAG "%08x, layer: %d, SYS - lock:%d, co: 0x%02x\r\n",                 code, layer, pkc->lk, pkc->co); break;
         case KCT_CSM: printf(TAG "%08x, layer: %d, CSM - lock:%d, co: 0x%04x\r\n",                 code, layer, pkc->lk, pkc->co); break;
-        case KCT_ADV: printf(TAG "%08x, layer: %d, ADV - lock:%d, sy: %d, co: 0x%02x\r\n",         code, layer, pkc->lk, pkc->sy, pkc->co); break;
+        case KCT_ADV: printf(TAG "%08x, layer: %d, ADV - lock:%d, sy: %d, co: 0x%04x\r\n",         code, layer, pkc->lk, pkc->sy, pkc->co); break;
         case KCT_MS:  printf(TAG "%08x, layer: %d, MS  - lock:%d, sy: %d, co: 0x%04x\r\n",         code, layer, pkc->lk, pkc->sy, pkc->co); break;
         case KCT_GP:  printf(TAG "%08x, layer: %d, GP  - lock:%d, md: %d, sy: %d, co: 0x%04x\r\n", code, layer, pkc->lk, pkc->gp.md, pkc->sy, pkc->co); break;
         case KCT_FN:  printf(TAG "%08x, layer: %d, FN  - lock:%d, sy: %d, fy: %d, co: 0x%04x\r\n", code, layer, pkc->lk, pkc->sy, pkc->fy, pkc->co); break;

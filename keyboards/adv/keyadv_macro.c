@@ -1,38 +1,49 @@
 /**
- * @Brief:  Macro：播放某个宏槽位内独立保存的步骤（参考 demo 的逐键参数思路）。
- * @Note:   同一时刻只有一个活动宏；步骤在播放前复制到私有缓冲，避免播放过程中
- *          配置被改写。宏可以输出 KBD/CSM/SYS/MS。
+ * @Brief:  Macro：播放某个宏槽位内独立保存的步骤
+ * @Note:   支持多个宏实例并行播放：每次触发分配一个独立实例，互不打断；
+ *          步骤按需从宏数据区读取，播放期间不复制整份步骤，节省 RAM；
+ *          每个实例独立跟踪自己按下的键码（共享 held 池），结束/中止时只释放本实例输出。
+ *          宏可以输出 KBD/CSM/SYS/MS。
  */
 #include "keyadv_int.h"
 
-#define MACRO_HELD_MAX (KBD_ADV_MACRO_STEP_MAX)
+/* 可同时并行播放的宏实例数。 */
+#define MACRO_INST_MAX (4)
+/* 所有实例共享的已按住键码表；至少能覆盖单个 100 步宏全部按住的键。 */
+#define MACRO_HELD_MAX (KBD_ADV_MACRO_STEP_MAX * 2)
 
-/* 宏播放期间按下的输出码；同一个码可能被多个步骤/来源按住。 */
-typedef struct {
-    rotkc_t code;
+/* 宏播放期间按下的输出码；同一个码可能被多个步骤/实例按住，按 owner 区分来源。
+ * 1 字节对齐紧凑存储，减少静态 RAM 占用。 */
+// #pragma GCC diagnostic push
+// #pragma GCC diagnostic ignored "-Wpacked-not-aligned"
+typedef struct __attribute__((packed)) {
+    uint32_t kc;
     uint8_t cnt;
-    uint8_t rsv[3];
+    uint8_t owner;
 } macro_held_t;
 
-typedef struct {
+_Static_assert(sizeof(macro_held_t) == 6U, "macro_held_t must be 6 bytes");
+
+/* 宏实例状态：字段按宽度从大到小排列并 1 字节对齐，尽量压缩体积。 */
+typedef struct __attribute__((packed)) {
+    uint32_t kc;
+    uint32_t next_tick;
+    uint32_t tap_up_tick;
+    uint16_t def_idx;
     uint8_t  active;
     uint8_t  waiting_tap;
     uint8_t  stop_on_release;
     uint8_t  key;
-    uint8_t  def_idx;
-    uint8_t  rsv;
-    uint16_t step_idx;
-    uint16_t step_cnt;
-    uint32_t next_tick;
-    uint32_t tap_up_tick;
-    rotkc_t  tap_code;
-    macro_held_t held[MACRO_HELD_MAX];
-    uint8_t  held_cnt;
-    uint8_t  rsv2[3];
-    kadv_step_t steps[KBD_ADV_MACRO_STEP_MAX];
-} macro_ctx_t;
+    uint8_t  step_idx;      /* 0..100 */
+    uint8_t  step_cnt;      /* 1..100 */
+    uint8_t  tap_hold_ms;   /* 2..100 */
+} macro_inst_t;
+// #pragma GCC diagnostic pop
 
-static macro_ctx_t macro_ctx;
+_Static_assert(sizeof(macro_inst_t) == 21U, "macro_inst_t must be 21 bytes");
+
+static macro_inst_t s_inst[MACRO_INST_MAX];
+static macro_held_t s_held[MACRO_HELD_MAX];
 
 static void _next_at(uint32_t when, uint32_t *next)
 {
@@ -41,183 +52,193 @@ static void _next_at(uint32_t when, uint32_t *next)
     }
 }
 
-static macro_held_t *_held_find(uint32_t code)
+static macro_held_t *_held_find(uint8_t owner, uint32_t code)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
-
-    for (uint8_t i = 0U; i < p_macro->held_cnt; i++) {
-        if (p_macro->held[i].code.code == code) {
-            return &p_macro->held[i];
+    for (uint16_t i = 0U; i < MACRO_HELD_MAX; i++) {
+        if ((s_held[i].cnt != 0U) && (s_held[i].owner == owner) &&
+            (s_held[i].kc == code)) {
+            return &s_held[i];
         }
     }
     return NULL;
 }
 
-static bool _held_add(uint32_t code)
+static bool _held_add(uint8_t owner, const rotkc_t *pkc)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
-    macro_held_t *p_held = _held_find(code);
+    macro_held_t *p_held;
 
+    if ((pkc == NULL) || (pkc->code == 0U)) {
+        return false;
+    }
+    p_held = _held_find(owner, pkc->code);
     if (p_held != NULL) {
         if (p_held->cnt < 0xFFU) {
             p_held->cnt++;
         }
         return true;
     }
-    if (p_macro->held_cnt >= MACRO_HELD_MAX) {
-        return false;
+    for (uint16_t i = 0U; i < MACRO_HELD_MAX; i++) {
+        if (s_held[i].cnt == 0U) {
+            s_held[i].kc = pkc->code;
+            s_held[i].cnt = 1U;
+            s_held[i].owner = owner;
+            return true;
+        }
     }
-    p_macro->held[p_macro->held_cnt].code.code = code;
-    p_macro->held[p_macro->held_cnt].cnt = 1U;
-    memset(p_macro->held[p_macro->held_cnt].rsv, 0, sizeof(p_macro->held[0].rsv));
-    p_macro->held_cnt++;
-    return true;
+    return false;
 }
 
-static bool _held_del(uint32_t code, uint8_t *left)
+static bool _held_del(uint8_t owner, uint32_t code)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
-    macro_held_t *p_held = _held_find(code);
+    macro_held_t *p_held = _held_find(owner, code);
 
     if ((p_held == NULL) || (p_held->cnt == 0U)) {
         return false;
     }
     p_held->cnt--;
-    if (left != NULL) {
-        *left = p_held->cnt;
-    }
     if (p_held->cnt == 0U) {
-        p_macro->held_cnt--;
-        *p_held = p_macro->held[p_macro->held_cnt];
-        memset(&p_macro->held[p_macro->held_cnt], 0, sizeof(p_macro->held[0]));
+        p_held->owner = 0U;
+        p_held->kc = 0U;
     }
     return true;
 }
 
-static void _emit_down(const rotkc_t *pkc)
+static void _emit_down(uint8_t owner, const rotkc_t *pkc)
 {
-    if ((pkc->code == 0U) || !_held_add(pkc->code)) {
+    if (!_held_add(owner, pkc)) {
         return;
     }
     (void)adv_out_down(pkc);
 }
 
-static void _emit_up(const rotkc_t *pkc)
+static void _emit_up(uint8_t owner, const rotkc_t *pkc)
 {
-    uint8_t left = 0U;
-
-    if (!_held_del(pkc->code, &left)) {
+    if ((pkc == NULL) || (pkc->code == 0U) || !_held_del(owner, pkc->code)) {
         return;
     }
-    if ((pkc->ty == KCT_KBD) || (pkc->ty == KCT_MS) || (left == 0U)) {
-        (void)adv_out_up(pkc);
-    }
+    /* 每次 UP 都向输出层递减一次，保持 KBD/MS 引用计数与 SYS/CSM 账本一致。 */
+    (void)adv_out_up(pkc);
 }
 
-static void _release_all(void)
+/* 释放某个宏实例当前仍按住的全部键码。 */
+static void _release_all(uint8_t owner)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
+    for (uint16_t i = 0U; i < MACRO_HELD_MAX; i++) {
+        if ((s_held[i].cnt != 0U) && (s_held[i].owner == owner)) {
+            rotkc_t kc = { .code = s_held[i].kc };
+            uint8_t cnt = s_held[i].cnt;
 
-    while (p_macro->held_cnt != 0U) {
-        rotkc_t kc = p_macro->held[p_macro->held_cnt - 1U].code;
-        uint8_t cnt = p_macro->held[p_macro->held_cnt - 1U].cnt;
-
-        p_macro->held_cnt--;
-        memset(&p_macro->held[p_macro->held_cnt], 0, sizeof(p_macro->held[0]));
-
-        if ((kc.ty == KCT_KBD) || (kc.ty == KCT_MS)) {
-            for (uint8_t i = 0U; i < cnt; i++) {
+            s_held[i].cnt = 0U;
+            s_held[i].owner = 0U;
+            s_held[i].kc = 0U;
+            for (uint8_t n = 0U; n < cnt; n++) {
                 (void)adv_out_up(&kc);
             }
         }
-        else {
-            (void)adv_out_up(&kc);
-        }
     }
 }
 
-static void _finish(void)
+static void _finish(uint8_t inst_idx)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
+    macro_inst_t *p_macro = &s_inst[inst_idx];
 
-    _release_all();
+    _release_all(inst_idx);
     p_macro->active = 0U;
     p_macro->waiting_tap = 0U;
     p_macro->step_idx = 0U;
     p_macro->step_cnt = 0U;
+    p_macro->next_tick = 0U;
+    p_macro->tap_up_tick = 0U;
+    p_macro->kc = 0U;
 }
 
-static void _advance(uint32_t now)
+/* 推进到下一步；超出步数或步骤读取失败时结束本实例。 */
+static void _advance(uint8_t inst_idx, uint32_t now)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
+    macro_inst_t *p_macro = &s_inst[inst_idx];
+    kadv_step_t step;
     uint16_t delay;
-    uint16_t min_delay;
 
     p_macro->step_idx++;
     if (p_macro->step_idx >= p_macro->step_cnt) {
-        _finish();
+        _finish(inst_idx);
+        return;
+    }
+    if (!keyadv_macro_step_read(p_macro->def_idx, p_macro->step_idx, &step)) {
+        _finish(inst_idx);
         return;
     }
 
-    delay = p_macro->steps[p_macro->step_idx].delay_ms;
-    min_delay = adv_tap_hold_ms();
-
+    delay = step.delay;
     /* Keep at least one report interval between steps so a DOWN/UP pair is not
      * collapsed by the host into "never pressed". */
-    if (delay < min_delay) {
-        delay = min_delay;
+    if (delay < p_macro->tap_hold_ms) {
+        delay = p_macro->tap_hold_ms;
     }
     p_macro->next_tick = now + delay;
 }
 
-/* 按下：校验/复制该宏槽位步骤并启动宏；已有宏在播放时先结束旧的。 */
+static int _inst_alloc(void)
+{
+    for (uint8_t i = 0U; i < MACRO_INST_MAX; i++) {
+        if (s_inst[i].active == 0U) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* 按下：分配一个新的宏实例并开始播放，不打断其它正在播放的宏。 */
 static bool adv_macro_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
-    uint8_t idx;
+    uint16_t idx;
     kadv_macro_t slot;
+    kadv_step_t step0;
+    int inst_idx;
+    macro_inst_t *p_macro;
 
     if ((ki >= KBD_KEY_MAX) || (pkc == NULL)) {
         return false;
     }
-    idx = (uint8_t)pkc->adv.co;
-    if ((idx >= KBD_ADV_MACRO_MAX) || !keyadv_slot_read(ADV_MACRO, idx, &slot)) {
+    idx = pkc->adv.idx;
+    if (!keyadv_macro_read(idx, &slot, NULL, 0U)) {
         return false;
     }
     if ((slot.n == 0U) || (slot.n > KBD_ADV_MACRO_STEP_MAX)) {
         return false;
     }
-
-    if (p_macro->active != 0U) {
-        _finish();
+    if (!keyadv_macro_step_read(idx, 0U, &step0)) {
+        return false;
+    }
+    inst_idx = _inst_alloc();
+    if (inst_idx < 0) {
+        return false;
     }
 
-    for (uint16_t i = 0U; i < slot.n; i++) {
-        p_macro->steps[i] = slot.step[i];
-    }
-
+    p_macro = &s_inst[inst_idx];
+    memset(p_macro, 0, sizeof(*p_macro));
     p_macro->active = 1U;
-    p_macro->waiting_tap = 0U;
     p_macro->stop_on_release = (slot.flags & ADV_MACRO_F_STOP_ON_RELEASE) != 0U;
     p_macro->key = ki;
     p_macro->def_idx = idx;
+    p_macro->tap_hold_ms = (uint8_t)adv_eff_hold_ms(slot.tap_hold_ms);
     p_macro->step_idx = 0U;
     p_macro->step_cnt = slot.n;
-    p_macro->next_tick = now + p_macro->steps[0].delay_ms;
-    p_macro->tap_up_tick = 0U;
-    p_macro->held_cnt = 0U;
-    memset(p_macro->held, 0, sizeof(p_macro->held));
+    p_macro->next_tick = now + step0.delay;
     return true;
 }
 
+/* 抬起：只结束由该按键触发且开启 stop-on-release 的宏实例。 */
 static void adv_macro_on_release(uint8_t ki, uint32_t now)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
-
     (void)now;
-    if ((p_macro->active != 0U) && (p_macro->stop_on_release != 0U) &&
-        (p_macro->key == ki)) {
-        _finish();
+    for (uint8_t i = 0U; i < MACRO_INST_MAX; i++) {
+        macro_inst_t *p_macro = &s_inst[i];
+
+        if ((p_macro->active != 0U) && (p_macro->stop_on_release != 0U) &&
+            (p_macro->key == ki)) {
+            _finish(i);
+        }
     }
 }
 
@@ -235,77 +256,95 @@ void adv_macro_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc,
 
 bool adv_macro_tick(uint32_t now, uint32_t *next)
 {
-    macro_ctx_t *p_macro = &macro_ctx;
-    uint8_t processed = 0U;
+    bool any_active = false;
 
-    if (p_macro->active == 0U) {
-        return false;
-    }
+    for (uint8_t inst_idx = 0U; inst_idx < MACRO_INST_MAX; inst_idx++) {
+        macro_inst_t *p_macro = &s_inst[inst_idx];
+        uint8_t processed = 0U;
 
-    if (p_macro->waiting_tap != 0U) {
-        if ((int32_t)(now - p_macro->tap_up_tick) >= 0) {
-            _emit_up(&p_macro->tap_code);
-            p_macro->waiting_tap = 0U;
-            _advance(p_macro->tap_up_tick);
+        if (p_macro->active == 0U) {
+            continue;
         }
-        else {
-            _next_at(p_macro->tap_up_tick, next);
-        }
-    }
+        any_active = true;
 
-    while ((p_macro->active != 0U) && (p_macro->waiting_tap == 0U) &&
-           ((int32_t)(now - p_macro->next_tick) >= 0) && (processed < 8U)) {
-        const kadv_step_t *p_step = &p_macro->steps[p_macro->step_idx];
-
-        processed++;
-
-        switch (p_step->op) {
-            case ADV_STEP_DOWN:
-                _emit_down(&p_step->code);
-                _advance(now);
-                break;
-
-            case ADV_STEP_UP:
-                _emit_up(&p_step->code);
-                _advance(now);
-                break;
-
-            case ADV_STEP_TAP:
-                _emit_down(&p_step->code);
-                p_macro->tap_code = p_step->code;
-                p_macro->tap_up_tick = now + adv_tap_hold_ms();
-                p_macro->waiting_tap = 1U;
-                break;
-
-            default:
-                _advance(now);
-                break;
-        }
-    }
-
-    if (p_macro->active != 0U) {
         if (p_macro->waiting_tap != 0U) {
-            _next_at(p_macro->tap_up_tick, next);
+            if ((int32_t)(now - p_macro->tap_up_tick) >= 0) {
+                rotkc_t tap = { .code = p_macro->kc };
+
+                _emit_up(inst_idx, &tap);
+                p_macro->waiting_tap = 0U;
+                _advance(inst_idx, p_macro->tap_up_tick);
+            }
+            else {
+                _next_at(p_macro->tap_up_tick, next);
+            }
         }
-        else {
-            _next_at(p_macro->next_tick, next);
+
+        while ((p_macro->active != 0U) && (p_macro->waiting_tap == 0U) &&
+               ((int32_t)(now - p_macro->next_tick) >= 0) && (processed < 8U)) {
+            kadv_step_t step;
+
+            processed++;
+            if (!keyadv_macro_step_read(p_macro->def_idx, p_macro->step_idx, &step)) {
+                _finish(inst_idx);
+                break;
+            }
+
+            switch (step.op) {
+                case ADV_STEP_DOWN:
+                    _emit_down(inst_idx, &step.code);
+                    _advance(inst_idx, now);
+                    break;
+
+                case ADV_STEP_UP:
+                    _emit_up(inst_idx, &step.code);
+                    _advance(inst_idx, now);
+                    break;
+
+                case ADV_STEP_TAP:
+                    _emit_down(inst_idx, &step.code);
+                    p_macro->kc = step.code.code;
+                    p_macro->tap_up_tick = now + p_macro->tap_hold_ms;
+                    p_macro->waiting_tap = 1U;
+                    break;
+
+                default:
+                    _advance(inst_idx, now);
+                    break;
+            }
+        }
+
+        if (p_macro->active != 0U) {
+            if (p_macro->waiting_tap != 0U) {
+                _next_at(p_macro->tap_up_tick, next);
+            }
+            else {
+                _next_at(p_macro->next_tick, next);
+            }
         }
     }
 
-    return true;
+    return any_active;
 }
 
 bool adv_macro_busy(void)
 {
-    return macro_ctx.active != 0U;
+    for (uint8_t i = 0U; i < MACRO_INST_MAX; i++) {
+        if (s_inst[i].active != 0U) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void adv_macro_clr(void)
 {
-    memset(&macro_ctx, 0, sizeof(macro_ctx));
+    memset(s_inst, 0, sizeof(s_inst));
+    memset(s_held, 0, sizeof(s_held));
 }
 
 void adv_macro_rst(void)
 {
-    memset(&macro_ctx, 0, sizeof(macro_ctx));
+    memset(s_inst, 0, sizeof(s_inst));
+    memset(s_held, 0, sizeof(s_held));
 }

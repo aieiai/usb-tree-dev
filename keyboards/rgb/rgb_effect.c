@@ -46,7 +46,7 @@
 #define RGB_RIPPLE_THICK_UNITS  ((RGB_RIPPLE_THICK_U * RGB_MAP_SCALE) / 4U) /* 1.25u */
 
 /* 空间渐变：每 1u 对应的色相增量，保持不同刻度下观感一致 */
-#define RGB_HUE_PER_U           (16U)
+#define RGB_HUE_PER_U           (8)
 
 /* 十字灯效用的行列计时器容量，实际行列数从 _map_table 计算 */
 #define RGB_GRID_MAX            (64U)

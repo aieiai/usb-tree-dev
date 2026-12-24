@@ -4,6 +4,7 @@ sdk_app_src(
     keyadv.c
     keyadv_out.c
     keyadv_tab.c
+    keyadv_mstore.c
 
     keyadv_combo.c
     keyadv_shortcut.c

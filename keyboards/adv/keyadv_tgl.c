@@ -1,5 +1,5 @@
 /**
- * @Brief:  TGL：短按切换常驻，长按按普通按键（参考 demo adv_tgl.c）。
+ * @Brief:  TGL：短按切换常驻，长按按普通按键
  * @Note:   常驻状态 latched 保存在逐键状态中，不参与掉电保存。
  */
 #include "keyadv_int.h"
@@ -18,17 +18,17 @@ static void _tgl_reset(keyadv_sta_t *p_st)
     p_st->deadline = 0U;
 }
 
-void adv_tgl_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
+void adv_tgl_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t ki = evt->ki;
     bool pressed = (evt->act == ADV_EVT_DOWN);
     uint32_t phc = evt->phc;
-    uint8_t idx = (uint8_t)p_kc->adv.co;
+    uint16_t idx = pkc->adv.idx;
     kadv_tgl_t slot;
     uint32_t held_frames;
 
     (void)ki;
-    if ((idx >= KBD_ADV_TGL_MAX) || !keyadv_slot_read(ADV_TGL, idx, &slot)) {
+    if (!keyadv_slot_read(ADV_TGL, idx, &slot)) {
         return;
     }
 
@@ -47,7 +47,7 @@ void adv_tgl_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, 
         p_st->u.tgl.idx = idx;
         p_st->u.tgl.tap_code = slot.code;
         p_st->u.tgl.start_phc = phc;
-        p_st->u.tgl.term_frames = adv_term_frames(slot.tap_ms);
+        p_st->u.tgl.term_frames = adv_term_frames(adv_eff_tap_ms(slot.tap_ms));
         p_st->deadline = now + adv_frames_to_ticks(p_st->u.tgl.term_frames);
         p_st->phase = ADV_TGL_PH_PENDING;
     }

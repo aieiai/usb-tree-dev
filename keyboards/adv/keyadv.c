@@ -2,7 +2,7 @@
  * @Author:
  * @Brief:  key advanced.
  * @Date:   2024/07/02
- * @Note:   参考 demo 的高级键线程：core 只投递物理键事件，adv 线程按逐键状态机
+ * @Note:   core 只投递物理键事件，adv 线程按逐键状态机
  *          直接输出（keyadv_out），不再经过动作队列和 core 每帧消费。
  */
 #include "keyadv.h"
@@ -70,7 +70,7 @@ static const adv_ops_t s_adv_ops[ADV_MAX] = {
     [ADV_SHORTCUT] = { .evt = adv_shortcut_evt, .clr = adv_shortcut_clr, .rst = adv_shortcut_rst, .flags = ADV_OPS_F_CLEAR_ON_RELEASE, },
     [ADV_REPLACE]  = { .evt = adv_replace_evt, .clr = adv_replace_clr, .rst = adv_replace_rst, .flags = ADV_OPS_F_CLEAR_ON_RELEASE, },
     [ADV_MACRO]    = { .evt = adv_macro_evt, .rst = adv_macro_rst, .tick = adv_macro_tick, .busy = adv_macro_busy, .flags = ADV_OPS_F_CLEAR_ON_RELEASE, },
-    [ADV_MT]       = { .evt = adv_mt_evt, .to = adv_mt_to, .clr = adv_mt_clr, },
+    [ADV_MT]       = { .evt = adv_mt_evt, .to = adv_mt_to, .clr = adv_mt_clr, .rst = adv_mt_rst, .ctx = adv_mt_ctx, },
     [ADV_TGL]      = { .evt = adv_tgl_evt, .to = adv_tgl_to, .clr = adv_tgl_clr, },
     [ADV_SOCD]     = { .evt = adv_socd_evt, .to = adv_socd_to, .clr = adv_socd_clr, .rst = adv_socd_rst, },
     [ADV_RS]       = { .evt = adv_rs_evt, .to = adv_rs_to, .clr = adv_rs_clr, .rst = adv_rs_rst, },
@@ -180,6 +180,9 @@ static void _dispatch_down(const adv_evt_t *evt, uint32_t now)
     uint8_t ki = evt->ki;
     rotkc_t kc = { .code = evt->code };
     keyadv_sta_t *p_st = &keyadv_sta[ki];
+
+    /* 其它键按下：先按 permissive hold 规则结算 pending 的 MT，再处理 combo。 */
+    adv_mt_other_key(ki, &kc, now);
 
     if ((evt->flags & ADV_EVT_F_ADV) != 0U) {
         uint8_t sy = (uint8_t)kc.adv.sy;
@@ -428,7 +431,7 @@ static void _ctx_hint(uint8_t ki, const rotkc_t *pkc, uint8_t flags)
         }
         return;
     }
-    if ((pkc != NULL) && (pkc->ty == KCT_ADV) && (pkc->adv.sy == ADV_COMBO)) {
+    if ((pkc != NULL) && (pkc->ty == KCT_ADV) && ((pkc->adv.sy == ADV_COMBO) || (pkc->adv.sy == ADV_MT))) {
         rotaomc_write(p_ctx->ctx_need, 1U);
     }
 }
@@ -486,11 +489,37 @@ rotsta_t oba_db_register(void)
     }
 
     if (!keyadv_table_valid()) {
-        printf(TAG "oba invalid, write defaults\r\n");
-        keyadv_load_defaults();
-        result = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
-        if (result != rotsta_success) {
-            printf(TAG "oba default save failed: 0x%08x\r\n", (unsigned)result);
+        bool changed = false;
+
+        if (keyadv_table_repair(&changed)) {
+            printf(TAG "oba repaired (changed=%u)\r\n", (unsigned)(changed ? 1U : 0U));
+            if (keyadv_macro_store_prune()) {
+                result = db_update(DB_ITEM_OBMA, DB_SAVE_TY_NOW);
+                if (result != rotsta_success) {
+                    printf(TAG "macro prune save failed: 0x%08x\r\n", (unsigned)result);
+                }
+            }
+            if (result == rotsta_success) {
+                result = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+                if (result != rotsta_success) {
+                    printf(TAG "oba repair save failed: 0x%08x\r\n", (unsigned)result);
+                }
+            }
+        }
+        else {
+            printf(TAG "oba invalid, write defaults\r\n");
+            keyadv_load_defaults();
+            keyadv_macro_store_reset();
+            result = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+            if (result != rotsta_success) {
+                printf(TAG "oba default save failed: 0x%08x\r\n", (unsigned)result);
+            }
+            else {
+                result = db_update(DB_ITEM_OBMA, DB_SAVE_TY_NOW);
+                if (result != rotsta_success) {
+                    printf(TAG "macro default save failed: 0x%08x\r\n", (unsigned)result);
+                }
+            }
         }
     }
 

@@ -693,7 +693,7 @@ typedef union {
     struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t rv: 18; uint32_t co: 8;  } kbd; // Keyboard
     struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t rv: 18; uint32_t co: 8;  } sys; // System
     struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t rv: 10; uint32_t co: 16; } csm; // Consumer
-    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t sy: KCS_MRG; uint32_t rv: 13; uint32_t co: 8;  } adv; // Advanced
+    struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t sy: KCS_MRG; uint32_t rv: 5; uint32_t idx: 16; } adv; // Advanced (16-bit slot index)
     struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t sy: KCS_MRG; uint32_t rv: 5;  uint32_t co: 16; } ms;  // Mouse
     struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t sy: KCS_MRG; uint32_t fy: KCF_MRG; uint32_t co: 16; } fn;  // Function customization
     struct __attribute__((packed)) { uint32_t lk: 1; uint32_t ty: KCT_MRG; uint32_t sy: KCS_MRG; uint32_t md: GPM_MRG; uint32_t rv: 2; uint32_t co: 16; } gp;  // Gamepad
@@ -705,7 +705,7 @@ _Static_assert(4 == sizeof(rotkc_t), "rotkc_t must be 4 bytes");
 #define _K(c)           (((uint32_t)(c)  << 24) | ((uint32_t)KCT_KBD << 1))  /* Keyboard */
 #define _S(c)           (((uint32_t)(c)  << 24) | ((uint32_t)KCT_SYS << 1))  /* System */
 #define _C(c)           (((uint32_t)(c)  << 16) | ((uint32_t)KCT_CSM << 1))  /* Consumer */
-#define _A(c)           (((uint32_t)(c)  << 24) | ((uint32_t)KCT_ADV << 1))  /* Advanced */
+#define _A(i)           ((((uint32_t)(i) & 0xFFFFU) << 16) | ((uint32_t)KCT_ADV << 1))  /* Advanced (16-bit index) */
 #define _M(sy)          (((uint32_t)(sy) << 6)  | ((uint32_t)KCT_MS  << 1))  /* Mouse */
 #define _G(c)           (((uint32_t)(c)  << 16) | ((uint32_t)KCT_GP  << 1))  /* Gamepad */
 #define _L(t, c)        (((uint32_t)(c)  << 24) | ((uint32_t)(t) << 1) | 1u) /* lock */
@@ -730,6 +730,7 @@ _Static_assert(4 == sizeof(rotkc_t), "rotkc_t must be 4 bytes");
                         ((pkc->ty == KCT_MS)   && ((pkc->sy >= MS_MAX) || ((pkc->sy == MS_BTN) && ((pkc->co == 0U) || ((pkc->co & ~0xFFU) != 0U))))) || \
                         ((pkc->ty == KCT_GP)   && (pkc->gp.md >= GP_MODE_MAX))  || \
                         ((pkc->ty == KCT_FN)   && ((pkc->sy >= FN_MAX) || ((pkc->sy == FN_LIGHT) && (pkc->fy >= FNL_MAX))))) ? false : true)
+
 
 // Validate system key code
 #define _SYS_VALID(sc)  ((((sc) >= SC_POWER_DOWN) && ((sc) <= SC_DO_NOT_DISTURB)) ||            \

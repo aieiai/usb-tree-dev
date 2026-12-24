@@ -8,7 +8,7 @@
 /* 按下：保存目标码并输出 down。 */
 static bool adv_replace_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
-    uint8_t idx;
+    uint16_t idx;
     kadv_replace_t slot;
     keyadv_sta_replace_t *p_replace;
 
@@ -16,8 +16,8 @@ static bool adv_replace_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
     if ((ki >= KBD_KEY_MAX) || (pkc == NULL)) {
         return false;
     }
-    idx = (uint8_t)pkc->adv.co;
-    if ((idx >= KBD_ADV_REPLACE_MAX) || !keyadv_slot_read(ADV_REPLACE, idx, &slot)) {
+    idx = pkc->adv.idx;
+    if (!keyadv_slot_read(ADV_REPLACE, idx, &slot)) {
         return false;
     }
 

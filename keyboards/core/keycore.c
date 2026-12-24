@@ -388,7 +388,6 @@ static void _thread_entry_core(void *arg)
     keyevt_t  *p_evt = NULL;
     keymag_t  *p_mag = NULL;
     keyattr_t *p_attr = NULL;
-    const keyaxis_para_t *p_axis = NULL;
     uint64_t t_now = 0, t_end = 0;
     uint16_t cur_v = 0, frames = 0, *p_buf = NULL;
 

@@ -35,7 +35,7 @@ static void _release(keyadv_sta_shortcut_t *p_shortcut, bool immediate)
 /* 按下：先释放可能残留的旧输出，再按 modifiers-first 顺序输出。 */
 static bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
 {
-    uint8_t idx;
+    uint16_t idx;
     kadv_shortcut_t slot;
     keyadv_sta_shortcut_t *p_shortcut;
 
@@ -43,8 +43,8 @@ static bool adv_shortcut_on_press(uint8_t ki, const rotkc_t *pkc, uint32_t now)
     if ((ki >= KBD_KEY_MAX) || (pkc == NULL)) {
         return false;
     }
-    idx = (uint8_t)pkc->adv.co;
-    if ((idx >= KBD_ADV_SHORTCUT_MAX) || !keyadv_slot_read(ADV_SHORTCUT, idx, &slot)) {
+    idx = pkc->adv.idx;
+    if (!keyadv_slot_read(ADV_SHORTCUT, idx, &slot)) {
         return false;
     }
     if ((slot.n == 0U) || (slot.n > ADV_CHORD_MAX)) {

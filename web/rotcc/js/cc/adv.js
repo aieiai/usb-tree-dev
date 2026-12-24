@@ -1,25 +1,25 @@
 'use strict';
 
-/* ------------------------------------------------------------ 高级键参数（按类型独立槽位） */
+/* ------------------------------------------------------------ 高级键参数（所有类型共享 OBA 记录区） */
 
 const ADV_TYPES = [
-  { ty: 0, name: 'COMBO 组合键', short: 'COMBO', max: 16 },
-  { ty: 1, name: 'SHORTCUT 快捷键', short: 'SHORTCUT', max: 16 },
-  { ty: 2, name: 'REPLACE 替换', short: 'REPLACE', max: 16 },
-  { ty: 3, name: 'MACRO 宏', short: 'MACRO', max: 16 },
-  { ty: 4, name: 'MT 长按点按', short: 'MT', max: 16 },
-  { ty: 5, name: 'TGL 切换', short: 'TGL', max: 16 },
-  { ty: 6, name: 'SOCD 方向净化', short: 'SOCD', max: 16 },
-  { ty: 7, name: 'RS 快速切换', short: 'RS', max: 16 },
-  { ty: 8, name: 'MPT 多段触发', short: 'MPT', max: 16 },
-  { ty: 9, name: 'END 松手附加键', short: 'END', max: 16 },
-  { ty: 10, name: 'DKS 动态键程', short: 'DKS', max: 16 },
+  { ty: 0, name: 'COMBO 组合键', short: 'COMBO' },
+  { ty: 1, name: 'SHORTCUT 快捷键', short: 'SHORTCUT' },
+  { ty: 2, name: 'REPLACE 替换', short: 'REPLACE' },
+  { ty: 3, name: 'MACRO 宏', short: 'MACRO' },
+  { ty: 4, name: 'MT 长按点按', short: 'MT' },
+  { ty: 5, name: 'TGL 切换', short: 'TGL' },
+  { ty: 6, name: 'SOCD 方向净化', short: 'SOCD' },
+  { ty: 7, name: 'RS 快速切换', short: 'RS' },
+  { ty: 8, name: 'MPT 多段触发', short: 'MPT' },
+  { ty: 9, name: 'END 松手附加键', short: 'END' },
+  { ty: 10, name: 'DKS 动态键程', short: 'DKS' },
 ];
 
 const ADV_TYPE_NAMES = ADV_TYPES.map(item => item.name);
 const ADV_SHORT_NAMES = ADV_TYPES.map(item => item.short);
-const ADV_SLOT_MAX = 16;
-const ADV_MACRO_STEP_MAX = 16;
+const ADV_IDX_MAX_DFT = 0x7fff;
+const ADV_MACRO_STEP_MAX = 100; /* 默认上限；读取 INFO 后以设备返回的 macroStepMax 为准 */
 
 /* SOCD/RS 模式顺序与固件 ADV_SOCD_MODE_* 一致。 */
 const ADV_SOCD_MODE_NAMES = ['关闭', '后输入优先', 'A 优先', 'B 优先', '中立'];
@@ -38,11 +38,16 @@ const $advGlobalInfo = document.getElementById('advGlobalInfo');
 const $advIdx = document.getElementById('advIdx');
 const $advType = document.getElementById('advType');
 const $advFlags = document.getElementById('advFlags');
-const $advTerm = document.getElementById('advTerm');
+const $advFlagsField = document.getElementById('advFlagsField');
 const $advFields = document.getElementById('advFields');
 const $advState = document.getElementById('advState');
 const $advComboTerm = document.getElementById('advComboTerm');
-const $advTapHold = document.getElementById('advTapHold');
+const $advComboTapHold = document.getElementById('advComboTapHold');
+const $advMacroTapHold = document.getElementById('advMacroTapHold');
+const $advMtTapMs = document.getElementById('advMtTapMs');
+const $advMtTapHold = document.getElementById('advMtTapHold');
+const $advTglTapMs = document.getElementById('advTglTapMs');
+const $advEndTapHold = document.getElementById('advEndTapHold');
 const $advSteps = document.getElementById('advSteps');
 const $advResetType = document.getElementById('advResetType');
 const $btnAdvResetType = document.getElementById('btnAdvResetType');
@@ -54,9 +59,10 @@ const $btnAdvRead = document.getElementById('btnAdvRead');
 const $btnAdvSave = document.getElementById('btnAdvSave');
 const $btnAdvCommit = document.getElementById('btnAdvCommit');
 const $btnAdvReset = document.getElementById('btnAdvReset');
-const $btnAdvConfigSave = document.getElementById('btnAdvConfigSave');
 const $btnAdvStepsRead = document.getElementById('btnAdvStepsRead');
 const $btnAdvStepsSave = document.getElementById('btnAdvStepsSave');
+const $btnAdvStepsRecord = document.getElementById('btnAdvStepsRecord');
+const $advRecordState = document.getElementById('advRecordState');
 const $advDksEditor = document.getElementById('advDksEditor');
 const $advDksTop = document.getElementById('advDksTop');
 const $advDksBot = document.getElementById('advDksBot');
@@ -78,6 +84,68 @@ const ADV_DKS_STAGE_NAMES = ['按下初段', '按下触底', '抬起初段', '�
 const advDksState = { rows: [] };
 let advDksDrag = null;
 let advDksLocked = false;
+
+/* 浏览器 KeyboardEvent.code 到 USB HID usage（Usage Page 0x07）的映射，用于宏录制。 */
+const ADV_DOM_CODE_USAGE = {
+  KeyA: 0x04, KeyB: 0x05, KeyC: 0x06, KeyD: 0x07, KeyE: 0x08, KeyF: 0x09,
+  KeyG: 0x0a, KeyH: 0x0b, KeyI: 0x0c, KeyJ: 0x0d, KeyK: 0x0e, KeyL: 0x0f,
+  KeyM: 0x10, KeyN: 0x11, KeyO: 0x12, KeyP: 0x13, KeyQ: 0x14, KeyR: 0x15,
+  KeyS: 0x16, KeyT: 0x17, KeyU: 0x18, KeyV: 0x19, KeyW: 0x1a, KeyX: 0x1b,
+  KeyY: 0x1c, KeyZ: 0x1d,
+  Digit1: 0x1e, Digit2: 0x1f, Digit3: 0x20, Digit4: 0x21, Digit5: 0x22,
+  Digit6: 0x23, Digit7: 0x24, Digit8: 0x25, Digit9: 0x26, Digit0: 0x27,
+  Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c,
+  Minus: 0x2d, Equal: 0x2e, BracketLeft: 0x2f, BracketRight: 0x30,
+  Backslash: 0x31, Semicolon: 0x33, Quote: 0x34, Backquote: 0x35,
+  Comma: 0x36, Period: 0x37, Slash: 0x38, CapsLock: 0x39,
+  F1: 0x3a, F2: 0x3b, F3: 0x3c, F4: 0x3d, F5: 0x3e, F6: 0x3f,
+  F7: 0x40, F8: 0x41, F9: 0x42, F10: 0x43, F11: 0x44, F12: 0x45,
+  PrintScreen: 0x46, ScrollLock: 0x47, Pause: 0x48, Insert: 0x49, Home: 0x4a,
+  PageUp: 0x4b, Delete: 0x4c, End: 0x4d, PageDown: 0x4e,
+  ArrowRight: 0x4f, ArrowLeft: 0x50, ArrowDown: 0x51, ArrowUp: 0x52,
+  NumLock: 0x53, NumpadDivide: 0x54, NumpadMultiply: 0x55, NumpadSubtract: 0x56,
+  NumpadAdd: 0x57, NumpadEnter: 0x58,
+  Numpad1: 0x59, Numpad2: 0x5a, Numpad3: 0x5b, Numpad4: 0x5c, Numpad5: 0x5d,
+  Numpad6: 0x5e, Numpad7: 0x5f, Numpad8: 0x60, Numpad9: 0x61, Numpad0: 0x62,
+  NumpadDecimal: 0x63, IntlBackslash: 0x64, ContextMenu: 0x65,
+  F13: 0x68, F14: 0x69, F15: 0x6a, F16: 0x6b, F17: 0x6c, F18: 0x6d,
+  F19: 0x6e, F20: 0x6f, F21: 0x70, F22: 0x71, F23: 0x72, F24: 0x73,
+  ControlLeft: 0xe0, ShiftLeft: 0xe1, AltLeft: 0xe2, MetaLeft: 0xe3,
+  ControlRight: 0xe4, ShiftRight: 0xe5, AltRight: 0xe6, MetaRight: 0xe7,
+};
+
+let advMacroRecording = false;
+let advMacroRecordLast = 0;
+const advMacroRecordKeys = new Map();
+
+function advIdxMax() {
+  return (advInfoCache && advInfoCache.idxMax) ? advInfoCache.idxMax : ADV_IDX_MAX_DFT;
+}
+
+function advMacroStepMax() {
+  const max = (advInfoCache && advInfoCache.macroStepMax) ? advInfoCache.macroStepMax : ADV_MACRO_STEP_MAX;
+  return Math.max(1, Math.min(255, max));
+}
+
+/* 按设备上报的宏步骤上限同步界面输入范围。 */
+function advUpdateMacroLimits() {
+  const max = advMacroStepMax();
+  const nInput = document.getElementById('advMacroN');
+  if (nInput) nInput.max = String(max);
+  if ($advStepStart) $advStepStart.max = String(max - 1);
+  if ($advStepCount) $advStepCount.max = String(max);
+}
+
+function advReadTimeMs(id, min, max, label) {
+  const el = document.getElementById(id);
+  const value = Number(el ? el.value : 0);
+  if (!Number.isFinite(value)) throw new Error(`${label} 必须为数值`);
+  if (value === 0) return 0;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${label} 需为 0（默认）或 ${min}~${max} ms`);
+  }
+  return value;
+}
 
 function advSetState(text, className = '') {
   if (!$advState) return;
@@ -768,34 +836,40 @@ function advParseNumList(text, min, max) {
   });
 }
 
-/* 32 B 上线条目：不同 ty 复用同一容器，偏移与固件 rotcc_proto.c 一致。 */
+/* 32 B 上线条目；DKS 为 46 B（2 B idx + 44 B 载荷）。各类型时间字段随定义编码。 */
 function advDecodeEntry(ty, buf) {
   const item = {
     ty,
-    flags: buf[1],
-    term: readLe16(buf, 2),
+    idx: readLe16(buf, 0),
+    flags: ty === 10 ? 0 : buf[2],
   };
 
   if (ty === 0) {
-    const n = Math.min(buf[4], 4);
-    const outN = Math.min(buf[9], 4);
+    const n = Math.min(buf[3], 4);
+    const outN = Math.min(buf[8], 4);
     item.keys = [];
     item.out = [];
-    for (let i = 0; i < n; i++) item.keys.push(buf[5 + i]);
-    for (let i = 0; i < outN; i++) item.out.push(readLe32(buf, 12 + i * 4));
+    for (let i = 0; i < n; i++) item.keys.push(buf[4 + i]);
+    item.term = readLe16(buf, 10);
+    item.tapHold = readLe16(buf, 12);
+    for (let i = 0; i < outN; i++) item.out.push(readLe32(buf, 16 + i * 4));
   } else if (ty === 1) {
-    const n = Math.min(buf[4], 4);
+    const n = Math.min(buf[3], 4);
     item.keys = [];
     for (let i = 0; i < n; i++) item.keys.push(readLe32(buf, 8 + i * 4));
   } else if (ty === 2) {
     item.target = readLe32(buf, 4);
   } else if (ty === 3) {
-    item.n = Math.min(buf[4], ADV_MACRO_STEP_MAX);
+    item.n = Math.min(buf[3], advMacroStepMax());
+    item.tapHold = readLe16(buf, 4);
   } else if (ty === 4) {
-    item.tap = readLe32(buf, 4);
-    item.hold = readLe32(buf, 8);
+    item.tapMs = readLe16(buf, 4);
+    item.tapHold = readLe16(buf, 6);
+    item.tap = readLe32(buf, 8);
+    item.hold = readLe32(buf, 12);
   } else if (ty === 5) {
-    item.code = readLe32(buf, 4);
+    item.tapMs = readLe16(buf, 4);
+    item.code = readLe32(buf, 8);
   } else if (ty === 6 || ty === 7) {
     item.code1 = readLe32(buf, 4);
     item.code2 = readLe32(buf, 8);
@@ -804,17 +878,17 @@ function advDecodeEntry(ty, buf) {
     item.depths = [readLe16(buf, 4), readLe16(buf, 6), readLe16(buf, 8)];
     item.codes = [readLe32(buf, 12), readLe32(buf, 16), readLe32(buf, 20)];
   } else if (ty === 9) {
-    item.code = readLe32(buf, 4);
-    item.releaseCode = readLe32(buf, 8);
+    item.tapHold = readLe16(buf, 4);
+    item.code = readLe32(buf, 8);
+    item.releaseCode = readLe32(buf, 12);
   } else if (ty === 10) {
-    item.topDepth = readLe16(buf, 4);
-    item.botDepth = readLe16(buf, 6);
+    item.topDepth = readLe16(buf, 2);
+    item.botDepth = readLe16(buf, 4);
     item.codes = [];
     item.events = [];
     for (let i = 0; i < 8; i++) {
-      const code = readLe32(buf, 8 + i * 4) >>> 0;
-      const ev = buf[40 + i];
-      if (code === 0 && ev === 0) continue;
+      const code = readLe32(buf, 6 + i * 4) >>> 0;
+      const ev = buf[38 + i];
       if (code === 0) continue;
       item.codes.push(code);
       item.events.push(ev);
@@ -829,27 +903,32 @@ function advWireLen(ty) {
 
 function advEncodeEntry(item) {
   const buf = new Uint8Array(advWireLen(item.ty));
-  buf[0] = item.ty;
-  buf[1] = item.flags & 0xff;
-  writeLe16(buf, 2, item.term & 0xffff);
+  writeLe16(buf, 0, item.idx & 0xffff);
+  if (item.ty !== 10) buf[2] = item.flags & 0xff;
 
   if (item.ty === 0) {
-    buf[4] = item.keys.length;
-    for (let i = 0; i < item.keys.length; i++) buf[5 + i] = item.keys[i];
-    buf[9] = item.out.length;
-    for (let i = 0; i < item.out.length; i++) writeLe32(buf, 12 + i * 4, item.out[i]);
+    buf[3] = item.keys.length;
+    for (let i = 0; i < item.keys.length; i++) buf[4 + i] = item.keys[i];
+    buf[8] = item.out.length;
+    writeLe16(buf, 10, item.term & 0xffff);
+    writeLe16(buf, 12, item.tapHold & 0xffff);
+    for (let i = 0; i < item.out.length; i++) writeLe32(buf, 16 + i * 4, item.out[i]);
   } else if (item.ty === 1) {
-    buf[4] = item.keys.length;
+    buf[3] = item.keys.length;
     for (let i = 0; i < item.keys.length; i++) writeLe32(buf, 8 + i * 4, item.keys[i]);
   } else if (item.ty === 2) {
     writeLe32(buf, 4, item.target);
   } else if (item.ty === 3) {
-    buf[4] = item.n;
+    buf[3] = item.n;
+    writeLe16(buf, 4, item.tapHold & 0xffff);
   } else if (item.ty === 4) {
-    writeLe32(buf, 4, item.tap);
-    writeLe32(buf, 8, item.hold);
+    writeLe16(buf, 4, item.tapMs & 0xffff);
+    writeLe16(buf, 6, item.tapHold & 0xffff);
+    writeLe32(buf, 8, item.tap);
+    writeLe32(buf, 12, item.hold);
   } else if (item.ty === 5) {
-    writeLe32(buf, 4, item.code);
+    writeLe16(buf, 4, item.tapMs & 0xffff);
+    writeLe32(buf, 8, item.code);
   } else if (item.ty === 6 || item.ty === 7) {
     writeLe32(buf, 4, item.code1);
     writeLe32(buf, 8, item.code2);
@@ -858,14 +937,15 @@ function advEncodeEntry(item) {
     for (let i = 0; i < 3; i++) writeLe16(buf, 4 + i * 2, item.depths[i]);
     for (let i = 0; i < 3; i++) writeLe32(buf, 12 + i * 4, item.codes[i]);
   } else if (item.ty === 9) {
-    writeLe32(buf, 4, item.code);
-    writeLe32(buf, 8, item.releaseCode);
+    writeLe16(buf, 4, item.tapHold & 0xffff);
+    writeLe32(buf, 8, item.code);
+    writeLe32(buf, 12, item.releaseCode);
   } else if (item.ty === 10) {
-    writeLe16(buf, 4, item.topDepth);
-    writeLe16(buf, 6, item.botDepth);
+    writeLe16(buf, 2, item.topDepth);
+    writeLe16(buf, 4, item.botDepth);
     for (let i = 0; i < item.codes.length && i < 8; i++) {
-      writeLe32(buf, 8 + i * 4, item.codes[i] >>> 0);
-      buf[40 + i] = item.events[i] & 0xff;
+      writeLe32(buf, 6 + i * 4, item.codes[i] >>> 0);
+      buf[38 + i] = item.events[i] & 0xff;
     }
   }
   return buf;
@@ -874,24 +954,27 @@ function advEncodeEntry(item) {
 function advDefSummary(item) {
   switch (item.ty) {
     case 0:
-      return `${(item.keys || []).join('+')} → ${(item.out || []).map(advFormatKc).join('+')}`;
+      return `${(item.keys || []).join('+')} → ${(item.out || []).map(advFormatKc).join('+')}` +
+        ` · ${item.term || 30}/${item.tapHold || 10}ms`;
     case 1:
       return (item.keys || []).map(advFormatKc).join('+');
     case 2:
       return `→ ${advFormatKc(item.target || 0)}`;
     case 3:
-      return `${item.n || 0} 步`;
+      return `${item.n || 0} 步 · ${item.tapHold || 10}ms`;
     case 4:
-      return `${advFormatKc(item.tap || 0)} / ${advFormatKc(item.hold || 0)} · ${item.term || 200}ms`;
+      return `${advFormatKc(item.tap || 0)} / ${advFormatKc(item.hold || 0)}` +
+        ` · ${item.tapMs || 200}/${item.tapHold || 10}ms`;
     case 5:
-      return `${advFormatKc(item.code || 0)} · ${item.term || 200}ms`;
+      return `${advFormatKc(item.code || 0)} · ${item.tapMs || 200}ms`;
     case 6:
     case 7:
       return `${advFormatKc(item.code1 || 0)} / ${advFormatKc(item.code2 || 0)} · ${ADV_SOCD_MODE_NAMES[item.mode] || item.mode}`;
     case 8:
       return `深度 ${(item.depths || []).join('/')} → ${(item.codes || []).map(advFormatKc).join('/')}`;
     case 9:
-      return `${advFormatKc(item.code || 0)} → 松手 ${advFormatKc(item.releaseCode || 0)}`;
+      return `${advFormatKc(item.code || 0)} → 松手 ${advFormatKc(item.releaseCode || 0)}` +
+        ` · ${item.tapHold || 10}ms`;
     case 10: {
       const binds = (item.codes || []).map((c, i) =>
         `${c ? advFormatKc(c) : '0'}:0x${((item.events || [])[i] || 0).toString(16).padStart(2, '0')}`);
@@ -913,8 +996,8 @@ function advUpdateSlotLabel() {
   const label = `${ADV_SHORT_NAMES[ty] || 'ADV'}${slot}`;
   if (item) {
     $advSlotLabel.textContent = `当前：${label}（${ADV_TYPE_NAMES[ty]}）`;
-  } else if ((advInfoCache.usedMask[ty] & (1 << slot)) === 0) {
-    $advSlotLabel.textContent = `空白槽位：${label}`;
+  } else if (advDefsLoaded) {
+    $advSlotLabel.textContent = `空白下标：${label}`;
   } else {
     $advSlotLabel.textContent = `当前：${label}`;
   }
@@ -951,6 +1034,7 @@ function advRenderList() {
 
 function advSelectSlot(ty, slot) {
   if (advBusy) return;
+  if (advMacroRecording) advMacroRecordStop('已切换槽位，录制停止');
   $advType.value = String(ty);
   $advIdx.value = String(slot);
   const item = advDefsCache.find(entry => entry.ty === ty && entry.slot === slot);
@@ -965,6 +1049,7 @@ function advSelectSlot(ty, slot) {
 
 function advRenderFields() {
   const type = advNumber($advType.value, 0, ADV_TYPE_NAMES.length - 1, 0);
+  if ($advFlagsField) $advFlagsField.style.display = type === 10 ? 'none' : '';
   for (const row of $advFields.querySelectorAll('[data-adv]')) {
     const types = row.dataset.adv.split(',').map(Number);
     row.style.display = types.includes(type) ? '' : 'none';
@@ -973,7 +1058,13 @@ function advRenderFields() {
 
 function advNewDefaults(ty) {
   $advFlags.value = '0';
-  $advTerm.value = String((ty === 4 || ty === 5) ? 200 : 0);
+  $advComboTerm.value = '0';
+  $advComboTapHold.value = '0';
+  $advMacroTapHold.value = '0';
+  $advMtTapMs.value = '0';
+  $advMtTapHold.value = '0';
+  $advTglTapMs.value = '0';
+  $advEndTapHold.value = '0';
   document.getElementById('advComboKeys').value = '1,2';
   document.getElementById('advComboOut').value = '0x29';
   document.getElementById('advChord').value = '0xE0,0x06';
@@ -999,22 +1090,29 @@ function advApplyDef(item) {
   $advType.value = String(item.ty);
   $advIdx.value = String(item.slot);
   $advFlags.value = String(item.flags || 0);
-  $advTerm.value = String(item.term || 0);
 
   if (item.ty === 0) {
     document.getElementById('advComboKeys').value = (item.keys || []).join(',');
     document.getElementById('advComboOut').value = (item.out || []).map(advFormatKc).join(',');
+    $advComboTerm.value = String(item.term || 0);
+    $advComboTapHold.value = String(item.tapHold || 0);
   } else if (item.ty === 1) {
     document.getElementById('advChord').value = (item.keys || []).map(advFormatKc).join(',');
   } else if (item.ty === 2) {
     document.getElementById('advReplace').value = advFormatKc(item.target || 0);
   } else if (item.ty === 3) {
     document.getElementById('advMacroN').value = String(item.n || 1);
+    $advMacroTapHold.value = String(item.tapHold || 0);
+    if ($advStepStart) $advStepStart.value = '0';
+    if ($advStepCount) $advStepCount.value = String(Math.min(item.n || 1, advMacroStepMax()));
   } else if (item.ty === 4) {
     document.getElementById('advMtTap').value = advFormatKc(item.tap || 0);
     document.getElementById('advMtHold').value = advFormatKc(item.hold || 0);
+    $advMtTapMs.value = String(item.tapMs || 0);
+    $advMtTapHold.value = String(item.tapHold || 0);
   } else if (item.ty === 5) {
     document.getElementById('advTglCode').value = advFormatKc(item.code || 0);
+    $advTglTapMs.value = String(item.tapMs || 0);
   } else if (item.ty === 6) {
     document.getElementById('advSocdCode1').value = advFormatKc(item.code1 || 0);
     document.getElementById('advSocdCode2').value = advFormatKc(item.code2 || 0);
@@ -1029,37 +1127,45 @@ function advApplyDef(item) {
   } else if (item.ty === 9) {
     document.getElementById('advEndCode').value = advFormatKc(item.code || 0);
     document.getElementById('advEndRelease').value = advFormatKc(item.releaseCode || 0);
+    $advEndTapHold.value = String(item.tapHold || 0);
   } else if (item.ty === 10) {
     advDksLoadItem(item);
   }
   advRenderFields();
   advUpdateSlotLabel();
   advRenderList();
+  advRefreshControls();
 }
 
-function advSerializeDef() {
+function advSerializeDef(idx) {
   const ty = advNumber($advType.value, 0, ADV_TYPE_NAMES.length - 1, 0);
   const item = {
     ty,
+    idx,
     flags: advNumber($advFlags.value, 0, 255, 0),
-    term: advNumber($advTerm.value, 0, 1000, 0),
   };
 
   if (ty === 0) {
     item.keys = advParseKeyList(document.getElementById('advComboKeys').value, 2, 4);
     item.out = advParseOutputList(document.getElementById('advComboOut').value, 1, 4);
     if (new Set(item.keys).size !== item.keys.length) throw new Error('物理键索引不能重复');
+    item.term = advReadTimeMs('advComboTerm', 5, 200, 'COMBO term_ms');
+    item.tapHold = advReadTimeMs('advComboTapHold', 2, 100, 'COMBO tap_hold_ms');
   } else if (ty === 1) {
     item.keys = advParseOutputList(document.getElementById('advChord').value, 1, 4);
   } else if (ty === 2) {
     item.target = advParseOutput(document.getElementById('advReplace').value);
   } else if (ty === 3) {
-    item.n = advNumber(document.getElementById('advMacroN').value, 1, ADV_MACRO_STEP_MAX, 1);
+    item.n = advNumber(document.getElementById('advMacroN').value, 1, advMacroStepMax(), 1);
+    item.tapHold = advReadTimeMs('advMacroTapHold', 2, 100, 'MACRO tap_hold_ms');
   } else if (ty === 4) {
     item.tap = advParseOutput(document.getElementById('advMtTap').value);
     item.hold = advParseOutput(document.getElementById('advMtHold').value);
+    item.tapMs = advReadTimeMs('advMtTapMs', 10, 1000, 'MT tap_ms');
+    item.tapHold = advReadTimeMs('advMtTapHold', 2, 100, 'MT tap_hold_ms');
   } else if (ty === 5) {
     item.code = advParseOutput(document.getElementById('advTglCode').value);
+    item.tapMs = advReadTimeMs('advTglTapMs', 10, 1000, 'TGL tap_ms');
   } else if (ty === 6) {
     item.code1 = advParseOutput(document.getElementById('advSocdCode1').value);
     item.code2 = advParseOutput(document.getElementById('advSocdCode2').value);
@@ -1074,6 +1180,7 @@ function advSerializeDef() {
   } else if (ty === 9) {
     item.code = advParseOutput(document.getElementById('advEndCode').value);
     item.releaseCode = advParseOutput(document.getElementById('advEndRelease').value);
+    item.tapHold = advReadTimeMs('advEndTapHold', 2, 100, 'END tap_hold_ms');
   } else if (ty === 10) {
     advDksSerialize(item);
   }
@@ -1094,32 +1201,30 @@ async function advReadInfo(force = false) {
     const data = await ccCall(target, client => client.readPayload(
       CC.CMD_ADV, CC.ADV_INFO, CC.ADV_INFO_LEN, { label: '高级键信息' }
     ));
-    const usedMask = [];
+    const counts = [];
     for (let ty = 0; ty < ADV_TYPES.length; ty++) {
-      usedMask.push(readLe16(data, 12 + ty * 2));
+      counts.push(readLe16(data, 12 + ty * 2));
     }
     advInfoCache = {
       version: readLe16(data, 0),
-      slotMax: data[2],
-      macroStepMax: readLe16(data, 4),
-      comboTerm: readLe16(data, 8),
-      tapHold: readLe16(data, 10),
-      usedMask,
+      totalBytes: readLe16(data, 2),
+      usedBytes: readLe16(data, 4),
+      freeBytes: readLe16(data, 6),
+      macroStepMax: readLe16(data, 8),
+      idxMax: readLe16(data, 10),
+      counts,
     };
+    advUpdateMacroLimits();
     $advInfo.textContent =
-      `v${advInfoCache.version} · 每类 ${advInfoCache.slotMax} 槽位` +
-      ` · 宏每槽 ${advInfoCache.macroStepMax} 步`;
-    const counts = [];
+      `v${advInfoCache.version} · 共享区 ${advInfoCache.usedBytes}/${advInfoCache.totalBytes} B` +
+      `（空闲 ${advInfoCache.freeBytes} B） · 宏每槽 ${advInfoCache.macroStepMax} 步`;
+    const parts = [];
     for (let ty = 0; ty < ADV_TYPES.length; ty++) {
-      let n = 0;
-      for (let i = 0; i < ADV_SLOT_MAX; i++) {
-        if (usedMask[ty] & (1 << i)) n++;
-      }
-      if (n > 0) counts.push(`${ADV_SHORT_NAMES[ty]}×${n}`);
+      if (counts[ty] > 0) parts.push(`${ADV_SHORT_NAMES[ty]}×${counts[ty]}`);
     }
-    $advGlobalInfo.textContent = counts.length > 0 ? counts.join(' · ') : '暂无定义';
-    $advComboTerm.value = String(advInfoCache.comboTerm);
-    $advTapHold.value = String(advInfoCache.tapHold);
+    $advGlobalInfo.textContent =
+      `已用 ${advInfoCache.usedBytes} / ${advInfoCache.totalBytes} B` +
+      (parts.length > 0 ? ` · ${parts.join(' · ')}` : ' · 暂无定义');
     advSetState('信息已读取；可新建或点击列表修改已有高级键。');
   } catch (error) {
     advSetState(`读取失败：${error.message || error}`, 'err');
@@ -1148,40 +1253,41 @@ async function advLoadDefs() {
   try {
     const defs = [];
     await ccCall(target, async client => {
+      const idxMax = advIdxMax();
       for (let ty = 0; ty < ADV_TYPES.length; ty++) {
-        const mask = advInfoCache.usedMask[ty] || 0;
-        if (mask === 0) continue;
-        const slotMax = Math.min(ADV_SLOT_MAX, advInfoCache.slotMax || ADV_SLOT_MAX);
+        let remaining = advInfoCache.counts[ty] || 0;
+        if (remaining === 0) continue;
         const wireLen = advWireLen(ty);
-        /* DKS 条目 48 B，按单帧上限缩小批量分片，避免超出 CC 512 B 帧 */
+        /* DKS 条目 46 B，按单帧上限缩小批量分片，避免超出 CC 512 B 帧 */
         const chunk = ty === 10 ? 8 : 12;
-        for (let start = 0; start < slotMax; start += chunk) {
-          const n = Math.min(chunk, slotMax - start);
-          let any = false;
-          for (let i = 0; i < n; i++) {
-            if (mask & (1 << (start + i))) { any = true; break; }
-          }
-          if (!any) continue;
+        let start = 0;
+        while ((remaining > 0) && (start <= idxMax)) {
+          const reqCount = Math.min(chunk, remaining);
           const payload = new Uint8Array(4);
           payload[0] = ty;
-          payload[1] = start;
-          payload[2] = n;
+          payload[1] = reqCount;
+          writeLe16(payload, 2, start);
           const data = await client.readPayload(
-            CC.CMD_ADV, CC.ADV_DEF_LIST, n * wireLen,
-            { payload, label: `读取 ${ADV_SHORT_NAMES[ty]} ${start}..${start + n - 1}` }
+            CC.CMD_ADV, CC.ADV_DEF_LIST, CC.ADV_LIST_HDR_LEN,
+            { payload, label: `读取 ${ADV_SHORT_NAMES[ty]} 自下标 ${start}` }
           );
+          const n = data[0];
+          if (n === 0) break;
+          if (data.length < CC.ADV_LIST_HDR_LEN + n * wireLen) {
+            throw new Error(`${ADV_SHORT_NAMES[ty]} 列表响应长度异常`);
+          }
           for (let i = 0; i < n; i++) {
-            const slot = start + i;
-            if ((mask & (1 << slot)) === 0) continue;
-            const item = advDecodeEntry(ty, data.subarray(
-              i * wireLen,
-              (i + 1) * wireLen
-            ));
+            const offset = CC.ADV_LIST_HDR_LEN + i * wireLen;
+            const item = advDecodeEntry(ty, data.subarray(offset, offset + wireLen));
             item.ty = ty;
-            item.slot = slot;
-            item.label = `${ADV_SHORT_NAMES[ty]}${slot}`;
+            item.slot = item.idx;
+            item.label = `${ADV_SHORT_NAMES[ty]}${item.slot}`;
             defs.push(item);
           }
+          remaining -= n;
+          const lastIdx = readLe16(data, CC.ADV_LIST_HDR_LEN + (n - 1) * wireLen);
+          if (lastIdx >= idxMax) break;
+          start = lastIdx + 1;
         }
       }
     });
@@ -1261,10 +1367,11 @@ async function advReadDef() {
     return;
   }
   const ty = advNumber($advType.value, 0, ADV_TYPES.length - 1, 0);
-  const idx = advNumber($advIdx.value, 0, ADV_SLOT_MAX - 1, 0);
+  const idx = advNumber($advIdx.value, 0, advIdxMax(), 0);
   const payload = new Uint8Array(4);
   payload[0] = ty;
-  payload[1] = idx;
+  payload[1] = 0;
+  writeLe16(payload, 2, idx);
 
   advBusy = true;
   advRefreshControls();
@@ -1295,17 +1402,18 @@ async function advSaveDef() {
     return;
   }
   const ty = advNumber($advType.value, 0, ADV_TYPES.length - 1, 0);
-  const idx = advNumber($advIdx.value, 0, ADV_SLOT_MAX - 1, 0);
+  const idx = advNumber($advIdx.value, 0, advIdxMax(), 0);
   let def;
   try {
-    def = advSerializeDef();
+    def = advSerializeDef(idx);
   } catch (error) {
     advSetState(error.message || String(error), 'err');
     return;
   }
   const payload = new Uint8Array(4 + advWireLen(ty));
   payload[0] = ty;
-  payload[1] = idx;
+  payload[1] = 0;
+  writeLe16(payload, 2, idx);
   payload.set(def, 4);
 
   advBusy = true;
@@ -1347,7 +1455,7 @@ async function advDeleteDef() {
     return;
   }
   const ty = Number($advType.value);
-  const slot = Number($advIdx.value);
+  const slot = advNumber($advIdx.value, 0, advIdxMax(), 0);
   const item = advDefsCache.find(entry => entry.ty === ty && entry.slot === slot);
   if (!item) {
     advSetState('请先在列表中选择要删除的高级键。', 'err');
@@ -1357,7 +1465,8 @@ async function advDeleteDef() {
 
   const payload = new Uint8Array(4);
   payload[0] = ty;
-  payload[1] = slot;
+  payload[1] = 0;
+  writeLe16(payload, 2, slot);
   advBusy = true;
   advRefreshControls();
   advSetState(`正在删除 ${item.label}...`);
@@ -1466,47 +1575,150 @@ async function advResetType() {
   }
 }
 
-async function advSaveConfig() {
-  const target = findCcTarget();
-  if (!target) {
-    advSetState('没有找到 CC IN/OUT 端点。', 'err');
-    return;
-  }
-  if (!advInfoCache) {
-    advSetState('请先读取高级键信息，再保存全局参数。', 'err');
-    return;
-  }
-  const payload = new Uint8Array(4);
-  writeLe16(payload, 0, advNumber($advComboTerm.value, 5, 200, 30));
-  writeLe16(payload, 2, advNumber($advTapHold.value, 2, 100, 10));
+/* 统计当前步骤编辑区有效行数。 */
+function advMacroStepLines() {
+  return String($advSteps.value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
 
-  advBusy = true;
-  advRefreshControls();
-  advSetState('正在保存全局参数...');
-  try {
-    await ccCall(target, client => client.statusRequest(
-      CC.CMD_ADV, CC.ADV_CONFIG_SET,
-      { payload, label: '保存高级键全局参数' }
-    ));
-    advSetState('全局参数已保存。');
-    await advRefreshAfterWrite();
-  } catch (error) {
-    advSetState(`保存全局失败：${error.message || error}`, 'err');
-  } finally {
-    advBusy = false;
-    advRefreshControls();
+/* 追加一条录制步骤；超过步数上限返回 false。 */
+function advMacroRecordAppend(delay, op, usage) {
+  const max = advMacroStepMax();
+  const lines = advMacroStepLines();
+  if (lines.length >= max) return false;
+  const code = KC_BUILDERS.KBD(usage);
+  lines.push(`${delay} ${op} ${advFormatKc(code)}`);
+  $advSteps.value = lines.join('\n');
+  $advStepStart.value = '0';
+  $advStepCount.value = String(lines.length);
+  /* 录制时同步宏定义的步骤数，保存定义后即可按完整步数校验和播放。 */
+  const nInput = document.getElementById('advMacroN');
+  if (nInput && lines.length >= 1) {
+    nInput.value = String(Math.min(lines.length, max));
   }
+  if ($advStepInfo) $advStepInfo.textContent = `录制中 · ${lines.length}/${max}`;
+  return true;
+}
+
+/* 录制按键事件：keydown 记为 DOWN(1)，keyup 记为 UP(2)，delay 为距上一事件的毫秒数。 */
+function advMacroRecordOnKey(event) {
+  if (!advMacroRecording) return;
+  const usage = ADV_DOM_CODE_USAGE[event.code || ''];
+  if (!usage) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+  if (event.repeat) return;
+
+  const op = event.type === 'keydown' ? 1 : 2;
+  const max = advMacroStepMax();
+  /* keydown 需要为后续 keyup 预留一步，避免最后留下未闭合的 DOWN。 */
+  if ((op === 1) && ((advMacroStepLines().length + 2) > max)) {
+    advMacroRecordStop(`剩余步骤不足以记录完整按键，录制停止（上限 ${max} 步）`);
+    return;
+  }
+  const now = performance.now();
+  let delay = 0;
+  if (advMacroRecordLast !== 0) {
+    delay = Math.round(now - advMacroRecordLast);
+    if (!Number.isFinite(delay) || delay < 0) delay = 0;
+    if (delay > 60000) delay = 60000;
+  }
+  if (!advMacroRecordAppend(delay, op, usage)) {
+    advMacroRecordStop(`已达到最大步骤数 ${max}，录制停止`);
+    return;
+  }
+  advMacroRecordLast = now;
+  if (op === 1) {
+    advMacroRecordKeys.set(usage, (advMacroRecordKeys.get(usage) || 0) + 1);
+  } else {
+    const left = (advMacroRecordKeys.get(usage) || 0) - 1;
+    if (left > 0) advMacroRecordKeys.set(usage, left);
+    else advMacroRecordKeys.delete(usage);
+  }
+  if ($advRecordState) {
+    $advRecordState.textContent = `录制中 · ${advMacroStepLines().length}/${max} 步`;
+  }
+}
+
+function advMacroRecordOnBlur() {
+  if (advMacroRecording) advMacroRecordStop('窗口失焦，录制停止');
+}
+
+/* 停止录制：补齐仍按住的键为 UP 步骤，避免留下未闭合的 DOWN。 */
+function advMacroRecordStop(message) {
+  if (!advMacroRecording) return;
+  advMacroRecording = false;
+  window.removeEventListener('keydown', advMacroRecordOnKey, true);
+  window.removeEventListener('keyup', advMacroRecordOnKey, true);
+  window.removeEventListener('blur', advMacroRecordOnBlur);
+  if (advMacroRecordKeys.size > 0 && $advSteps) {
+    const now = performance.now();
+    for (const usage of [...advMacroRecordKeys.keys()]) {
+      let delay = advMacroRecordLast ? Math.round(now - advMacroRecordLast) : 0;
+      if (!Number.isFinite(delay) || delay < 0) delay = 0;
+      if (delay > 60000) delay = 60000;
+      if (!advMacroRecordAppend(delay, 2, usage)) break;
+      advMacroRecordLast = now;
+    }
+    advMacroRecordKeys.clear();
+  }
+  if ($btnAdvStepsRecord) $btnAdvStepsRecord.textContent = '开始录制';
+  if ($advRecordState) {
+    const count = advMacroStepLines().length;
+    $advRecordState.textContent = message || `已停止 · ${count} 步，可编辑后点“保存步骤”`;
+  }
+  if ($advStepInfo) $advStepInfo.textContent = `已录制 ${advMacroStepLines().length} 步`;
+  advRefreshControls();
+}
+
+/* 开始录制：要求当前类型为 MACRO；清空编辑区并开始监听键盘按下/抬起。 */
+function advMacroRecordStart() {
+  if (advMacroRecording) return;
+  const ty = Number($advType.value);
+  if (ty !== 3) {
+    advSetState('请先选择 MACRO 类型并选中/新建一个宏槽位。', 'warn');
+    return;
+  }
+  if (!$advSteps) return;
+  $advSteps.value = '';
+  $advStepStart.value = '0';
+  $advStepCount.value = '1';
+  $advStepInfo.textContent = `录制中 · 0/${advMacroStepMax()}`;
+  advMacroRecordLast = 0;
+  advMacroRecordKeys.clear();
+  advMacroRecording = true;
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+  window.addEventListener('keydown', advMacroRecordOnKey, true);
+  window.addEventListener('keyup', advMacroRecordOnKey, true);
+  window.addEventListener('blur', advMacroRecordOnBlur);
+  if ($btnAdvStepsRecord) $btnAdvStepsRecord.textContent = '停止录制';
+  if ($advRecordState) {
+    $advRecordState.textContent = '录制中：直接按键（记录按下/抬起及毫秒间隔），再次点击停止';
+  }
+  advRefreshControls();
 }
 
 function advFormatSteps(data, count) {
   const lines = [];
   for (let i = 0; i < count; i++) {
     const offset = i * 8;
-    const delay = readLe16(data, offset);
-    const op = data[offset + 2];
-    lines.push(`${delay} ${op} ${advFormatKc(readLe32(data, offset + 4))}`);
+    /* kadv_step_t 布局：code @0（4B）、delay @4（2B）、op @6（1B）、rsv @7。 */
+    const code = readLe32(data, offset);
+    const delay = readLe16(data, offset + 4);
+    const op = data[offset + 6];
+    lines.push(`${delay} ${op} ${advFormatKc(code)}`);
   }
   return lines.join('\n');
+}
+
+/* 单帧最多能传多少步：请求额外带 6 B 头，响应带 4 B CC 头，取更严格的一侧。 */
+function advStepChunkSize(target) {
+  const maxData = (target && target.maxDataSize)
+    ? target.maxDataSize
+    : (CC.MAX_FRAME_SIZE - RG.HEADER_SIZE - CC.HEADER_SIZE);
+  return Math.max(1, Math.floor((maxData - 6) / 8));
 }
 
 async function advReadSteps() {
@@ -1515,31 +1727,42 @@ async function advReadSteps() {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
+  if (advMacroRecording) advMacroRecordStop('录制已停止');
   const ty = Number($advType.value);
   if (ty !== 3) {
     advSetState('请先选择 MACRO 类型并选中一个宏槽位。', 'warn');
     return;
   }
-  const slot = advNumber($advIdx.value, 0, ADV_SLOT_MAX - 1, 0);
-  const start = advNumber($advStepStart.value, 0, ADV_MACRO_STEP_MAX - 1, 0);
-  const count = advNumber($advStepCount.value, 1, ADV_MACRO_STEP_MAX, 1);
-  if (start + count > ADV_MACRO_STEP_MAX) {
-    advSetState('步骤范围超出 16 步上限。', 'err');
+  const stepMax = advMacroStepMax();
+  const slot = advNumber($advIdx.value, 0, advIdxMax(), 0);
+  const start = advNumber($advStepStart.value, 0, stepMax - 1, 0);
+  const count = advNumber($advStepCount.value, 1, stepMax, 1);
+  if (start + count > stepMax) {
+    advSetState(`步骤范围超出 ${stepMax} 步上限。`, 'err');
     return;
   }
-  const payload = new Uint8Array(6);
-  payload[0] = slot;
-  writeLe16(payload, 2, start);
-  writeLe16(payload, 4, count);
+  const chunk = advStepChunkSize(target);
 
   advBusy = true;
   advRefreshControls();
   advSetState(`正在读取 MACRO${slot} 步骤 ${start}..${start + count - 1}...`);
   try {
-    const data = await ccCall(target, client => client.readPayload(
-      CC.CMD_ADV, CC.ADV_STEP_GET, count * 8,
-      { payload, label: '读取宏步骤' }
-    ));
+    const data = new Uint8Array(count * 8);
+    await ccCall(target, async client => {
+      for (let done = 0; done < count; ) {
+        const n = Math.min(chunk, count - done);
+        const payload = new Uint8Array(6);
+        writeLe16(payload, 0, slot);
+        writeLe16(payload, 2, start + done);
+        writeLe16(payload, 4, n);
+        const part = await client.readPayload(
+          CC.CMD_ADV, CC.ADV_STEP_GET, n * 8,
+          { payload, label: `读取宏步骤 ${start + done}..${start + done + n - 1}` }
+        );
+        data.set(part.subarray(0, n * 8), done * 8);
+        done += n;
+      }
+    });
     $advSteps.value = advFormatSteps(data, count);
     $advStepInfo.textContent = `MACRO${slot} · ${start}..${start + count - 1}`;
     advSetState('宏步骤已读取。');
@@ -1557,23 +1780,21 @@ async function advSaveSteps() {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
+  if (advMacroRecording) advMacroRecordStop('录制已停止');
   const ty = Number($advType.value);
   if (ty !== 3) {
     advSetState('请先选择 MACRO 类型并选中一个宏槽位。', 'warn');
     return;
   }
-  const slot = advNumber($advIdx.value, 0, ADV_SLOT_MAX - 1, 0);
-  const start = advNumber($advStepStart.value, 0, ADV_MACRO_STEP_MAX - 1, 0);
+  const stepMax = advMacroStepMax();
+  const slot = advNumber($advIdx.value, 0, advIdxMax(), 0);
+  const start = advNumber($advStepStart.value, 0, stepMax - 1, 0);
   const lines = $advSteps.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  if (lines.length === 0 || start + lines.length > ADV_MACRO_STEP_MAX) {
-    advSetState('步骤数必须为 1~16 行，且不能超过 16 步上限。', 'err');
+  if (lines.length === 0 || start + lines.length > stepMax) {
+    advSetState(`步骤数必须为 1~${stepMax} 行，且不能超过 ${stepMax} 步上限。`, 'err');
     return;
   }
-  const payload = new Uint8Array(6 + lines.length * 8);
-  payload[0] = slot;
-  writeLe16(payload, 2, start);
-  writeLe16(payload, 4, lines.length);
-
+  const steps = [];
   try {
     lines.forEach((line, index) => {
       const parts = line.split(/\s+/);
@@ -1586,26 +1807,40 @@ async function advSaveSteps() {
       if (!Number.isFinite(op) || op < 0 || op > 2) {
         throw new Error(`第 ${index + 1} 行 op 必须是 0/1/2`);
       }
-      const offset = 6 + index * 8;
-      writeLe16(payload, offset, delay);
-      payload[offset + 2] = op;
-      writeLe32(payload, offset + 4, advParseOutput(parts[2]));
+      steps.push({ delay, op, code: advParseOutput(parts[2]) });
     });
   } catch (error) {
     advSetState(error.message || String(error), 'err');
     return;
   }
+  const chunk = advStepChunkSize(target);
 
   advBusy = true;
   advRefreshControls();
   advSetState(`正在保存 MACRO${slot} 步骤并提交...`);
-  $advStepCount.value = String(lines.length);
+  $advStepCount.value = String(steps.length);
   try {
     await ccCall(target, async client => {
-      await client.statusRequest(CC.CMD_ADV, CC.ADV_STEP_SET, {
-        payload,
-        label: '保存宏步骤',
-      });
+      for (let done = 0; done < steps.length; ) {
+        const n = Math.min(chunk, steps.length - done);
+        const payload = new Uint8Array(6 + n * 8);
+        writeLe16(payload, 0, slot);
+        writeLe16(payload, 2, start + done);
+        writeLe16(payload, 4, n);
+        for (let i = 0; i < n; i++) {
+          const step = steps[done + i];
+          const offset = 6 + i * 8;
+          /* 与固件 kadv_step_t 布局一致：code @0、delay @4、op @6、rsv @7。 */
+          writeLe32(payload, offset, step.code);
+          writeLe16(payload, offset + 4, step.delay);
+          payload[offset + 6] = step.op;
+        }
+        await client.statusRequest(CC.CMD_ADV, CC.ADV_STEP_SET, {
+          payload,
+          label: `保存宏步骤 ${start + done}..${start + done + n - 1}`,
+        });
+        done += n;
+      }
       await client.statusRequest(CC.CMD_ADV, CC.ADV_COMMIT, {
         label: '提交宏步骤',
       });
@@ -1626,14 +1861,16 @@ function advNewDef() {
     advSetState('请先读取高级键信息。', 'err');
     return;
   }
+  if (advMacroRecording) advMacroRecordStop('已新建槽位，录制停止');
   const ty = Number($advType.value);
-  const mask = advInfoCache.usedMask[ty] || 0;
+  const used = new Set(advDefsCache.filter(entry => entry.ty === ty).map(entry => entry.slot));
+  const max = advIdxMax();
   let slot = -1;
-  for (let i = 0; i < ADV_SLOT_MAX; i++) {
-    if ((mask & (1 << i)) === 0) { slot = i; break; }
+  for (let i = 0; i <= max; i++) {
+    if (!used.has(i)) { slot = i; break; }
   }
   if (slot < 0) {
-    advSetState(`${ADV_TYPE_NAMES[ty]} 的 16 个槽位已用完。`, 'err');
+    advSetState(`${ADV_TYPE_NAMES[ty]} 的下标已用完。`, 'err');
     return;
   }
   $advIdx.value = String(slot);
@@ -1649,6 +1886,9 @@ function advRefreshControls() {
   const busy = advBusy || isFirmwareActive() || kcBusy || sysBusy || ccQueryPromise !== null;
   const ready = Boolean(device?.opened) && links.length > 0 && findCcTarget() !== null;
 
+  if (advMacroRecording && !ready) {
+    advMacroRecordStop('设备已断开，录制停止');
+  }
   if (!ready) {
     advInfoCache = null;
     if (advDefsCache.length > 0) {
@@ -1662,12 +1902,13 @@ function advRefreshControls() {
 
   for (const button of [
     $btnAdvNew, $btnAdvDelete, $btnAdvInfo, $btnAdvRead, $btnAdvSave, $btnAdvCommit, $btnAdvReset,
-    $btnAdvResetType, $btnAdvConfigSave, $btnAdvStepsRead, $btnAdvStepsSave,
+    $btnAdvResetType, $btnAdvStepsRead, $btnAdvStepsSave,
   ]) {
     if (button) button.disabled = busy || !ready;
   }
   for (const input of [
-    $advIdx, $advType, $advFlags, $advTerm, $advComboTerm, $advTapHold,
+    $advIdx, $advType, $advFlags, $advComboTerm, $advComboTapHold,
+    $advMacroTapHold, $advMtTapMs, $advMtTapHold, $advTglTapMs, $advEndTapHold,
     $advResetType, $advSteps, $advStepStart, $advStepCount,
     document.getElementById('advComboKeys'), document.getElementById('advComboOut'),
     document.getElementById('advChord'), document.getElementById('advReplace'),
@@ -1689,14 +1930,20 @@ function advRefreshControls() {
   }
   if ($btnAdvDelete) {
     const ty = Number($advType.value);
-    const slot = Number($advIdx.value);
+    const slot = advNumber($advIdx.value, 0, advIdxMax(), 0);
     const hasSelection = advDefsCache.some(item => item.ty === ty && item.slot === slot);
     $btnAdvDelete.disabled = busy || !ready || !hasSelection;
+  }
+  if ($btnAdvStepsRecord) {
+    const ty = Number($advType.value);
+    $btnAdvStepsRecord.disabled = busy || !ready || (ty !== 3);
+    $btnAdvStepsRecord.textContent = advMacroRecording ? '停止录制' : '开始录制';
   }
 }
 
 function advInit() {
   advDksInit();
+  advUpdateMacroLimits();
   advRenderFields();
   advRenderList();
   advRefreshControls();
@@ -1704,9 +1951,11 @@ function advInit() {
 }
 
 $advType.addEventListener('change', () => {
+  if (advMacroRecording) advMacroRecordStop('已切换类型，录制停止');
   advRenderFields();
   advUpdateSlotLabel();
   advRenderList();
+  advRefreshControls();
 });
 $btnAdvNew.addEventListener('click', () => advNewDef());
 $btnAdvDelete.addEventListener('click', () => advDeleteDef());
@@ -1716,8 +1965,11 @@ $btnAdvSave.addEventListener('click', () => advSaveDef());
 $btnAdvCommit.addEventListener('click', () => advCommit());
 $btnAdvReset.addEventListener('click', () => advReset());
 $btnAdvResetType.addEventListener('click', () => advResetType());
-$btnAdvConfigSave.addEventListener('click', () => advSaveConfig());
 $btnAdvStepsRead.addEventListener('click', () => advReadSteps());
 $btnAdvStepsSave.addEventListener('click', () => advSaveSteps());
+$btnAdvStepsRecord.addEventListener('click', () => {
+  if (advMacroRecording) advMacroRecordStop();
+  else advMacroRecordStart();
+});
 
 advInit();

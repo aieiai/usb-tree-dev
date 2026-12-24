@@ -1,5 +1,5 @@
 /**
- * @Brief:  END：按下保持输出，松开后点按一次附加键（参考 demo adv_end.c）。
+ * @Brief:  END：按下保持输出，松开后点按一次附加键
  */
 #include "keyadv_int.h"
 
@@ -18,17 +18,17 @@ static void _end_reset(keyadv_sta_t *p_st)
     p_st->deadline = 0U;
 }
 
-void adv_end_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
+void adv_end_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t ki = evt->ki;
     bool pressed = (evt->act == ADV_EVT_DOWN);
     uint32_t phc = evt->phc;
     keyadv_sta_end_t *p_end = &p_st->u.end;
-    uint8_t idx = (uint8_t)p_kc->adv.co;
+    uint16_t idx = pkc->adv.idx;
     kadv_end_t slot;
 
     (void)phc;
-    if ((idx >= KBD_ADV_END_MAX) || !keyadv_slot_read(ADV_END, idx, &slot)) {
+    if (!keyadv_slot_read(ADV_END, idx, &slot)) {
         return;
     }
 
@@ -41,6 +41,7 @@ void adv_end_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, 
         }
 
         p_end->idx = idx;
+        p_end->tap_hold_ms = adv_eff_hold_ms(slot.tap_hold_ms);
         p_end->release_code = slot.release_code;
         p_end->code = adv_out_kc_valid(&slot.code) ? slot.code : (rotkc_t){0};
         if (p_end->code.code != 0U) {
@@ -58,7 +59,7 @@ void adv_end_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, 
             if (adv_out_kc_valid(&p_end->release_code)) {
                 p_end->code = p_end->release_code;
                 adv_vkey_apply(&p_end->code, true);
-                p_st->deadline = now + pdMS_TO_TICKS(adv_tap_hold_ms());
+                p_st->deadline = now + pdMS_TO_TICKS(p_end->tap_hold_ms);
                 p_st->phase = ADV_END_PH_TAP_WAIT;
             }
             else {

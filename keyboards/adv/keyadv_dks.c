@@ -33,12 +33,12 @@ _Static_assert(sizeof(dks_q_item_t) == 8U, "dks_q_item_t must be 8 bytes");
 
 typedef struct {
     dks_q_item_t q[DKS_Q_LEN];
+    uint32_t last_code;
+    uint32_t last_tick;
+    uint8_t  last_valid;
     uint8_t  head;
     uint8_t  tail;
     uint8_t  count;
-    uint8_t  last_valid;
-    uint32_t last_code;
-    uint32_t last_tick;
 } adv_dks_ctx_t;
 
 static adv_dks_ctx_t dks_ctx;
@@ -332,13 +332,13 @@ static void _dks_finish(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
     p_st->deadline = 0U;
 }
 
-void adv_dks_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
+void adv_dks_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
 {
     uint8_t ki = evt->ki;
     bool pressed = (evt->act == ADV_EVT_DOWN);
     uint32_t phc = evt->phc;
     keyadv_sta_dks_t *p_dks = &p_st->u.dks;
-    uint8_t idx;
+    uint16_t idx;
     kadv_dks_t slot;
     bool any = false;
 
@@ -353,8 +353,8 @@ void adv_dks_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, 
     if (p_dks->active != 0U) {
         _dks_force_release(p_st);
     }
-    idx = (uint8_t)p_kc->adv.co;
-    if ((idx >= KBD_ADV_DKS_MAX) || !keyadv_slot_read(ADV_DKS, idx, &slot)) {
+    idx = pkc->adv.idx;
+    if (!keyadv_slot_read(ADV_DKS, idx, &slot)) {
         _dks_state_reset(p_st);
         return;
     }

@@ -1,7 +1,7 @@
 /**
- * @Brief:  SOCD 方向净化（参考 demo adv_socd.c）。
+ * @Brief:  SOCD 方向净化
  * @Note:   两个物理键分别映射为 ADV_SOCD 的 A/B 侧（adv.co = idx<<1 | side），
- *          每个槽位保存两侧输出码和判定模式。
+ *          每个槽位保存两侧输出码和判定模式；运行期按 idx 动态查找活动组。
  */
 #include "keyadv_int.h"
 
@@ -10,20 +10,52 @@
 #define ADV_SOCD_SIDE_NONE (2U)
 
 typedef struct {
+    rotkc_t  code[2];
     uint8_t  down[2];
     uint8_t  out[2];
+    uint16_t idx;
+    uint8_t  used;
     uint8_t  last;
     uint8_t  mode;
-    rotkc_t  code[2];
 } adv_socd_grp_st_t;
 
-static adv_socd_grp_st_t m_socd[KBD_ADV_SOCD_MAX];
+/* 同时处于按下状态的方向组数量不可能超过物理键数。 */
+static adv_socd_grp_st_t m_socd[KBD_KEY_MAX];
 
-static void _socd_group_reset(uint8_t idx)
+static void _socd_group_reset(adv_socd_grp_st_t *p_grp)
 {
-    memset(&m_socd[idx], 0, sizeof(m_socd[idx]));
-    m_socd[idx].last = ADV_SOCD_SIDE_NONE;
-    m_socd[idx].mode = ADV_SOCD_MODE_OFF;
+    memset(p_grp, 0, sizeof(*p_grp));
+    p_grp->last = ADV_SOCD_SIDE_NONE;
+    p_grp->mode = ADV_SOCD_MODE_OFF;
+}
+
+static adv_socd_grp_st_t *_socd_find(uint16_t idx)
+{
+    for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
+        if ((m_socd[i].used != 0U) && (m_socd[i].idx == idx)) {
+            return &m_socd[i];
+        }
+    }
+    return NULL;
+}
+
+static adv_socd_grp_st_t *_socd_get(uint16_t idx)
+{
+    adv_socd_grp_st_t *p_grp = _socd_find(idx);
+
+    if (p_grp != NULL) {
+        return p_grp;
+    }
+    for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
+        if (m_socd[i].used == 0U) {
+            p_grp = &m_socd[i];
+            _socd_group_reset(p_grp);
+            p_grp->used = 1U;
+            p_grp->idx = idx;
+            return p_grp;
+        }
+    }
+    return NULL;
 }
 
 static void _socd_recalc(adv_socd_grp_st_t *p_grp)
@@ -87,30 +119,25 @@ static void _socd_recalc(adv_socd_grp_st_t *p_grp)
     }
 }
 
-void adv_socd_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc, uint32_t now)
+void adv_socd_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *pkc, uint32_t now)
 {
-    uint8_t ki = evt->ki;
     bool pressed = (evt->act == ADV_EVT_DOWN);
-    uint32_t phc = evt->phc;
-    uint16_t raw = p_kc->adv.co;
-    uint8_t idx = (uint8_t)(raw >> 1);
+    uint16_t raw = pkc->adv.idx;
+    uint16_t idx = (uint16_t)(raw >> 1);
     uint8_t side = (uint8_t)(raw & 1U);
     adv_socd_grp_st_t *p_grp;
     kadv_socd_t slot;
 
-    (void)ki;
-    (void)phc;
     (void)now;
-
-    if (idx >= KBD_ADV_SOCD_MAX) {
-        return;
-    }
     p_st->u.socd.idx = idx;
     p_st->u.socd.side = side;
     p_st->u.socd.active = 1U;
-    p_grp = &m_socd[idx];
 
     if (pressed) {
+        p_grp = _socd_get(idx);
+        if (p_grp == NULL) {
+            return;
+        }
         if (keyadv_slot_read(ADV_SOCD, idx, &slot)) {
             p_grp->mode = slot.mode;
             p_grp->code[ADV_SOCD_SIDE_A] = slot.code[ADV_SOCD_SIDE_A];
@@ -120,6 +147,11 @@ void adv_socd_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc,
         p_grp->last = side;
     }
     else {
+        p_grp = _socd_find(idx);
+        if (p_grp == NULL) {
+            p_st->u.socd.active = 0U;
+            return;
+        }
         p_grp->down[side] = 0U;
         if (side == p_grp->last) {
             uint8_t other = (uint8_t)(1U - side);
@@ -129,6 +161,10 @@ void adv_socd_evt(keyadv_sta_t *p_st, const adv_evt_t *evt, const rotkc_t *p_kc,
     }
 
     _socd_recalc(p_grp);
+    if ((p_grp->down[0] == 0U) && (p_grp->down[1] == 0U)) {
+        _socd_group_reset(p_grp);
+        p_st->u.socd.active = 0U;
+    }
 }
 
 void adv_socd_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
@@ -140,18 +176,17 @@ void adv_socd_to(keyadv_sta_t *p_st, uint8_t ki, uint32_t now)
 
 void adv_socd_clr(keyadv_sta_t *p_st, uint8_t ki)
 {
-    uint8_t idx = p_st->u.socd.idx;
-    adv_socd_grp_st_t *p_grp;
+    uint16_t idx = p_st->u.socd.idx;
+    adv_socd_grp_st_t *p_grp = _socd_find(idx);
 
     (void)ki;
-    if (idx < KBD_ADV_SOCD_MAX) {
-        p_grp = &m_socd[idx];
+    if (p_grp != NULL) {
         for (uint8_t side = 0U; side < 2U; side++) {
             if ((p_grp->out[side] != 0U) && adv_out_kc_valid(&p_grp->code[side])) {
                 (void)adv_out_up(&p_grp->code[side]);
             }
         }
-        _socd_group_reset(idx);
+        _socd_group_reset(p_grp);
     }
     memset(&p_st->u, 0, sizeof(p_st->u));
     p_st->phase = 0U;
@@ -160,15 +195,17 @@ void adv_socd_clr(keyadv_sta_t *p_st, uint8_t ki)
 
 void adv_socd_rst(void)
 {
-    for (uint8_t i = 0U; i < KBD_ADV_SOCD_MAX; i++) {
+    for (uint8_t i = 0U; i < KBD_KEY_MAX; i++) {
         adv_socd_grp_st_t *p_grp = &m_socd[i];
 
-        /* panic 后账本已清空，这里仅清除运行状态；初始化时同样安全。 */
+        if (p_grp->used == 0U) {
+            continue;
+        }
         for (uint8_t side = 0U; side < 2U; side++) {
             if ((p_grp->out[side] != 0U) && adv_out_kc_valid(&p_grp->code[side])) {
                 (void)adv_out_up(&p_grp->code[side]);
             }
         }
-        _socd_group_reset(i);
+        _socd_group_reset(p_grp);
     }
 }

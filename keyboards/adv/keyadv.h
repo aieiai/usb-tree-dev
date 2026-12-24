@@ -16,28 +16,21 @@
 #include "keycode.h"
 
 #define MAGIC_OBA 0x4B414244U /* 'KABD' */
-#define OBA_VER   4U /* 格式版本；DKS 改为完整 rotkc_t 键码后升级，旧数据自动回默认值 */
+#define OBA_VER   6U /* 格式版本：0x1000 字节共享记录区 + 各类型自带时间参数 */
 
-/* 每类高级键独立的槽位数量上限，映射键的 adv.co 是本类型槽位下标。 */
-#define ADV_SLOT_MAX            (16U)
-#define KBD_ADV_MT_MAX          (ADV_SLOT_MAX)
-#define KBD_ADV_TGL_MAX         (ADV_SLOT_MAX)
-#define KBD_ADV_MPT_MAX         (ADV_SLOT_MAX)
-#define KBD_ADV_END_MAX         (ADV_SLOT_MAX)
-#define KBD_ADV_SOCD_MAX        (ADV_SLOT_MAX)
-#define KBD_ADV_RS_MAX          (ADV_SLOT_MAX)
-#define KBD_ADV_COMBO_MAX       (ADV_SLOT_MAX)
-#define KBD_ADV_SHORTCUT_MAX    (ADV_SLOT_MAX)
-#define KBD_ADV_REPLACE_MAX     (ADV_SLOT_MAX)
-#define KBD_ADV_MACRO_MAX       (ADV_SLOT_MAX)
-#define KBD_ADV_DKS_MAX         (ADV_SLOT_MAX)
+/* 所有高级键共享 OBA 数据区，没有按类型/槽位数的固定上限；映射键的 adv.co 是槽位下标。 */
+#define ADV_OBA_SIZE            (0x1000U)
+#define ADV_IDX_MAX             (0x7FFFU)
+#define OBA_HDR_SIZ             (32U)
+#define OBA_DATA_MAX            (ADV_OBA_SIZE - OBA_HDR_SIZ)
+#define ADV_STY_NONE            (0xFFU)
 
 #define ADV_COMBO_KEY_MAX   (4U)
 #define ADV_CHORD_MAX       (4U)
 #define KBD_ADV_MPT_LEVELS  (3U)
 #define KBD_ADV_DKS_KEY_MAX (8U)
-/* 每个宏槽位独立保存的步骤数上限（不再使用全局共享步骤池）。 */
-#define KBD_ADV_MACRO_STEP_MAX (16U)
+/* 每个宏槽位独立保存的步骤数上限（步骤存于独立宏数据区）。 */
+#define KBD_ADV_MACRO_STEP_MAX (100U)
 
 #define ADV_TAP_TERM_DFT_MS (200U)
 #define ADV_TAP_HOLD_MS     (10U)
@@ -69,19 +62,20 @@ typedef enum {
 
 /* 宏步骤：8 字节，协议与 flash 布局固定。 */
 typedef struct {
-    uint16_t delay_ms;  /* 相对下一步的等待时间 */
-    uint8_t  op;        /* ADV_STEP_TAP/DOWN/UP */
+    rotkc_t  code;
+    uint16_t delay;
+    uint8_t  op; /* adv_step_op */
     uint8_t  rsv;
-    rotkc_t  code;      /* 输出的键码；0 表示纯延时 */
 } __attribute__((aligned(4))) kadv_step_t;
 
-/* ---- 各类型独立参数区，参考 demo 的 g_oba 布局 ---- */
+/* ---- 各类型参数区，统一存放在 g_oba 的槽位池中 ---- */
 typedef struct {
     rotkc_t  tap_code;
     rotkc_t  hold_code;
     uint16_t tap_ms;
+    uint16_t tap_hold_ms;   /* TAP 输出释放前的最小保持时间，0 用默认值 */
     uint8_t  flags;
-    uint8_t  rsv;
+    uint8_t  rsv[3];
 } __attribute__((aligned(4))) kadv_mt_t;
 
 typedef struct {
@@ -97,8 +91,10 @@ typedef struct {
 } __attribute__((aligned(4))) kadv_mpt_t;
 
 typedef struct {
-    rotkc_t code;
-    rotkc_t release_code;
+    rotkc_t  code;
+    rotkc_t  release_code;
+    uint16_t tap_hold_ms;   /* 附加键输出后的保持时间，0 用默认值 */
+    uint16_t rsv;
 } __attribute__((aligned(4))) kadv_end_t;
 
 /*
@@ -127,8 +123,6 @@ typedef struct {
     uint16_t bot_depth;                  /* 触底/抬起深度（µm，距顶部） */
     rotkc_t  key_code[KBD_ADV_DKS_KEY_MAX]; /* 完整键码，code==0 为空槽 */
     kadv_dks_evt_t key_event[KBD_ADV_DKS_KEY_MAX];
-    uint8_t  flags;
-    uint8_t  rsv[3];
 } __attribute__((aligned(4))) kadv_dks_t;
 
 typedef struct {
@@ -148,7 +142,9 @@ typedef struct {
     uint8_t keys[ADV_COMBO_KEY_MAX];    /* 物理键索引 */
     uint8_t out_n;                      /* chord 输出数量 */
     uint8_t flags;
-    uint8_t rsv[2];
+    uint8_t rsv;
+    uint16_t term_ms;                   /* 判定窗口，0 用默认值 */
+    uint16_t tap_hold_ms;               /* chord 最短保持/回退 tap 保持，0 用默认值 */
     rotkc_t out[ADV_CHORD_MAX];         /* 组合键输出 */
 } __attribute__((aligned(4))) kadv_combo_t;
 
@@ -165,51 +161,68 @@ typedef struct {
     uint8_t rsv[3];
 } __attribute__((aligned(4))) kadv_replace_t;
 
+/* 宏描述符：步骤数据独立存放在宏数据区，这里只记录记录 id、步数与 flags。 */
 typedef struct {
-    uint8_t n;                          /* 本宏有效步骤数 1..16 */
-    uint8_t flags;
-    uint8_t rsv[2];
-    kadv_step_t step[KBD_ADV_MACRO_STEP_MAX];
+    uint16_t id;                        /* 宏数据区记录 id（等于槽位下标） */
+    uint16_t tap_hold_ms;               /* 步骤最小间隔/TAP 保持时间，0 用默认值 */
+    uint8_t  n;                         /* 本宏有效步骤数 1..100 */
+    uint8_t  flags;
+    uint8_t  rsv[2];
 } __attribute__((aligned(4))) kadv_macro_t;
 
-/* 高级键参数区，每个类型各自固定槽位；used_mask[ty] 的 bit(idx) 表示槽位已启用。 */
+/* 各类型参数区的负载联合：记录按类型只占实际载荷大小（最大 44 B）。 */
+typedef union {
+    kadv_combo_t    combo;
+    kadv_shortcut_t shortcut;
+    kadv_replace_t  replace;
+    kadv_macro_t    macro;
+    kadv_mt_t       mt;
+    kadv_tgl_t      tgl;
+    kadv_socd_t     socd;
+    kadv_rs_t       rs;
+    kadv_mpt_t      mpt;
+    kadv_end_t      end;
+    kadv_dks_t      dks;
+} kadv_payload_t;
+
+/* 共享记录头：紧跟 len 字节的 kadv_payload_t 载荷；记录总长 8 + len 均为 4 的倍数。 */
+typedef struct {
+    uint8_t  sty;
+    uint8_t  rsv;
+    uint16_t idx;
+    uint16_t len;
+    uint16_t rsv2;
+} __attribute__((aligned(4))) kadv_rec_t;
+
+/* 高级键参数区：32B 头部 + 变长记录区，总容量固定 0x1000 字节。 */
 typedef struct {
     uint32_t magic;
-    uint16_t version;
-    uint16_t combo_term_ms;
-    uint16_t tap_hold_ms;
-    uint16_t rsv0;
-    uint16_t used_mask[ADV_MAX];
     uint8_t  name[16];
-    uint8_t  rsv[12];
+    uint16_t version;
+    uint16_t rsv0;
+    uint16_t used;
+    uint16_t rsv1;
+    uint8_t  rsv[4];
 
-    kadv_combo_t    combo[KBD_ADV_COMBO_MAX];
-    kadv_shortcut_t shortcut[KBD_ADV_SHORTCUT_MAX];
-    kadv_replace_t  replace[KBD_ADV_REPLACE_MAX];
-    kadv_macro_t    macro[KBD_ADV_MACRO_MAX];
-    kadv_mt_t       mt[KBD_ADV_MT_MAX];
-    kadv_tgl_t      tgl[KBD_ADV_TGL_MAX];
-    kadv_socd_t     socd[KBD_ADV_SOCD_MAX];
-    kadv_rs_t       rs[KBD_ADV_RS_MAX];
-    kadv_mpt_t      mpt[KBD_ADV_MPT_MAX];
-    kadv_end_t      end[KBD_ADV_END_MAX];
-    kadv_dks_t      dks[KBD_ADV_DKS_MAX];
+    uint8_t  data[OBA_DATA_MAX];
 } __attribute__((aligned(4))) oba_t;
 
 _Static_assert(sizeof(kadv_step_t) == 8U, "kadv_step_t must be 8 bytes");
-_Static_assert(sizeof(kadv_mt_t) == 12U, "kadv_mt_t must be 12 bytes");
+_Static_assert(sizeof(kadv_mt_t) == 16U, "kadv_mt_t must be 16 bytes");
 _Static_assert(sizeof(kadv_tgl_t) == 8U, "kadv_tgl_t must be 8 bytes");
 _Static_assert(sizeof(kadv_mpt_t) == 20U, "kadv_mpt_t must be 20 bytes");
-_Static_assert(sizeof(kadv_end_t) == 8U, "kadv_end_t must be 8 bytes");
-_Static_assert(sizeof(kadv_dks_t) == 48U, "kadv_dks_t must be 48 bytes");
+_Static_assert(sizeof(kadv_end_t) == 12U, "kadv_end_t must be 12 bytes");
+_Static_assert(sizeof(kadv_dks_t) == 44U, "kadv_dks_t must be 44 bytes");
 _Static_assert(sizeof(kadv_socd_t) == 12U, "kadv_socd_t must be 12 bytes");
 _Static_assert(sizeof(kadv_rs_t) == 12U, "kadv_rs_t must be 12 bytes");
 _Static_assert(sizeof(kadv_combo_t) == 28U, "kadv_combo_t must be 28 bytes");
 _Static_assert(sizeof(kadv_shortcut_t) == 20U, "kadv_shortcut_t must be 20 bytes");
 _Static_assert(sizeof(kadv_replace_t) == 8U, "kadv_replace_t must be 8 bytes");
-_Static_assert(sizeof(kadv_macro_t) == 132U, "kadv_macro_t must be 132 bytes");
+_Static_assert(sizeof(kadv_macro_t) == 8U, "kadv_macro_t must be 8 bytes");
+_Static_assert(sizeof(kadv_rec_t) == 8U, "kadv_rec_t must be 8 bytes");
+_Static_assert(offsetof(oba_t, data) == OBA_HDR_SIZ, "oba_t header size changed");
+_Static_assert(sizeof(oba_t) == ADV_OBA_SIZE, "oba_t must occupy 0x1000 bytes");
 _Static_assert((sizeof(oba_t) & 3U) == 0U, "oba_t must be 4-byte aligned");
-_Static_assert(sizeof(oba_t) <= 12288U, "oba_t must fit OBA flash area");
 
 extern oba_t g_oba;
 
@@ -218,7 +231,24 @@ rotsta_t oba_db_register(void);
 rotsta_t keyadv_init(void);
 
 bool keyadv_table_valid(void);
+/* 头部可修复时移除无效/重复记录并压缩记录区；返回 false 表示只能回默认值。 */
+bool keyadv_table_repair(bool *p_changed);
 void keyadv_load_defaults(void);
+
+/* 共享记录区访问：配置线程在 keyadv_cfg_begin/end 内使用；热点路径用 keyadv_slot_read。 */
+kadv_payload_t *keyadv_item_find(uint8_t ty, uint16_t idx);
+kadv_payload_t *keyadv_item_ensure(uint8_t ty, uint16_t idx);
+bool keyadv_item_remove(uint8_t ty, uint16_t idx);
+void keyadv_item_remove_type(uint8_t ty);
+
+/* 宏步骤独立数据区（DB_ITEM_OBMA）：按宏槽位下标存取最多 100 步步骤。 */
+rotsta_t keyadv_macro_db_register(void);
+void keyadv_macro_store_reset(void);
+bool keyadv_macro_steps_read(uint16_t id, uint16_t start, kadv_step_t *out, uint16_t cnt);
+bool keyadv_macro_steps_patch(uint16_t id, uint16_t start, const kadv_step_t *steps, uint16_t cnt);
+bool keyadv_macro_store_remove(uint16_t id);
+/* 删除高级键共享区中已不存在的宏步骤记录；返回是否发生删除。 */
+bool keyadv_macro_store_prune(void);
 
 bool keyadv_key_owns(uint8_t ki);
 bool keyadv_post_press(uint8_t ki, const rotkc_t *pkc, uint8_t flags);
@@ -231,8 +261,17 @@ void keyadv_cfg_end(void);
 void keyadv_reload(void);
 void keyadv_reset_request(void);
 
-/* 类型槽位上限，0 表示类型无效；供协议/校验层使用。 */
-uint8_t keyadv_slot_max(uint8_t ty);
-bool keyadv_slot_used(uint8_t ty, uint8_t idx);
+bool keyadv_slot_used(uint8_t ty, uint16_t idx);
+bool keyadv_slot_read(uint8_t ty, uint16_t idx, void *out);
+/*
+ * 运行时枚举某类型的定义（按记录区顺序）：cursor 初次置 0，每次返回一个定义并推进；
+ * 返回 false 表示结束。p_idx 可为 NULL。
+ */
+bool keyadv_slot_iter(uint8_t ty, uint16_t *cursor, uint16_t *p_idx, void *out);
+/* 协议枚举：返回 idx >= start 中最小的定义；没有则返回 false。 */
+bool keyadv_slot_next_ge(uint8_t ty, uint16_t start, uint16_t *p_idx, void *out);
+void keyadv_slot_counts(uint16_t counts[ADV_MAX]);
+uint16_t keyadv_used_bytes(void);
+uint16_t keyadv_total_bytes(void);
 
 #endif /* KEY_ADVANCED_H */

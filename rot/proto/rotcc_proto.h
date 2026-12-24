@@ -117,14 +117,14 @@ enum {
     ROTCC_ADV_STEP_SET = 0x04,
     ROTCC_ADV_COMMIT = 0x05,
     ROTCC_ADV_RESET = 0x06,
-    ROTCC_ADV_CONFIG_SET = 0x07,
     ROTCC_ADV_DEF_LIST = 0x08,
     ROTCC_ADV_DEF_DEL = 0x09,
 };
 
 #define ROTCC_ADV_DEF_WIRE_LEN  (32U)
-#define ROTCC_ADV_DKS_WIRE_LEN  (48U) /* DKS 使用完整 rotkc_t[8]，条目更长 */
+#define ROTCC_ADV_DKS_WIRE_LEN  (46U) /* DKS 条目：2 B idx + 44 B 载荷 */
 #define ROTCC_ADV_INFO_LEN      (36U)
+#define ROTCC_ADV_LIST_HDR_LEN  (8U)  /* DEF_LIST 响应头：n + 7B 保留 */
 
 /* sensor_data_t.dat_ty: which union member the record carries.
  * CMP_* records hold two values: raw (before filter) then filtered. */

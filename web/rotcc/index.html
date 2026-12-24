@@ -280,12 +280,12 @@
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">高级键定义（每类独立 16 槽位）</strong>
+          <strong class="grow">高级键定义（所有类型共享 4096 字节空间）</strong>
           <span id="advInfo" class="muted">未读取</span>
         </div>
         <div class="hint">
-          每类高级键有独立的 16 个槽位，映射页按类型槽位选择（如 MT0、SOCD0-A）。
-          输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；
+          所有高级键共用同一块 4096 字节记录区，不限制各类型数量，只受总空间限制；映射页按类型和下标选择（如 MT0、SOCD0-A）。
+          时间参数随每条定义独立保存，填 0 使用该类型默认值。输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；
           B:0x01 鼠标按键；X:5 起为鼠标移动轴。修改后点“保存并提交”。
         </div>
         <div class="upgrade-body">
@@ -313,13 +313,14 @@
                 <option value="10">DKS 动态键程</option>
               </select>
             </label>
-            <label>flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；macro bit0=stop-on-release"></label>
-            <label>tap_ms <input id="advTerm" type="number" min="0" max="1000" value="0" title="MT/TGL 判定时长，0 使用默认 200ms"></label>
+            <label id="advFlagsField">flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；MT bit0=permissive hold；macro bit0=stop-on-release"></label>
           </div>
           <div id="advFields" class="upgrade-body">
             <div class="upgrade-row adv-field" data-adv="0">
               <label>物理键索引 <input id="advComboKeys" type="text" value="1,2" size="10"></label>
               <label>输出键码 <input id="advComboOut" type="text" value="0x29" size="12"></label>
+              <label>term_ms <input id="advComboTerm" type="number" min="0" max="200" value="0" title="判定窗口，0 使用默认 30ms；有效范围 5~200"></label>
+              <label>tap_hold_ms <input id="advComboTapHold" type="number" min="0" max="100" value="0" title="最短保持/回退 tap 保持，0 使用默认 10ms；有效范围 2~100"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="1">
               <label>和弦键码 <input id="advChord" type="text" value="0xE0,0x06" size="16"></label>
@@ -328,15 +329,19 @@
               <label>目标键码 <input id="advReplace" type="text" value="0x05" size="12"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="3">
-              <label>步骤数 <input id="advMacroN" type="number" min="1" max="16" value="1"></label>
+              <label>步骤数 <input id="advMacroN" type="number" min="1" max="100" value="1"></label>
+              <label>tap_hold_ms <input id="advMacroTapHold" type="number" min="0" max="100" value="0" title="步骤最小间隔/TAP 保持，0 使用默认 10ms；有效范围 2~100"></label>
               <span class="muted">步骤内容在下方向量编辑区按当前宏槽位读写</span>
             </div>
             <div class="upgrade-row adv-field" data-adv="4">
               <label>tap 键码 <input id="advMtTap" type="text" value="0x04" size="12"></label>
               <label>hold 键码 <input id="advMtHold" type="text" value="0xE1" size="12"></label>
+              <label>tap_ms <input id="advMtTapMs" type="number" min="0" max="1000" value="0" title="判定时长，0 使用默认 200ms；有效范围 10~1000"></label>
+              <label>tap_hold_ms <input id="advMtTapHold" type="number" min="0" max="100" value="0" title="TAP 输出释放前的最小保持时间，0 使用默认 10ms；有效范围 2~100"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="5">
               <label>切换键码 <input id="advTglCode" type="text" value="0x04" size="12"></label>
+              <label>tap_ms <input id="advTglTapMs" type="number" min="0" max="1000" value="0" title="判定时长，0 使用默认 200ms；有效范围 10~1000"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="6">
               <label>A 侧输出 <input id="advSocdCode1" type="text" value="0x04" size="12"></label>
@@ -371,6 +376,7 @@
             <div class="upgrade-row adv-field" data-adv="9">
               <label>按住输出 <input id="advEndCode" type="text" value="0x09" size="12"></label>
               <label>松开点按 <input id="advEndRelease" type="text" value="0x0A" size="12"></label>
+              <label>tap_hold_ms <input id="advEndTapHold" type="number" min="0" max="100" value="0" title="附加键输出后的保持时间，0 使用默认 10ms；有效范围 2~100"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="10">
               <div class="dks-editor" id="advDksEditor">
@@ -414,14 +420,14 @@
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">全局参数</strong>
+          <strong class="grow">共享存储</strong>
           <span id="advGlobalInfo" class="muted">--</span>
         </div>
         <div class="upgrade-body">
-          <div class="upgrade-row">
-            <label>combo_term_ms <input id="advComboTerm" type="number" min="5" max="200" value="30"></label>
-            <label>tap_hold_ms <input id="advTapHold" type="number" min="2" max="100" value="10"></label>
-            <button id="btnAdvConfigSave" class="secondary" disabled>保存全局</button>
+          <div class="hint">
+            所有高级键定义共用 OBA 记录区的 4096 字节（32 字节头 + 4064 字节记录区），单类型可占满全部空闲空间；
+            每条记录只占实际载荷大小。时间参数（combo term_ms/tap_hold_ms、MT tap_ms/tap_hold_ms、TGL tap_ms、
+            MACRO/END tap_hold_ms）随定义保存，不再有全局时间配置。
           </div>
         </div>
       </section>
@@ -451,7 +457,7 @@
             <button id="btnAdvResetType" class="danger" disabled>恢复该类型</button>
           </div>
           <div class="hint">
-            只恢复所选类型：清空该类型全部槽位并清掉映射到该类型的键位，其他类型保留。
+            只恢复所选类型：清空该类型全部定义并清掉映射到该类型的键位，其他类型保留。
           </div>
         </div>
       </section>
@@ -461,11 +467,16 @@
           <strong class="grow">宏步骤（当前宏槽位）</strong>
           <span id="advStepInfo" class="muted">--</span>
         </div>
-        <div class="hint">每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 0 表示纯延时。每个宏槽位独立保存最多 16 步。</div>
+        <div class="hint">每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 0 表示纯延时。每个宏槽位独立保存最多 100 步。<br>
+          点击“开始录制”后，在页面聚焦状态下直接按键，会按实际按下/抬起事件和毫秒间隔记录为 DOWN/UP 步骤；录制期间页面会拦截按键默认行为，浏览器/系统保留快捷键可能无法录制。</div>
         <textarea id="advSteps" class="adv-steps" rows="8" spellcheck="false"></textarea>
         <div class="upgrade-row">
-          <label>起始 <input id="advStepStart" type="number" min="0" max="15" value="0"></label>
-          <label>数量 <input id="advStepCount" type="number" min="1" max="16" value="1"></label>
+          <button id="btnAdvStepsRecord" class="secondary" disabled>开始录制</button>
+          <span id="advRecordState" class="muted">未录制</span>
+        </div>
+        <div class="upgrade-row">
+          <label>起始 <input id="advStepStart" type="number" min="0" max="99" value="0"></label>
+          <label>数量 <input id="advStepCount" type="number" min="1" max="100" value="1"></label>
           <button id="btnAdvStepsRead" class="secondary" disabled>读取步骤</button>
           <button id="btnAdvStepsSave" class="secondary" disabled>保存步骤</button>
         </div>
@@ -589,7 +600,7 @@
   <script src="./js/keymap/params.js"></script>
   <script src="./js/keymap/axis.js?v=2"></script>
   <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/cc/adv.js?v=15"></script>
+  <script src="./js/cc/adv.js?v=18"></script>
   <script src="./js/ui.js?v=7"></script>
   <script src="./js/interfaces.js?v=4"></script>
   <script src="./js/keymap/layers.js"></script>
