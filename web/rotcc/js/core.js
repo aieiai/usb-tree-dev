@@ -218,7 +218,7 @@ function parseHex(text) {
     .replace(/0x/gi, '')
     .replace(/[\s,;:_-]+/g, '');
   if (!normalized || normalized.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(normalized)) {
-    throw new Error('HEX 数据必须由偶数个十六进制字符组成');
+    throw new Error(t('HEX 数据必须由偶数个十六进制字符组成'));
   }
   const out = new Uint8Array(normalized.length / 2);
   for (let i = 0; i < out.length; i++) {
@@ -231,12 +231,12 @@ function encodeInput(text) {
   let data = $inputMode.value === 'hex'
     ? parseHex(text)
     : new TextEncoder().encode($chkLf.checked ? text + '\n' : text);
-  if (data.length === 0) throw new Error('发送内容不能为空');
+  if (data.length === 0) throw new Error(t('发送内容不能为空'));
   return data;
 }
 
 function endpointType(type) {
-  return type === 'interrupt' ? '中断' : type === 'bulk' ? '批量' : type;
+  return type === 'interrupt' ? t('中断') : type === 'bulk' ? t('批量') : type;
 }
 
 function endpointKey(ep) {

@@ -7,7 +7,7 @@ function renderPicker() {
   for (const cat of KC_PICKER) {
     const btn = document.createElement('button');
     btn.className = `picker-tab${cat.id === pickerCategory ? ' active' : ''}`;
-    btn.textContent = cat.name;
+    btn.textContent = tn(cat.name);
     btn.addEventListener('click', () => {
       pickerCategory = cat.id;
       renderPicker();
@@ -29,7 +29,7 @@ function renderPicker() {
     if (title) {
       const heading = document.createElement('h4');
       heading.className = 'picker-group-title';
-      heading.textContent = title;
+      heading.textContent = tn(title);
       group.appendChild(heading);
     }
 
@@ -44,7 +44,7 @@ function renderPicker() {
         const code = KC_BUILDERS[type](value);
         const btn = document.createElement('button');
         btn.className = 'pick-key';
-        btn.textContent = name;
+        btn.textContent = tn(name);
         btn.title = `0x${code.toString(16).padStart(8, '0')}`;
         btn.addEventListener('click', () => assignKeycode(code, name));
         wrap.appendChild(btn);

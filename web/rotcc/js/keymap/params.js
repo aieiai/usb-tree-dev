@@ -59,7 +59,7 @@ function syncParamSelection() {
   for (const [index, el] of paramKeyEls) {
     el.root.classList.toggle('selected', paramSelected.has(index));
   }
-  $paramSelection.textContent = `已选择 ${paramSelected.size} 个键位`;
+  $paramSelection.textContent = t('已选择 {n} 个键位', { n: paramSelected.size });
   refreshControls();
 }
 
@@ -89,7 +89,7 @@ function scheduleParamRead() {
   if (paramSelected.size === 0) return;
   if (sysBusy || isFirmwareActive()) return;
   if (!Boolean(device?.opened)) {
-    setParamState('请连接设备', 'warn');
+    setParamState(t('请连接设备'), 'warn');
     return;
   }
   if (paramReading) {
@@ -97,7 +97,7 @@ function scheduleParamRead() {
     return;
   }
   if (kcBusy) {
-    setParamState('设备忙，请稍后重新选择按键', 'warn');
+    setParamState(t('设备忙，请稍后重新选择按键'), 'warn');
     return;
   }
   readParamValues();
@@ -119,11 +119,11 @@ function toggleParamKey(index) {
 
   if (paramSelected.size === 0) {
     renderParamForm(null);
-    setParamState('未选择');
+    setParamState(t('未选择'));
     return;
   }
 
-  setParamState(`已选择 K${paramPrimaryKey}，读取中...`);
+  setParamState(tfmt`已选择 K${paramPrimaryKey}，读取中...`);
   scheduleParamRead();
 }
 
@@ -138,7 +138,7 @@ function selectAllParamKeys() {
   paramReadSeq++;
   invalidateParamValues();
   syncParamSelection();
-  setParamState(`已选择 ${paramSelected.size} 个键位，读取中...`);
+  setParamState(tfmt`已选择 ${paramSelected.size} 个键位，读取中...`);
   scheduleParamRead();
 }
 
@@ -150,7 +150,7 @@ function clearParamSelection() {
   invalidateParamValues();
   renderParamForm(null);
   syncParamSelection();
-  setParamState('未选择');
+  setParamState(t('未选择'));
 }
 
 function renderParamTabs() {
@@ -159,7 +159,7 @@ function renderParamTabs() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `picker-tab${tab.id === paramTab.id ? ' active' : ''}`;
-    btn.textContent = tab.name;
+    btn.textContent = t(tab.name);
     btn.addEventListener('click', () => {
       if (sysBusy || isFirmwareActive()) return;
       paramTab = tab;
@@ -167,7 +167,7 @@ function renderParamTabs() {
       invalidateParamValues();
       renderParamTabs();
       renderParamForm(null);
-      setParamState(paramSelected.size ? '读取中...' : '未选择',
+      setParamState(paramSelected.size ? t('读取中...') : t('未选择'),
                     paramSelected.size ? 'warn' : '');
       refreshControls();
       scheduleParamRead();
@@ -201,7 +201,7 @@ function formSelect(labels, value) {
   labels.forEach((label, index) => {
     const option = document.createElement('option');
     option.value = String(index);
-    option.textContent = label;
+    option.textContent = t(label);
     select.appendChild(option);
   });
   select.value = String(Math.min(labels.length - 1, Math.max(0, value)));
@@ -230,11 +230,11 @@ function renderParamForm(values) {
   if (paramTab.id === 'trg') {
     const mode = formSelect(KTRG_LABELS, values ? values.trg : 0);
     paramFormRefs.trg = mode;
-    grid.appendChild(formField('模式', mode));
+    grid.appendChild(formField(t('模式'), mode));
   } else if ((paramTab.id === 'dz') || (paramTab.id === 'nom')) {
     const labels = paramTab.id === 'dz'
-      ? ['顶部死区', '底部死区']
-      : ['按下距离', '抬起距离'];
+      ? [t('顶部死区'), t('底部死区')]
+      : [t('按下距离'), t('抬起距离')];
     const a = formNumberInput(values ? values.a : 0);
     const b = formNumberInput(values ? values.b : 0);
     paramFormRefs.a = a;
@@ -245,8 +245,8 @@ function renderParamForm(values) {
     const a = formNumberInput(values ? values.a : 0);
     const b = formNumberInput(values ? values.b : 0);
     paramFormRefs = { a, b };
-    grid.appendChild(formField('按下灵敏度', a));
-    grid.appendChild(formField('抬起灵敏度', b));
+    grid.appendChild(formField(t('按下灵敏度'), a));
+    grid.appendChild(formField(t('抬起灵敏度'), b));
   }
 
   $paramForm.appendChild(grid);
@@ -325,20 +325,20 @@ async function readParamValues() {
   const tab = paramTab;
   const primary = paramPrimary();
   if (primary === null) {
-    setParamState('请先在键盘上选择按键。', 'warn');
+    setParamState(t('请先在键盘上选择按键。'), 'warn');
     return;
   }
   if (!Boolean(device?.opened)) {
-    setParamState('请先连接设备。', 'warn');
+    setParamState(t('请先连接设备。'), 'warn');
     return;
   }
   if (sysBusy || isFirmwareActive()) {
-    setParamState('设备忙，请稍后再试。', 'warn');
+    setParamState(t('设备忙，请稍后再试。'), 'warn');
     return;
   }
   const target = findCcTarget();
   if (!target) {
-    setParamState('没有找到 CC IN/OUT 端点。', 'err');
+    setParamState(t('没有找到 CC IN/OUT 端点。'), 'err');
     return;
   }
 
@@ -348,13 +348,13 @@ async function readParamValues() {
   kcBusy = true;
   refreshControls();
   try {
-    setParamState(`读取${tab.name} K${primary}...`);
+    setParamState(tfmt`读取${tab.name} K${primary}...`);
     let values = null;
 
     await ccCall(target, async client => {
       const payload = await client.readPayload(CC.CMD_KC, tab.get, tab.size, {
         payload: Uint8Array.of(primary, primary, 0, 0),
-        label: `读取${tab.name} K${primary}`,
+        label: tfmt`读取${tab.name} K${primary}`,
         timeoutMs: 3000
       });
       values = parseParamEntry(tab, payload, 0);
@@ -366,12 +366,12 @@ async function readParamValues() {
 
     renderParamForm(values);
     paramLoaded = true;
-    setParamState(`${tab.name} K${primary} 已读取 · 修改后自动写入 ${paramSelected.size} 个键位`);
-    appendLine(`[PARAM] ${tab.name} K${primary} 已读取`);
+    setParamState(tfmt`${tab.name} K${primary} 已读取 · 修改后自动写入 ${paramSelected.size} 个键位`);
+    appendLine(tfmt`[PARAM] ${tab.name} K${primary} 已读取`);
   } catch (error) {
     if (seq === paramReadSeq) {
-      setParamState(`读取失败：${error.message || error}`, 'err');
-      appendLine(`[PARAM] ${tab.name} 读取失败：${error.message || error}`, 'err');
+      setParamState(tfmt`读取失败：${error.message || error}`, 'err');
+      appendLine(tfmt`[PARAM] ${tab.name} 读取失败：${error.message || error}`, 'err');
     }
   } finally {
     paramReading = false;
@@ -395,7 +395,7 @@ async function writeParamValues() {
     return;
   }
   if (!Boolean(device?.opened)) {
-    setParamState('请先连接设备。', 'warn');
+    setParamState(t('请先连接设备。'), 'warn');
     return;
   }
   if (sysBusy || isFirmwareActive()) {
@@ -407,7 +407,7 @@ async function writeParamValues() {
   }
   const target = findCcTarget();
   if (!target) {
-    setParamState('没有找到 CC IN/OUT 端点。', 'err');
+    setParamState(t('没有找到 CC IN/OUT 端点。'), 'err');
     return;
   }
 
@@ -427,17 +427,17 @@ async function writeParamValues() {
         writeParamEntry(tab, payload, 2, values);
         await client.statusRequest(CC.CMD_KC, tab.set, {
           payload,
-          label: `写入${tab.name} K${run.start}-${run.end}`,
+          label: tfmt`写入${tab.name} K${run.start}-${run.end}`,
           timeoutMs: 3000
         });
       }
     });
 
-    setParamState(`${tab.name} 已写入 ${indices.length} 个键位`);
-    appendLine(`[PARAM] ${tab.name} 已写入 ${indices.length} 个键位`);
+    setParamState(tfmt`${tab.name} 已写入 ${indices.length} 个键位`);
+    appendLine(tfmt`[PARAM] ${tab.name} 已写入 ${indices.length} 个键位`);
   } catch (error) {
-    setParamState(`写入失败：${error.message || error}`, 'err');
-    appendLine(`[PARAM] ${tab.name} 写入失败：${error.message || error}`, 'err');
+    setParamState(tfmt`写入失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[PARAM] ${tab.name} 写入失败：${error.message || error}`, 'err');
   } finally {
     paramWriting = false;
     kcBusy = false;

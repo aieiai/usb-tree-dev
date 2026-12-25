@@ -6,7 +6,7 @@
 const GP_MODE_NAMES = ['关闭', '经典手柄（HID）', 'Xbox 手柄'];
 
 function gpModeName(mode) {
-  return GP_MODE_NAMES[mode] || `未知(${mode})`;
+  return GP_MODE_NAMES[mode] ? t(GP_MODE_NAMES[mode]) : t('未知({mode})', { mode });
 }
 
 let gamepadKeyEls = new Map();
@@ -40,29 +40,29 @@ async function queryGpMode({ silent = false } = {}) {
   try {
     const payload = await sysCall(client =>
       client.readPayload(CC.CMD_GP, CC.GP_MODE_GET, CC.GP_MODE_LEN, {
-        label: '手柄模式',
+        label: t('手柄模式'),
         timeoutMs: 3000
       })
     );
     if (payload.length !== CC.GP_MODE_LEN) {
       if (payload.length === 4) {
-        throw new Error(`手柄模式失败：${ccStatusText(readLe32(payload, 0))}`);
+        throw new Error(tfmt`手柄模式失败：${ccStatusText(readLe32(payload, 0))}`);
       }
-      throw new Error('手柄模式响应长度异常');
+      throw new Error(t('手柄模式响应长度异常'));
     }
     const mode = payload[0];
     gpModeCurrent = mode;
     $chkGpEnable.checked = mode !== 0;
     if (mode !== 0) $selGpMode.value = String(mode);
     $gpState.textContent = gpModeName(mode);
-    $gpModeState.textContent = `当前配置：${gpModeName(mode)}。`;
+    $gpModeState.textContent = tfmt`当前配置：${gpModeName(mode)}。`;
     if (!silent) {
-      appendLine(`[GP] 手柄模式：${gpModeName(mode)}`);
+      appendLine(tfmt`[GP] 手柄模式：${gpModeName(mode)}`);
     }
     return mode;
   } catch (error) {
-    $gpModeState.textContent = `读取手柄模式失败：${error.message || error}`;
-    if (!silent) appendLine(`[GP] 读取手柄模式失败：${error.message || error}`, 'err');
+    $gpModeState.textContent = tfmt`读取手柄模式失败：${error.message || error}`;
+    if (!silent) appendLine(tfmt`[GP] 读取手柄模式失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -72,7 +72,7 @@ async function queryGpMode({ silent = false } = {}) {
 /* 手柄类型变化：未启用手柄模式时只保留预设，不下发任何数据 */
 function onGpTypeChange() {
   if (!$chkGpEnable.checked) {
-    $gpModeState.textContent = '未启用手柄模式，手柄类型仅作为预设，不会下发。';
+    $gpModeState.textContent = t('未启用手柄模式，手柄类型仅作为预设，不会下发。');
     return;
   }
   writeGpMode();
@@ -91,21 +91,21 @@ async function writeGpMode() {
     await sysCall(client =>
       client.statusRequest(CC.CMD_GP, CC.GP_MODE_SET, {
         payload,
-        label: '设置手柄模式',
+        label: t('设置手柄模式'),
         timeoutMs: 5000
       })
     );
     gpModeCurrent = mode;
     $gpState.textContent = gpModeName(mode);
-    $gpModeState.textContent = `已保存：${gpModeName(mode)}，设备正在重启以应用新配置。`;
-    appendLine(`[GP] 手柄模式设置为${gpModeName(mode)}，设备重启中`);
+    $gpModeState.textContent = tfmt`已保存：${gpModeName(mode)}，设备正在重启以应用新配置。`;
+    appendLine(tfmt`[GP] 手柄模式设置为${gpModeName(mode)}，设备重启中`);
   } catch (error) {
     if (gpModeCurrent !== null) {
       $chkGpEnable.checked = gpModeCurrent !== 0;
       if (gpModeCurrent !== 0) $selGpMode.value = String(gpModeCurrent);
     }
-    $gpModeState.textContent = `设置手柄模式失败：${error.message || error}`;
-    appendLine(`[GP] 设置手柄模式失败：${error.message || error}`, 'err');
+    $gpModeState.textContent = tfmt`设置手柄模式失败：${error.message || error}`;
+    appendLine(tfmt`[GP] 设置手柄模式失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
   }

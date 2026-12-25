@@ -9,12 +9,28 @@ function makeButton(text, className = '') {
   return button;
 }
 
+function refreshConnectionStatus() {
+  if (device?.opened) {
+    $status.innerHTML = tfmt`${t('已连接')} <b>${device.productName || t('键盘')}</b>`;
+    return;
+  }
+  if (document.body.classList.contains('is-connected')) return;
+  const text = $status.textContent || '';
+  if (text === '连接失败。' || text === 'Connection failed.') {
+    $status.textContent = t('连接失败。');
+  } else if (text === '已断开。' || text === 'Disconnected.') {
+    $status.textContent = t('已断开。');
+  } else {
+    $status.textContent = t('未连接。选择 USB 设备。');
+  }
+}
+
 function renderInterfaces() {
   $interfaces.textContent = '';
   if (!links.length) {
     const empty = document.createElement('div');
     empty.className = 'interface';
-    empty.innerHTML = '<div class="interface-head"><strong>尚无接口数据</strong></div>';
+    empty.innerHTML = tfmt`<div class="interface-head"><strong>${t('尚无接口数据')}</strong></div>`;
     $interfaces.appendChild(empty);
     return;
   }
@@ -33,7 +49,7 @@ function renderInterfaces() {
     const head = document.createElement('div');
     head.className = 'interface-head';
     const title = document.createElement('strong');
-    title.textContent = `Interface ${link.number} · ${hint.name || '未命名接口'}`;
+    title.textContent = tfmt`Interface ${link.number} · ${t(hint.name || '未命名接口')}`;
     head.appendChild(title);
 
     const cls = document.createElement('span');
@@ -42,7 +58,7 @@ function renderInterfaces() {
     cls.style.color = '#8b98a5';
     head.appendChild(cls);
 
-    const claimButton = makeButton(link.claimed ? '释放接口' : '占用接口',
+    const claimButton = makeButton(link.claimed ? t('释放接口') : t('占用接口'),
                                    link.claimed ? 'secondary' : '');
     claimButton.disabled = !device || !device.opened || isFirmwareActive();
     claimButton.addEventListener('click', async () => {
@@ -55,7 +71,7 @@ function renderInterfaces() {
 
     const claimState = document.createElement('span');
     claimState.className = `claim ${link.claimed ? 'ok' : ''}`;
-    claimState.textContent = link.claimed ? '已占用' : '未占用';
+    claimState.textContent = link.claimed ? t('已占用') : t('未占用');
     head.appendChild(claimState);
     card.appendChild(head);
 
@@ -65,7 +81,7 @@ function renderInterfaces() {
     if (hint.note) {
       const hintNode = document.createElement('div');
       hintNode.className = 'hint';
-      hintNode.textContent = hint.note;
+      hintNode.textContent = t(hint.note);
       card.appendChild(hintNode);
     }
 
@@ -74,7 +90,7 @@ function renderInterfaces() {
     if (!link.alt.endpoints.length) {
       const none = document.createElement('div');
       none.className = 'hint';
-      none.textContent = '该接口没有端点';
+      none.textContent = t('该接口没有端点');
       endpoints.appendChild(none);
     }
 
@@ -93,8 +109,8 @@ function renderInterfaces() {
       if (ep.direction === 'in') {
         const state = document.createElement('span');
         state.className = 'read-state';
-        state.textContent = link.reads.has(endpointKey(ep)) ? '监听中' : '未监听';
-        const start = makeButton('开始监听', 'secondary');
+        state.textContent = link.reads.has(endpointKey(ep)) ? t('监听中') : t('未监听');
+        const start = makeButton(t('开始监听'), 'secondary');
         start.disabled = !link.claimed || link.reads.has(endpointKey(ep));
         start.addEventListener('click', () => {
           startRead(link, ep);
@@ -106,7 +122,7 @@ function renderInterfaces() {
       } else {
         const note = document.createElement('span');
         note.className = 'read-state';
-        note.textContent = link.number === 3 ? '日志只读' : '可发送';
+        note.textContent = link.number === 3 ? t('日志只读') : t('可发送');
         line.appendChild(note);
         link.ui.set(endpointKey(ep), { note });
       }
@@ -117,9 +133,9 @@ function renderInterfaces() {
         sendRow.className = 'send-row';
         const input = document.createElement('input');
         input.placeholder = $inputMode.value === 'hex'
-          ? '例如：01 02 0a ff'
-          : '输入文本，按回车或点击发送';
-        const send = makeButton('发送');
+          ? t('例如：01 02 0a ff')
+          : t('输入文本，按回车或点击发送');
+        const send = makeButton(t('发送'));
         send.disabled = !link.claimed || isFirmwareActive();
         input.disabled = isFirmwareActive();
         send.addEventListener('click', () => sendPacket(link, ep, input));
@@ -160,7 +176,7 @@ function destroyLinks() {
 
 async function connect() {
   if (!navigator.usb) {
-    appendLine('[错误] 当前浏览器不支持 WebUSB，请使用 localhost 或 HTTPS 下的 Chrome/Edge。', 'err');
+    appendLine(t('[错误] 当前浏览器不支持 WebUSB，请使用 localhost 或 HTTPS 下的 Chrome/Edge。'), 'err');
     return;
   }
 
@@ -191,17 +207,17 @@ async function connect() {
     updateCcPacketInfo();
     renderInterfaces();
 
-    $status.innerHTML = `已连接：<b>${device.productName}</b> · ` +
-      `configuration ${device.configuration.configurationValue} · ` +
-      `${links.length} interfaces`;
+    $status.innerHTML = tfmt`${t('已连接')} <b>${device.productName || t('键盘')}</b>`;
+    document.body.classList.add('is-connected');
     btnConnect.disabled = true;
     btnDisconnect.disabled = false;
+    requestAnimationFrame(syncKeycapSize);
 
-    appendLine(`设备已打开：${device.manufacturer || ''} ${device.productName || ''}`);
+    appendLine(tfmt`设备已打开：${device.manufacturer || ''} ${device.productName || ''}`);
     for (const link of links) {
       const endpoints = link.alt.endpoints
         .map(ep => `${endpoinTag(ep)} ${ep.packetSize}B`)
-        .join(', ') || '无端点';
+        .join(', ') || t('无端点');
       appendLine(`Interface ${link.number}: class=0x${link.interfaceClass.toString(16).padStart(2, '0')}, ${endpoints}`);
     }
 
@@ -248,13 +264,15 @@ async function connect() {
     })();
     refreshControls();
   } catch (error) {
-    appendLine(`[连接失败] ${error.message || error}`, 'err');
+    appendLine(tfmt`[连接失败] ${error.message || error}`, 'err');
     if (device && device.opened) await device.close().catch(() => {});
     device = null;
     ccCalibSta = null;
     destroyLinks();
-    $status.textContent = '连接失败。';
-    btnConnect.disabled = false;
+    $status.textContent = t('连接失败。');
+  document.body.classList.remove('is-connected');
+  document.body.classList.remove('host-settings');
+  btnConnect.disabled = false;
     btnDisconnect.disabled = true;
     refreshControls();
   }
@@ -265,7 +283,7 @@ async function claimLink(link) {
   try {
     await device.claimInterface(link.number);
     link.claimed = true;
-    appendLine(`Interface ${link.number} claim 成功`, '');
+    appendLine(tfmt`Interface ${link.number} claim 成功`, '');
     for (const ep of link.alt.endpoints) {
       if (ep.direction === 'in') startRead(link, ep);
     }
@@ -273,7 +291,7 @@ async function claimLink(link) {
     refreshControls();
     return true;
   } catch (error) {
-    appendLine(`Interface ${link.number} claim 失败：${error.message || error}`, 'err');
+    appendLine(tfmt`Interface ${link.number} claim 失败：${error.message || error}`, 'err');
     return false;
   }
 }
@@ -284,9 +302,9 @@ async function releaseLink(link) {
   link.reads.clear();
   try {
     await device.releaseInterface(link.number);
-    appendLine(`Interface ${link.number} 已释放`);
+    appendLine(tfmt`Interface ${link.number} 已释放`);
   } catch (error) {
-    appendLine(`Interface ${link.number} 释放失败：${error.message || error}`, 'err');
+    appendLine(tfmt`Interface ${link.number} 释放失败：${error.message || error}`, 'err');
   }
   link.claimed = false;
   renderInterfaces();
@@ -310,13 +328,13 @@ async function startRead(link, ep) {
       rxBytes += result.data.byteLength;
       $traffic.textContent = `RX ${rxBytes} B · TX ${txBytes} B`;
       const ui = link.ui.get(key);
-      if (ui) ui.state.textContent = `监听中 · ${state.count} 包 / ${state.bytes} B`;
+      if (ui) ui.state.textContent = tfmt`监听中 · ${state.count} 包 / ${state.bytes} B`;
       const rxHandler = link.rxHandlers.get(key);
       if (rxHandler) {
         try {
           await rxHandler(result.data);
         } catch (handlerError) {
-          appendLine(`[CC RX 处理失败] ${handlerError.message || handlerError}`,
+          appendLine(tfmt`[CC RX 处理失败] ${handlerError.message || handlerError}`,
                      'err');
         }
       } else {
@@ -325,7 +343,7 @@ async function startRead(link, ep) {
       }
     } catch (error) {
       if (state.active) {
-        appendLine(`[RX 错误 IF${link.number} ${endpoinTag(ep)}] ` +
+        appendLine(tfmt`[RX 错误 IF${link.number} ${endpoinTag(ep)}] ` +
                    `${error.message || error}`, 'err');
       }
       break;
@@ -339,18 +357,18 @@ async function startRead(link, ep) {
 async function sendPacket(link, ep, input) {
   if (!device || !device.opened) return;
   if (isFirmwareActive()) {
-    appendLine('[发送失败] 固件升级期间不能发送手动数据', 'warn');
+    appendLine(t('[发送失败] 固件升级期间不能发送手动数据'), 'warn');
     return;
   }
   if (!link.claimed) {
-    appendLine(`[发送失败] Interface ${link.number} 未占用`, 'err');
+    appendLine(tfmt`[发送失败] Interface ${link.number} 未占用`, 'err');
     return;
   }
 
   try {
     const data = encodeInput(input.value);
     if (data.length > ep.packetSize) {
-      throw new Error(`单包最多 ${ep.packetSize} 字节，当前 ${data.length} 字节`);
+      throw new Error(tfmt`单包最多 ${ep.packetSize} 字节，当前 ${data.length} 字节`);
     }
     const result = await device.transferOut(ep.endpointNumber, data);
     if (result.status !== 'ok') {
@@ -358,7 +376,7 @@ async function sendPacket(link, ep, input) {
     }
     if (result.bytesWritten !== data.length) {
       throw new Error(
-        `transferOut 只提交了 ${result.bytesWritten}/${data.length} 字节`
+        tfmt`transferOut 只提交了 ${result.bytesWritten}/${data.length} 字节`
       );
     }
     txBytes += data.length;
@@ -367,7 +385,7 @@ async function sendPacket(link, ep, input) {
                formatData(data));
     input.value = '';
   } catch (error) {
-    appendLine(`[发送失败 IF${link.number} ${endpoinTag(ep)}] ` +
+    appendLine(tfmt`[发送失败 IF${link.number} ${endpoinTag(ep)}] ` +
                `${error.message || error}`, 'err');
   }
 }
@@ -391,13 +409,15 @@ async function disconnect() {
   device = null;
   ccPopupSupported = null;
   $chkPopup.checked = false;
-  $sysPopup.textContent = '驱动弹窗 --';
+  $sysPopup.textContent = t('驱动弹窗 --');
   $chkGpEnable.checked = false;
   $selGpMode.value = '1';
   $gpState.textContent = '--';
-  $gpModeState.textContent = '连接后可读取手柄配置。';
+  $gpModeState.textContent = t('连接后可读取手柄配置。');
   destroyLinks();
-  $status.textContent = '已断开。';
+  $status.textContent = t('已断开。');
+  document.body.classList.remove('is-connected');
+  document.body.classList.remove('host-settings');
   btnConnect.disabled = false;
   btnDisconnect.disabled = true;
   refreshControls();

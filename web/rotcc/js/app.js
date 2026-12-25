@@ -1,5 +1,7 @@
 'use strict';
 
+applyDomI18n();
+bindLangSwitchers();
 renderLayers();
 clearKeyboards();
 renderQuickSelect();
@@ -75,13 +77,13 @@ $firmwareFile.addEventListener('change', () => {
   resetFirmwareDuration();
   const file = $firmwareFile.files[0];
   if (!file) {
-    setFirmwareState('请选择升级文件。');
+    setFirmwareState(t('请选择升级文件。'));
     updateFirmwareProgress(0, 0);
     refreshFirmwareControls();
     return;
   }
   updateFirmwareProgress(0, file.size);
-  setFirmwareState(`已选择 ${file.name}，等待开始升级。`);
+  setFirmwareState(t('已选择 {name}，等待开始升级。', { name: file.name }));
   refreshFirmwareControls();
 });
 $btnFirmwareStart.addEventListener('click', startFirmwareUpgrade);
@@ -90,7 +92,7 @@ $btnCcQuery.addEventListener('click', () => {
   queryCcDeviceInfo().catch(() => {});
 });
 $btnHandshake.addEventListener('click', () => {
-  setSysState('正在握手...');
+  setSysState(t('正在握手...'));
   queryHandshake().catch(() => {});
 });
 $btnKeyCount.addEventListener('click', () => {
@@ -124,13 +126,13 @@ $btnSysReset.addEventListener('click', () => {
     if (chk.checked) options |= bit;
   }
   if (options === 0) {
-    setSysState('请至少选择一个模块。', 'warn');
+    setSysState(t('请至少选择一个模块。'), 'warn');
     return;
   }
-  resetDevice(options, '恢复所选模块');
+  resetDevice(options, t('恢复所选模块'));
 });
 $btnSysResetAll.addEventListener('click', () => {
-  resetDevice(SYS_RESET_ALL, '恢复出厂');
+  resetDevice(SYS_RESET_ALL, t('恢复出厂'));
 });
 $btnCalibStart.addEventListener('click', () => {
   writeCalibStatus(CC.CALIB_STA_START).catch(() => {});
@@ -180,6 +182,17 @@ $axisValue.addEventListener('change', () => {
 });
 btnConnect.addEventListener('click', connect);
 btnDisconnect.addEventListener('click', disconnect);
+const btnConnectWelcome = document.getElementById('btnConnectWelcome');
+if (btnConnectWelcome) {
+  btnConnectWelcome.addEventListener('click', connect);
+}
+const btnWelcomeSettings = document.getElementById('btnWelcomeSettings');
+if (btnWelcomeSettings) {
+  btnWelcomeSettings.addEventListener('click', () => {
+    document.body.classList.add('host-settings');
+    selectView('system');
+  });
+}
 document.getElementById('btnClear').addEventListener('click', () => {
   $log.textContent = '';
   rxBytes = 0;
@@ -192,8 +205,8 @@ $chkLf.addEventListener('change', () => {
       if (ep.direction !== 'out') continue;
       const input = link.ui.get(endpointKey(ep))?.input;
       if (input) input.placeholder = $inputMode.value === 'hex'
-        ? '例如：01 02 0a ff'
-        : '输入文本，按回车或点击发送';
+        ? t('例如：01 02 0a ff')
+        : t('输入文本，按回车或点击发送');
     }
   }
 });
@@ -203,8 +216,8 @@ $inputMode.addEventListener('change', () => {
       if (ep.direction !== 'out') continue;
       const input = link.ui.get(endpointKey(ep))?.input;
       if (input) input.placeholder = $inputMode.value === 'hex'
-        ? '例如：01 02 0a ff'
-        : '输入文本，按回车或点击发送';
+        ? t('例如：01 02 0a ff')
+        : t('输入文本，按回车或点击发送');
     }
   }
 });
@@ -218,7 +231,7 @@ $chkAll.addEventListener('change', async () => {
 
 navigator.usb?.addEventListener('disconnect', event => {
   if (device && event.device === device) {
-    appendLine('[设备已拔出]', 'err');
+    appendLine(t('[设备已拔出]'), 'err');
     disconnect();
   }
 });

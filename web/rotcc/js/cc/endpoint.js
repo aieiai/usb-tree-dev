@@ -4,7 +4,7 @@
 
 function ccEndpointLimit(ep) {
   if (!ep || !['interrupt', 'bulk'].includes(ep.type)) {
-    throw new Error(`CC 端点类型不受支持：${ep?.type || '未知'}`);
+    throw new Error(tfmt`CC 端点类型不受支持：${ep?.type || t('未知')}`);
   }
   if (device?.speed === 'full' || device?.speed === 'low') {
     return 64;
@@ -19,35 +19,35 @@ function ccEndpointLimit(ep) {
 
 function validateCcEndpointPair(link, epOut, epIn) {
   if (!epOut || !epIn) {
-    throw new Error('CC 调试需要同时具备 IN 和 OUT 端点');
+    throw new Error(t('CC 调试需要同时具备 IN 和 OUT 端点'));
   }
 
   for (const ep of [epIn, epOut]) {
     if (!Number.isInteger(ep.packetSize) || ep.packetSize <= 0) {
-      throw new Error(`${endpoinTag(ep)} 的 packetSize 无效`);
+      throw new Error(tfmt`${endpoinTag(ep)} 的 packetSize 无效`);
     }
     if (ep.packetSize < CC.MIN_FRAME_SIZE) {
       throw new Error(
-        `${endpoinTag(ep)} 只有 ${ep.packetSize} 字节，` +
-        `无法容纳 ${CC.MIN_FRAME_SIZE} 字节 Rot-Gen 帧`
+        tfmt`${endpoinTag(ep)} 只有 ${ep.packetSize} 字节，` +
+        tfmt`无法容纳 ${CC.MIN_FRAME_SIZE} 字节 Rot-Gen 帧`
       );
     }
     if ((ep.packetSize & (ep.packetSize - 1)) !== 0) {
       throw new Error(
-        `${endpoinTag(ep)} 的 packetSize=${ep.packetSize} 不是 2 的幂`
+        tfmt`${endpoinTag(ep)} 的 packetSize=${ep.packetSize} 不是 2 的幂`
       );
     }
     if (ep.packetSize > CC.MAX_FRAME_SIZE) {
       throw new Error(
-        `${endpoinTag(ep)} 的 packetSize=${ep.packetSize} 超过协议上限 ` +
+        tfmt`${endpoinTag(ep)} 的 packetSize=${ep.packetSize} 超过协议上限 ` +
         `${CC.MAX_FRAME_SIZE}`
       );
     }
     const limit = ccEndpointLimit(ep);
     if (ep.packetSize > limit) {
       throw new Error(
-        `${endpoinTag(ep)} 的 packetSize=${ep.packetSize} 超过当前 ` +
-        `${device?.speed || '未知'} USB 速度上限 ${limit}`
+        tfmt`${endpoinTag(ep)} 的 packetSize=${ep.packetSize} 超过当前 ` +
+        tfmt`${device?.speed || t('未知')} USB 速度上限 ${limit}`
       );
     }
   }
@@ -81,13 +81,13 @@ function findCcTarget() {
 
 function updateCcPacketInfo() {
   if (!links.length) {
-    $ccPacketInfo.textContent = '等待读取设备端点';
+    $ccPacketInfo.textContent = t('等待读取设备端点');
     return;
   }
   try {
     const target = findCcTarget();
     if (!target) {
-      $ccPacketInfo.textContent = '未找到 CC IN/OUT 端点';
+      $ccPacketInfo.textContent = t('未找到 CC IN/OUT 端点');
       return;
     }
     const speed = device?.speed === 'high'
@@ -100,7 +100,7 @@ function updateCcPacketInfo() {
       `Rot-Gen v${RG.VERSION} · UI v${CC_UI_VERSION} · ${speed} · ${pair}` +
       ` · DATA ${target.maxDataSize} B`;
   } catch (error) {
-    $ccPacketInfo.textContent = `CC 端点不受支持：${error.message || error}`;
+    $ccPacketInfo.textContent = tfmt`CC 端点不受支持：${error.message || error}`;
   }
 }
 

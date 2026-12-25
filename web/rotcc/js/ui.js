@@ -2,12 +2,14 @@
 
 function refreshControls() {
   const active = isFirmwareActive() || kcBusy || sysBusy || ccQueryPromise !== null;
+  const welcomeBtn = document.getElementById('btnConnectWelcome');
+  if (welcomeBtn) welcomeBtn.disabled = btnConnect.disabled;
 
   for (const link of links) {
     if (link.claimButton) {
-      link.claimButton.textContent = link.claimed ? '释放接口' : '占用接口';
+      link.claimButton.textContent = link.claimed ? t('释放接口') : t('占用接口');
       link.claimButton.disabled = !device || !device.opened || isFirmwareActive();
-      link.claimState.textContent = link.claimed ? '已占用' : '未占用';
+      link.claimState.textContent = link.claimed ? t('已占用') : t('未占用');
       link.claimState.className = `claim ${link.claimed ? 'ok' : ''}`;
     }
     for (const ep of link.alt.endpoints) {
@@ -15,8 +17,8 @@ function refreshControls() {
       if (!ui) continue;
       if (ep.direction === 'in') {
         ui.start.disabled = !link.claimed || link.reads.has(endpointKey(ep));
-        ui.start.textContent = link.reads.has(endpointKey(ep)) ? '监听中' : '开始监听';
-        ui.state.textContent = link.reads.has(endpointKey(ep)) ? '监听中' : '未监听';
+        ui.start.textContent = link.reads.has(endpointKey(ep)) ? t('监听中') : t('开始监听');
+        ui.state.textContent = link.reads.has(endpointKey(ep)) ? t('监听中') : t('未监听');
       } else if (ui.send) {
         ui.send.disabled = !link.claimed || isFirmwareActive();
         ui.input.disabled = isFirmwareActive();

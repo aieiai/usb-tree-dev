@@ -26,7 +26,7 @@ async function queryKeymapInfo() {
     await ccCall(target, async client => {
       const countPayload = await client.readPayload(
         CC.CMD_KC, CC.KC_LAYER_COUNT, 4,
-        { label: '映射层数', timeoutMs: 3000 }
+        { label: t('映射层数'), timeoutMs: 3000 }
       );
       const count = readLe32(countPayload, 0);
       if (count > 0 && count <= 32) {
@@ -35,7 +35,7 @@ async function queryKeymapInfo() {
 
       const activePayload = await client.readPayload(
         CC.CMD_KC, CC.KC_ACTIVE_LAYER, 4,
-        { label: '活动映射层', timeoutMs: 3000 }
+        { label: t('活动映射层'), timeoutMs: 3000 }
       );
       const active = readLe32(activePayload, 0);
       if (active < kcLayerCount) {
@@ -43,9 +43,9 @@ async function queryKeymapInfo() {
       }
     });
     ok = true;
-    appendLine(`[KC] 映射层数 ${kcLayerCount}，当前活动层 Fn${kcLayerIndex}`);
+    appendLine(tfmt`[KC] 映射层数 ${kcLayerCount}，当前活动层 Fn${kcLayerIndex}`);
   } catch (error) {
-    appendLine(`[KC] 读取层信息失败：${error.message || error}`, 'warn');
+    appendLine(tfmt`[KC] 读取层信息失败：${error.message || error}`, 'warn');
   } finally {
     if (kcLayerIndex >= kcLayerCount) kcLayerIndex = 0;
     kcBusy = false;
@@ -65,7 +65,7 @@ async function selectLayer(layer) {
 
   const target = findCcTarget();
   if (!target) {
-    appendLine('[KC] 没有找到 CC IN/OUT 端点', 'err');
+    appendLine(t('[KC] 没有找到 CC IN/OUT 端点'), 'err');
     return;
   }
 
@@ -78,7 +78,7 @@ async function selectLayer(layer) {
     await ccCall(target, client =>
       client.statusRequest(CC.CMD_KC, CC.KC_SET_ACTIVE_LAYER, {
         payload,
-        label: `切换活动层 Fn${layer}`,
+        label: tfmt`切换活动层 Fn${layer}`,
         timeoutMs: 3000
       })
     );
@@ -89,10 +89,10 @@ async function selectLayer(layer) {
     }
     if (typeof advRenderLayers === 'function') advRenderLayers();
     kcSelected.clear();
-    appendLine(`[KC] 活动层已切换为 Fn${layer}`);
+    appendLine(tfmt`[KC] 活动层已切换为 Fn${layer}`);
     switched = true;
   } catch (error) {
-    appendLine(`[KC] 切换活动层失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[KC] 切换活动层失败：${error.message || error}`, 'err');
   } finally {
     kcBusy = false;
     syncKeycaps();

@@ -10,7 +10,7 @@ function renderCalibKeyboard() {
   for (const el of calibKeyEls.values()) {
     el.value.textContent = el.root.dataset.label;
     el.value.classList.add('set');
-    el.root.title = `${el.root.dataset.label} · 索引 ${el.root.dataset.index}`;
+    el.root.title = tfmt`${el.root.dataset.label} · 索引 ${el.root.dataset.index}`;
   }
   syncCalibSelection();
   syncKeycapSize();
@@ -25,13 +25,13 @@ const CALIB_ACTION_LABELS = {
 function calibStatusLabel(sta) {
   switch (sta) {
     case CC.CALIB_STA_START:
-      return '校准中';
+      return t('校准中');
     case CC.CALIB_STA_DONE:
-      return '校准完成';
+      return t('校准完成');
     case CC.CALIB_STA_STOP:
-      return '已停止';
+      return t('已停止');
     default:
-      return `未知状态 0x${Number(sta).toString(16)}`;
+      return tfmt`未知状态 0x${Number(sta).toString(16)}`;
   }
 }
 
@@ -51,7 +51,7 @@ function applyCalibStatusBitmap(payload) {
     el.root.classList.toggle('calibrated', bit);
     if (bit) done++;
   }
-  appendLine(`[CALIB] 按键校准进度：${done}/${calibKeyEls.size}`);
+  appendLine(tfmt`[CALIB] 按键校准进度：${done}/${calibKeyEls.size}`);
 }
 
 function clearCalibStatusMarks() {
@@ -62,7 +62,7 @@ function clearCalibStatusMarks() {
 
 async function readCalibStatus(client) {
   const payload = await client.readPayload(CC.CMD_CALIB, CC.CALIB_STATUS_GET, 2, {
-    label: '校准状态',
+    label: t('校准状态'),
     timeoutMs: 3000
   });
   return payload[0];
@@ -73,12 +73,12 @@ async function queryCalibStatus({ silent = false } = {}) {
   try {
     const sta = await sysCall(client => readCalibStatus(client));
     ccCalibSta = sta;
-    $calibStatus.textContent = `校准 ${calibStatusLabel(sta)}`;
-    setCalibState(`校准状态：${calibStatusLabel(sta)}。`);
-    appendLine(`[CALIB] 状态：${calibStatusLabel(sta)}（0x${sta.toString(16)}）`);
+    $calibStatus.textContent = tfmt`校准 ${calibStatusLabel(sta)}`;
+    setCalibState(tfmt`校准状态：${calibStatusLabel(sta)}。`);
+    appendLine(tfmt`[CALIB] 状态：${calibStatusLabel(sta)}（0x${sta.toString(16)}）`);
     return sta;
   } catch (error) {
-    if (!silent) setCalibState(`读取校准状态失败：${error.message || error}`, 'err');
+    if (!silent) setCalibState(tfmt`读取校准状态失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -88,7 +88,7 @@ async function queryCalibStatus({ silent = false } = {}) {
 async function writeCalibStatus(sta) {
   if (sysBusy || kcBusy || isFirmwareActive()) return;
 
-  const label = CALIB_ACTION_LABELS[sta] || '校准操作';
+  const label = t(CALIB_ACTION_LABELS[sta] || '校准操作');
   let current = sta;
 
   sysBegin();
@@ -103,20 +103,20 @@ async function writeCalibStatus(sta) {
     });
 
     ccCalibSta = current;
-    $calibStatus.textContent = `校准 ${calibStatusLabel(current)}`;
+    $calibStatus.textContent = tfmt`校准 ${calibStatusLabel(current)}`;
     /* 完成标记只表示本次会话的进度，开始/完成/停止后都清空。 */
     clearCalibStatusMarks();
     if (sta === CC.CALIB_STA_START) {
-      setCalibState('校准已开始，请把每个按键按压/松开到底，然后点击“完成校准”。');
+      setCalibState(t('校准已开始，请把每个按键按压/松开到底，然后点击“完成校准”。'));
     } else if (sta === CC.CALIB_STA_DONE) {
-      setCalibState(`校准已完成：${calibStatusLabel(current)}。`);
+      setCalibState(tfmt`校准已完成：${calibStatusLabel(current)}。`);
     } else {
-      setCalibState('已停止校准，本次采样未保存。');
+      setCalibState(t('已停止校准，本次采样未保存。'));
     }
-    appendLine(`[CALIB] ${label}，状态：${calibStatusLabel(current)}`);
+    appendLine(tfmt`[CALIB] ${label}，状态：${calibStatusLabel(current)}`);
     return current;
   } catch (error) {
-    setCalibState(`${label}失败：${error.message || error}`, 'err');
+    setCalibState(tfmt`${label}失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -128,17 +128,17 @@ async function queryAutoCalib() {
   try {
     const payload = await sysCall(client =>
       client.readPayload(CC.CMD_CALIB, CC.CALIB_AUTO_GET, 2, {
-        label: '自校准状态',
+        label: t('自校准状态'),
         timeoutMs: 3000
       })
     );
     const enabled = payload[0] !== 0;
     $chkAutoCalib.checked = enabled;
-    setCalibState(`自校准当前${enabled ? '开启' : '关闭'}。`);
-    appendLine(`[CALIB] 自校准：${enabled ? '开启' : '关闭'}`);
+    setCalibState(tfmt`自校准当前${enabled ? t('开启') : t('关闭')}。`);
+    appendLine(tfmt`[CALIB] 自校准：${enabled ? t('开启') : t('关闭')}`);
     return enabled;
   } catch (error) {
-    setCalibState(`读取自校准失败：${error.message || error}`, 'err');
+    setCalibState(tfmt`读取自校准失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -154,15 +154,15 @@ async function writeAutoCalib() {
     await sysCall(client =>
       client.statusRequest(CC.CMD_CALIB, CC.CALIB_AUTO_SET, {
         payload: Uint8Array.of(enabled ? 1 : 0, 0),
-        label: '设置自校准',
+        label: t('设置自校准'),
         timeoutMs: 5000
       })
     );
-    setCalibState(`自校准已${enabled ? '开启' : '关闭'}。`);
-    appendLine(`[CALIB] 自校准设置为${enabled ? '开启' : '关闭'}`);
+    setCalibState(tfmt`自校准已${enabled ? t('开启') : t('关闭')}。`);
+    appendLine(tfmt`[CALIB] 自校准设置为${enabled ? t('开启') : t('关闭')}`);
   } catch (error) {
     $chkAutoCalib.checked = !enabled;
-    setCalibState(`设置自校准失败：${error.message || error}`, 'err');
+    setCalibState(tfmt`设置自校准失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
   }

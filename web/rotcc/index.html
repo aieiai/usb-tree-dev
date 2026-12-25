@@ -1,65 +1,101 @@
 ﻿<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
-<title> USB Debug Tool </title>
-  <link rel="stylesheet" href="./css/app.css?v=19">
+  <meta name="theme-color" content="#0b0d14">
+<title>Keyboard Config</title>
+  <link rel="stylesheet" href="./css/app.css?v=23">
 </head>
 <body>
-<header>
-  <h1> USB Debug Tool </h1>
-  <button id="btnConnect">连接设备</button>
-  <button id="btnDisconnect" class="danger" disabled>断开</button>
-  <label><input id="chkAllInterfaces" type="checkbox"> 尝试占用全部接口</label>
-  <label>显示
-    <select id="displayMode">
-      <option value="text">文本</option>
-      <option value="hex">HEX</option>
-    </select>
-  </label>
-  <label>发送
-    <select id="inputMode">
-      <option value="text">文本</option>
-      <option value="hex">HEX</option>
-    </select>
-  </label>
-  <label><input id="chkLf" type="checkbox" checked> 文本追加 LF</label>
-  <button id="btnClear" class="secondary">清空日志</button>
-</header>
+<div id="welcome">
+  <div class="welcome-stars" aria-hidden="true"></div>
+  <header class="welcome-top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name" data-brand></span>
+    </div>
+    <button id="btnWelcomeSettings" class="secondary" type="button" data-i18n="设置">Settings</button>
+  </header>
+  <div class="welcome-main">
+    <div class="welcome-icon" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="42" height="42" fill="none">
+        <rect x="6" y="18" width="52" height="30" rx="6" stroke="currentColor" stroke-width="2.4"/>
+        <rect x="12" y="24" width="6" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="21" y="24" width="6" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="30" y="24" width="6" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="39" y="24" width="6" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="48" y="24" width="4" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="12" y="33" width="8" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="23" y="33" width="18" height="6" rx="1.4" fill="currentColor"/>
+        <rect x="44" y="33" width="8" height="6" rx="1.4" fill="currentColor"/>
+      </svg>
+    </div>
+    <h1 data-i18n="{name} 键盘配置">Keyboard Config</h1>
+    <p class="welcome-lead" data-i18n="连接设备，开始配置你的键盘">Connect your keyboard to start configuring</p>
+    <button id="btnConnectWelcome" type="button" data-i18n="连接设备">Connect Device</button>
+    <p class="welcome-hint" data-i18n="请使用 Chrome 或 Edge，并通过 USB 连接键盘。配置会直接写入设备，完成后即可关闭页面。">Use Chrome or Edge and connect the keyboard over USB. Settings are written to the device immediately.</p>
+  </div>
+</div>
 
-<div id="status">未连接。选择 USB 设备。</div>
+<div id="shell">
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div class="brand-text">
+      <strong data-brand></strong>
+      <span data-i18n="键盘配置">Keyboard Config</span>
+    </div>
+  </div>
+  <div id="status" data-i18n="未连接。选择 USB 设备。">Not connected. Choose a USB device.</div>
+  <div class="topbar-actions">
+    <button id="btnConnect" data-i18n="连接设备">Connect Device</button>
+    <button id="btnDisconnect" class="danger" disabled data-i18n="断开">Disconnect</button>
+  </div>
+</header>
 
 <div id="app">
   <nav id="sidebar">
-    <button class="nav-btn active" data-view="remap">按键映射</button>
-    <button class="nav-btn" data-view="param">按键参数</button>
-    <button class="nav-btn" data-view="axis">轴体</button>
-    <button class="nav-btn" data-view="calib">校准</button>
-    <button class="nav-btn" data-view="upgrade">升级</button>
-    <button class="nav-btn" data-view="gamepad">手柄模式</button>
-    <button class="nav-btn" data-view="adv">高级键</button>
-    <button class="nav-btn" data-view="system">系统</button>
-    <button class="nav-btn" data-view="debug">Debug</button>
+    <div class="nav-group">
+      <div class="nav-label" data-i18n="配置">Configure</div>
+      <button class="nav-btn active" data-view="remap" data-i18n="按键映射">Key Mapping</button>
+      <button class="nav-btn" data-view="param" data-i18n="触发设置">Actuation</button>
+      <button class="nav-btn" data-view="axis" data-i18n="轴体">Switches</button>
+      <button class="nav-btn" data-view="adv" data-i18n="高级键">Advanced Keys</button>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label" data-i18n="设备">Device</div>
+      <button class="nav-btn" data-view="calib" data-i18n="校准">Calibration</button>
+      <button class="nav-btn" data-view="gamepad" data-i18n="手柄模式">Gamepad</button>
+      <button class="nav-btn" data-view="upgrade" data-i18n="固件升级">Firmware</button>
+      <button class="nav-btn" data-view="system" data-i18n="设置">Settings</button>
+    </div>
+    <div class="nav-group nav-group-end">
+      <button class="nav-btn nav-btn-quiet" data-view="debug" data-i18n="调试">Debug</button>
+    </div>
   </nav>
   <main id="content">
     <section id="view-remap" class="view active">
       <section class="interface keyboard-card">
         <div class="kc-panel">
+          <div class="view-kicker">
+            <strong data-i18n="按键映射">Key Mapping</strong>
+            <span data-i18n="先点选键盘上的按键，再从下方选择要映射的功能">Select keys on the keyboard, then choose a function below</span>
+          </div>
           <div id="keyboard" class="keyboard"></div>
-          <div id="keyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
+          <div id="keyboardEmpty" class="keyboard-empty" data-i18n="连接设备后显示按键布局">Connect a device to show the layout</div>
         </div>
       </section>
       <section class="interface">
         <div class="kc-panel">
           <div class="kc-toolbar">
-            <div id="kcLayers" class="kc-layers" role="group" aria-label="层"></div>
+            <div id="kcLayers" class="kc-layers" role="group" data-i18n-aria="层" aria-label="Layer"></div>
             <div class="kc-quick-group">
-              <span class="muted">快捷</span>
-              <div id="kcQuickSelect" class="kc-layers" role="group" aria-label="快捷多选"></div>
+              <span class="muted" data-i18n="快捷选择">Quick select</span>
+              <div id="kcQuickSelect" class="kc-layers" role="group" data-i18n-aria="快捷多选" aria-label="Quick multi-select"></div>
             </div>
           </div>
           <div class="picker">
@@ -71,31 +107,29 @@
     </section>
 
     <section id="view-upgrade" class="view">
-      <section class="interface">
+      <section class="interface page-card">
         <div class="interface-head">
-          <strong class="grow">CC 调试 / 固件升级</strong>
-          <span id="ccPacketInfo" class="muted">等待读取设备端点</span>
+          <strong class="grow" data-i18n="固件升级">Firmware</strong>
+          <span id="ccPacketInfo" class="muted" data-i18n="等待读取设备端点">Waiting for device endpoints</span>
         </div>
-        <div class="hint">
-          走 Rot-Gen 帧（12 字节头，src=0/DST=1，options 请求位）+ Rot-CC 消息
-          （cmd/subcmd/reserve/payload）。升级直接选择原始固件 bin：START 请求
-          携带 fw_size 与 fw_crc32，DATA 发送固件数据，FINISH 校验通过后设备重启。
+        <div class="hint" data-i18n="选择官方固件文件后开始升级。升级过程中请保持 USB 连接，不要关闭页面或拔出键盘。完成后设备会自动重启。">
+          Choose an official firmware file, then start the update. Keep USB connected and do not close this page. The keyboard restarts when finished.
         </div>
         <div class="device-info-row">
-          <span id="ccDeviceInfo">设备信息：--</span>
-          <button id="btnCcQuery" class="secondary" disabled>查询设备信息</button>
+          <span id="ccDeviceInfo" data-i18n="设备信息：--">Device info: --</span>
+          <button id="btnCcQuery" class="secondary" disabled data-i18n="查询设备信息">Query Device Info</button>
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
             <input id="firmwareFile" type="file" accept=".bin,.img,.fw,.ota">
-            <button id="btnFirmwareStart" disabled>开始升级</button>
-            <button id="btnFirmwareCancel" class="danger" disabled>取消</button>
+            <button id="btnFirmwareStart" disabled data-i18n="开始升级">Start Update</button>
+            <button id="btnFirmwareCancel" class="danger" disabled data-i18n="取消">Cancel</button>
           </div>
-          <div id="firmwareState" aria-live="polite">请选择升级文件。</div>
+          <div id="firmwareState" aria-live="polite" data-i18n="请选择升级文件。">Choose a firmware file.</div>
           <progress id="firmwareProgress" max="1" value="0"></progress>
           <div class="firmware-meta-row">
             <div id="firmwareMeta">0 B / 0 B</div>
-            <span id="firmwareDuration">总用时 --</span>
+            <span id="firmwareDuration" data-i18n="总用时 --">Duration --</span>
           </div>
         </div>
       </section>
@@ -104,46 +138,47 @@
     <section id="view-gamepad" class="view">
       <section class="interface keyboard-card">
         <div class="kc-panel">
+          <div class="view-kicker">
+            <strong data-i18n="手柄模式">Gamepad</strong>
+            <span data-i18n="开启后键盘会以手柄方式被电脑识别，按键映射请到“按键映射”页配置">When enabled, the computer sees this keyboard as a gamepad. Map buttons on the Key Mapping page.</span>
+          </div>
           <div id="gamepadKeyboard" class="keyboard"></div>
-          <div class="keyboard-empty">连接设备后显示按键布局</div>
+          <div class="keyboard-empty" data-i18n="连接设备后显示按键布局">Connect a device to show the layout</div>
         </div>
       </section>
       <div class="gp-workspace">
         <section class="interface">
           <div class="interface-head">
-            <strong class="grow">启用手柄模式</strong>
+            <strong class="grow" data-i18n="启用手柄模式">Enable gamepad mode</strong>
             <span id="gpState" class="muted">--</span>
           </div>
           <div class="upgrade-body">
             <label class="gp-enable">
-              <input id="chkGpEnable" type="checkbox" disabled> 启用手柄模式
+              <input id="chkGpEnable" type="checkbox" disabled> <span data-i18n="启用手柄模式">Enable gamepad mode</span>
             </label>
             <div class="upgrade-row">
-              <label>手柄类型
+              <label><span data-i18n="手柄类型">Gamepad type</span>
                 <select id="selGpMode" disabled>
-                  <option value="1">经典手柄（HID）</option>
-                  <option value="2">Xbox 手柄</option>
+                  <option value="1" data-i18n="经典手柄（HID）">Classic gamepad (HID)</option>
+                  <option value="2" data-i18n="Xbox 手柄">Xbox gamepad</option>
                 </select>
               </label>
             </div>
-            <div id="gpModeState" class="hint">
-              手柄类型随时可选；未启用手柄模式时仅作为预设，不会下发。
-              启用或切换类型后自动保存并重启设备。
+            <div id="gpModeState" class="hint" data-i18n="手柄类型随时可选；未启用手柄模式时仅作为预设，不会下发。启用或切换类型后自动保存并重启设备。">
+              The gamepad type can be chosen at any time. It is only a preset until gamepad mode is enabled. Enabling or changing the type saves and restarts the device.
             </div>
           </div>
         </section>
         <section class="interface">
           <div class="interface-head">
-            <strong class="grow">配置说明</strong>
+            <strong class="grow" data-i18n="使用说明">Notes</strong>
           </div>
           <div class="upgrade-body">
-            <div class="hint">
-              经典手柄使用 HID 免驱接口，上报 13 字节报告；Xbox 手柄使用厂商接口，
-              上报 20 字节报告，并接收主机下发的震动数据。关闭时设备不会注册手柄接口。
+            <div class="hint" data-i18n="经典手柄使用系统免驱接口。Xbox 手柄可被更多游戏识别，并支持震动。关闭后设备不会注册手柄接口。">
+              Classic mode uses the built-in HID gamepad interface. Xbox mode is recognized by more games and supports rumble. When disabled, the device does not expose a gamepad interface.
             </div>
-            <div class="hint">
-              切换模式会改变 USB 配置描述符，保存后设备会自动重启并重新枚举。
-              手柄按键的映射仍在“按键映射”页的“游戏手柄”分类中配置。
+            <div class="hint" data-i18n="切换模式会改变设备的 USB 识别方式，保存后键盘会自动重启并重新连接。手柄按键的映射仍在“按键映射”页的“游戏手柄”分类中配置。">
+              Changing mode changes how USB identifies the device. After saving, the keyboard restarts and reconnects. Gamepad button mapping is still done on the Key Mapping page under Gamepad.
             </div>
           </div>
         </section>
@@ -151,49 +186,63 @@
     </section>
 
     <section id="view-system" class="view">
-      <section id="sysPanel" class="interface">
+      <section id="sysPanel" class="interface page-card">
         <div class="interface-head">
-          <strong class="grow">Rot-CC 系统</strong>
-          <span id="sysProtocol" class="muted">协议版本 --</span>
+          <strong class="grow" data-i18n="设置">Settings</strong>
+          <span id="sysProtocol" class="muted" data-i18n="协议版本 --">Protocol --</span>
         </div>
-        <div class="hint">
-          系统命令：握手读取协议版本，按键数量用于校验当前键盘，驱动弹窗控制重新枚举时
-          是否声明 WebUSB 跳转能力。弹窗状态在进入本页时自动读取，勾选变化后立即下发。
-          重置可分别恢复改键、灯光与高级键各类型模块；高级键类型也可以只勾选其中一个。
-          恢复出厂等价于下发 0xFFFFFFFF。
+        <div class="hint" data-i18n="这里可以切换界面语言、查看设备信息、控制驱动弹窗，以及按模块恢复默认配置。恢复出厂会清除全部自定义设置。">
+          Change the interface language, view device info, control the driver popup, and restore defaults by module. Factory reset clears all custom settings.
         </div>
         <div class="upgrade-body">
-          <div class="upgrade-row">
-            <button id="btnHandshake" class="secondary" disabled>握手</button>
-            <button id="btnKeyCount" class="secondary" disabled>按键数量</button>
-            <span id="sysKeyCount" class="muted">--</span>
-            <button id="btnSysReboot" class="secondary" disabled>重启设备</button>
+          <div class="settings-block">
+            <div class="settings-title" data-i18n="语言">Language</div>
+            <div class="upgrade-row">
+              <label><span data-i18n="界面语言">Interface language</span>
+                <select id="selLang"></select>
+              </label>
+            </div>
           </div>
-          <div class="upgrade-row">
-            <label><input id="chkPopup" type="checkbox" disabled> 驱动弹窗</label>
-            <span id="sysPopup" class="muted">驱动弹窗 --</span>
+          <div class="settings-block">
+            <div class="settings-title" data-i18n="设备">Device</div>
+            <div class="upgrade-row">
+              <button id="btnHandshake" class="secondary" disabled data-i18n="握手">Handshake</button>
+              <button id="btnKeyCount" class="secondary" disabled data-i18n="按键数量">Key Count</button>
+              <span id="sysKeyCount" class="muted">--</span>
+              <button id="btnSysReboot" class="secondary" disabled data-i18n="重启设备">Reboot</button>
+            </div>
           </div>
-          <div class="upgrade-row">
-            <label><input id="chkResetKc" type="checkbox" checked> 改键</label>
-            <label><input id="chkResetRgb" type="checkbox"> 灯光</label>
-            <span class="muted">高级键：</span>
-            <label><input id="chkResetAdvCombo" type="checkbox"> COMBO</label>
-            <label><input id="chkResetAdvShortcut" type="checkbox"> SHORTCUT</label>
-            <label><input id="chkResetAdvReplace" type="checkbox"> REPLACE</label>
-            <label><input id="chkResetAdvMacro" type="checkbox"> MACRO</label>
-            <label><input id="chkResetAdv" type="checkbox"> MT</label>
-            <label><input id="chkResetAdvTgl" type="checkbox"> TGL</label>
-            <label><input id="chkResetAdvSocd" type="checkbox"> SOCD</label>
-            <label><input id="chkResetAdvRs" type="checkbox"> RS</label>
-            <label><input id="chkResetAdvMpt" type="checkbox"> MPT</label>
-            <label><input id="chkResetAdvEnd" type="checkbox"> END</label>
-            <label><input id="chkResetAdvDks" type="checkbox"> DKS</label>
+          <div class="settings-block">
+            <div class="settings-title" data-i18n="连接">Connection</div>
+            <div class="upgrade-row">
+              <label><input id="chkPopup" type="checkbox" disabled> <span data-i18n="驱动弹窗">Driver popup</span></label>
+              <span id="sysPopup" class="muted" data-i18n="驱动弹窗 --">Driver popup --</span>
+            </div>
           </div>
-          <div class="upgrade-row">
-            <button id="btnSysReset" class="secondary" disabled>恢复所选</button>
-            <button id="btnSysResetAll" class="danger" disabled>恢复出厂</button>
+          <div class="settings-block">
+            <div class="settings-title" data-i18n="恢复默认">Restore defaults</div>
+            <div class="upgrade-row reset-grid">
+              <label><input id="chkResetKc" type="checkbox" checked> <span data-i18n="改键">Keymap</span></label>
+              <label><input id="chkResetRgb" type="checkbox"> <span data-i18n="灯光">Lighting</span></label>
+              <span class="muted" data-i18n="高级键：">Advanced keys:</span>
+              <label><input id="chkResetAdvCombo" type="checkbox"> COMBO</label>
+              <label><input id="chkResetAdvShortcut" type="checkbox"> SHORTCUT</label>
+              <label><input id="chkResetAdvReplace" type="checkbox"> REPLACE</label>
+              <label><input id="chkResetAdvMacro" type="checkbox"> MACRO</label>
+              <label><input id="chkResetAdv" type="checkbox"> MT</label>
+              <label><input id="chkResetAdvTgl" type="checkbox"> TGL</label>
+              <label><input id="chkResetAdvSocd" type="checkbox"> SOCD</label>
+              <label><input id="chkResetAdvRs" type="checkbox"> RS</label>
+              <label><input id="chkResetAdvMpt" type="checkbox"> MPT</label>
+              <label><input id="chkResetAdvEnd" type="checkbox"> END</label>
+              <label><input id="chkResetAdvDks" type="checkbox"> DKS</label>
+            </div>
+            <div class="upgrade-row">
+              <button id="btnSysReset" class="secondary" disabled data-i18n="恢复所选">Restore Selected</button>
+              <button id="btnSysResetAll" class="danger" disabled data-i18n="恢复出厂">Factory Reset</button>
+            </div>
           </div>
-          <div id="sysState" class="hint">连接后可执行系统命令。</div>
+          <div id="sysState" class="hint" data-i18n="连接后可执行系统命令。">Connect to run system commands.</div>
         </div>
       </section>
     </section>
@@ -201,25 +250,29 @@
     <section id="view-param" class="view">
       <section class="interface keyboard-card">
         <div class="kc-panel">
+          <div class="view-kicker">
+            <strong data-i18n="触发设置">Actuation</strong>
+            <span data-i18n="选择一个或多个按键后，即可调整触发、死区和快速触发">Select one or more keys to adjust actuation, dead zone, and rapid trigger</span>
+          </div>
           <div id="paramKeyboard" class="keyboard"></div>
-          <div id="paramKeyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
+          <div id="paramKeyboardEmpty" class="keyboard-empty" data-i18n="连接设备后显示按键布局">Connect a device to show the layout</div>
         </div>
       </section>
       <section class="interface param-workspace">
         <div class="interface-head">
-          <strong class="grow">按键参数</strong>
-          <span id="paramState" class="muted">未选择</span>
+          <strong class="grow" data-i18n="按键参数">Key Parameters</strong>
+          <span id="paramState" class="muted" data-i18n="未选择">None selected</span>
         </div>
         <div class="param-toolbar">
-          <span id="paramSelection" class="muted">已选择 0 个键位</span>
-          <button id="btnParamSelectAll" class="secondary" disabled>全选</button>
-          <button id="btnParamClear" class="secondary" disabled>清空</button>
+          <span id="paramSelection" class="muted" data-i18n="已选择 0 个键位">0 keys selected</span>
+          <button id="btnParamSelectAll" class="secondary" disabled data-i18n="全选">Select all</button>
+          <button id="btnParamClear" class="secondary" disabled data-i18n="清空">Clear</button>
         </div>
         <div class="param-body">
-          <div id="paramTabs" class="param-tabs" role="group" aria-label="参数分类"></div>
+          <div id="paramTabs" class="param-tabs" role="group" data-i18n-aria="参数分类" aria-label="Parameter category"></div>
           <div class="param-content">
             <div id="paramForm" class="param-form">
-              <div class="hint">选择按键后自动读取，修改参数后自动写入。</div>
+              <div class="hint" data-i18n="选择按键后自动读取，修改参数后自动写入。">Parameters load when keys are selected and save when you change them.</div>
             </div>
           </div>
         </div>
@@ -229,32 +282,36 @@
     <section id="view-axis" class="view">
       <section class="interface keyboard-card">
         <div class="kc-panel">
+          <div class="view-kicker">
+            <strong data-i18n="轴体">Switches</strong>
+            <span data-i18n="为选中的按键指定轴体类型，便于匹配行程曲线">Assign a switch type to selected keys so travel curves match the hardware</span>
+          </div>
           <div id="axisKeyboard" class="keyboard"></div>
-          <div id="axisKeyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
+          <div id="axisKeyboardEmpty" class="keyboard-empty" data-i18n="连接设备后显示按键布局">Connect a device to show the layout</div>
         </div>
       </section>
       <section class="interface param-workspace">
         <div class="interface-head">
-          <strong class="grow">按键轴体</strong>
-          <span id="axisSupport" class="muted">支持列表 --</span>
+          <strong class="grow" data-i18n="按键轴体">Key Switches</strong>
+          <span id="axisSupport" class="muted" data-i18n="支持列表 --">Supported --</span>
         </div>
         <div class="param-toolbar">
-          <span id="axisSelection" class="muted">已选择 0 个键位</span>
-          <button id="btnAxisSelectAll" class="secondary" disabled>全选</button>
-          <button id="btnAxisClear" class="secondary" disabled>清空</button>
+          <span id="axisSelection" class="muted" data-i18n="已选择 0 个键位">0 keys selected</span>
+          <button id="btnAxisSelectAll" class="secondary" disabled data-i18n="全选">Select all</button>
+          <button id="btnAxisClear" class="secondary" disabled data-i18n="清空">Clear</button>
         </div>
         <div class="param-body">
-          <div id="axisTabs" class="param-tabs" role="group" aria-label="轴体分类"></div>
+          <div id="axisTabs" class="param-tabs" role="group" data-i18n-aria="轴体分类" aria-label="Switch category"></div>
           <div class="param-content">
             <div id="axisListPanel">
-              <div id="axisListText" class="hint">支持列表 --</div>
+              <div id="axisListText" class="hint" data-i18n="支持列表 --">Supported --</div>
             </div>
             <div id="axisSetPanel" hidden>
               <div class="upgrade-row">
-                <label>轴体 <select id="axisValue" disabled></select></label>
+                <label><span data-i18n="轴体">Switches</span> <select id="axisValue" disabled></select></label>
               </div>
             </div>
-            <div id="axisState" class="hint">选择按键后自动读取支持列表与轴体类型。</div>
+            <div id="axisState" class="hint" data-i18n="选择按键后自动读取支持列表与轴体类型。">Select keys to load the supported list and current switch type.</div>
           </div>
         </div>
       </section>
@@ -263,140 +320,141 @@
     <section id="view-adv" class="view">
       <section class="interface keyboard-card">
         <div class="kc-panel">
-          <div id="advKeyboard" class="keyboard"></div>
-          <div id="advKeyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
-          <div class="kc-toolbar">
-            <div id="advLayers" class="kc-layers" role="group" aria-label="高级键层"></div>
+          <div class="view-kicker">
+            <strong data-i18n="高级键">Advanced Keys</strong>
+            <span id="advBindHint" class="muted" data-i18n="选择类型后，在键盘上点选要绑定的物理键">Choose a type, then click the physical keys to bind</span>
           </div>
-          <span id="advBindHint" class="muted">选择类型后，在键盘上点选要绑定的物理键</span>
-          <span id="advInfo" class="muted">高级键信息未读取</span>
+          <div id="advKeyboard" class="keyboard"></div>
+          <div id="advKeyboardEmpty" class="keyboard-empty" data-i18n="连接设备后显示按键布局">Connect a device to show the layout</div>
+          <div class="kc-toolbar">
+            <div id="advLayers" class="kc-layers" role="group" data-i18n-aria="高级键层" aria-label="Advanced-key layer"></div>
+          </div>
+          <span id="advInfo" class="muted" data-i18n="高级键信息未读取">Advanced-key info not loaded</span>
         </div>
       </section>
 
       <section class="interface adv-workspace">
         <div class="adv-side">
           <div class="interface-head">
-            <strong class="grow">高级键类型</strong>
+            <strong class="grow" data-i18n="高级键类型">Advanced key types</strong>
           </div>
           <div id="advTypeList" class="adv-type-list"></div>
         </div>
         <div class="adv-main">
         <div class="interface-head">
-          <strong class="grow" id="advWizardTitle">配置高级键</strong>
-          <span id="advSlotLabel" class="muted">未选择</span>
+          <strong class="grow" id="advWizardTitle" data-i18n="配置高级键">Configure advanced key</strong>
+          <span id="advSlotLabel" class="muted" data-i18n="未选择">None selected</span>
         </div>
-        <div class="hint" id="advWizardHint">
-          选择类型并点选物理键后配置参数，点“完成”即可绑定到该键。时间参数填 0 使用默认值。
-          输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；
-          B:0x01 鼠标按键；X:5 起为鼠标移动轴。
+        <div class="hint" id="advWizardHint" data-i18n="选择类型并点选物理键后配置参数，点“完成”即可绑定到该键。时间参数填 0 使用默认值。输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；B:0x01 鼠标按键；X:5 起为鼠标移动轴。">
+          Choose a type, click the physical keys, set the parameters, then press Done to bind. Use 0 for default timings. Output keycodes: 0xNN is a keyboard usage; S:0xNN is a system key; C:0xNNNN is a consumer key; B:0x01 is a mouse button; X:5 and up are mouse axes.
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
             <input id="advIdx" type="hidden" value="0">
             <select id="advType" hidden>
-                <option value="0">COMBO 组合键</option>
-                <option value="1">SHORTCUT 快捷键</option>
-                <option value="2">REPLACE 替换</option>
-                <option value="3">MACRO 宏</option>
-                <option value="4">MT 长按点按</option>
-                <option value="5">TGL 切换</option>
-                <option value="6">SOCD 方向净化</option>
-                <option value="7">RS 快速切换</option>
-                <option value="8">MPT 多段触发</option>
-                <option value="9">END 松手附加键</option>
-                <option value="10">DKS 动态键程</option>
+                <option value="0" data-i18n="COMBO 组合键">COMBO</option>
+                <option value="1" data-i18n="SHORTCUT 快捷键">SHORTCUT</option>
+                <option value="2" data-i18n="REPLACE 替换">REPLACE</option>
+                <option value="3" data-i18n="MACRO 宏">MACRO</option>
+                <option value="4" data-i18n="MT 长按点按">MT tap/hold</option>
+                <option value="5" data-i18n="TGL 切换">TGL toggle</option>
+                <option value="6" data-i18n="SOCD 方向净化">SOCD</option>
+                <option value="7" data-i18n="RS 快速切换">RS rapid switch</option>
+                <option value="8" data-i18n="MPT 多段触发">MPT multi-point</option>
+                <option value="9" data-i18n="END 松手附加键">END release key</option>
+                <option value="10" data-i18n="DKS 动态键程">DKS dynamic travel</option>
               </select>
-            <button id="btnAdvInfo" class="secondary" disabled>刷新</button>
-            <button id="btnAdvCancel" class="secondary" disabled>取消</button>
-            <button id="btnAdvSave" disabled>完成</button>
-            <button id="btnAdvDelete" class="danger" disabled>解除绑定</button>
-            <button id="btnAdvReset" class="danger" disabled>恢复全部高级键</button>
+            <button id="btnAdvInfo" class="secondary" disabled data-i18n="刷新">Refresh</button>
+            <button id="btnAdvCancel" class="secondary" disabled data-i18n="取消">Cancel</button>
+            <button id="btnAdvSave" disabled data-i18n="完成">Done</button>
+            <button id="btnAdvDelete" class="danger" disabled data-i18n="解除绑定">Unbind</button>
+            <button id="btnAdvReset" class="danger" disabled data-i18n="恢复全部高级键">Reset All Advanced Keys</button>
           </div>
           <div class="upgrade-row">
-            <span id="advSelectedKeys" class="muted">尚未选择物理键</span>
+            <span id="advSelectedKeys" class="muted" data-i18n="尚未选择物理键">No physical keys selected</span>
             <label id="advFlagsField">flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；MT bit0=permissive hold；macro bit0=stop-on-release"></label>
           </div>
           <div id="advFields" class="upgrade-body">
             <div class="upgrade-row adv-field" data-adv="0">
-              <label>物理键 <input id="advComboKeys" type="text" value="" size="10" readonly title="在上方键盘点选 2~4 个物理键"></label>
-              <label>输出键码 <input id="advComboOut" type="text" value="0x29" size="12"></label>
-              <label>term_ms <input id="advComboTerm" type="number" min="0" max="200" value="0" title="判定窗口，0 使用默认 30ms；有效范围 5~200"></label>
-              <label>tap_hold_ms <input id="advComboTapHold" type="number" min="0" max="100" value="0" title="最短保持/回退 tap 保持，0 使用默认 10ms；有效范围 2~100"></label>
+              <label><span data-i18n="物理键">Physical keys</span> <input id="advComboKeys" type="text" value="" size="10" readonly data-i18n-title="在上方键盘点选 2~4 个物理键" title="Click 2–4 physical keys on the keyboard above"></label>
+              <label><span data-i18n="输出键码">Output keycode</span> <input id="advComboOut" type="text" value="0x29" size="12"></label>
+              <label><span data-i18n="判定窗口 (ms)">Decision window (ms)</span> <input id="advComboTerm" type="number" min="0" max="200" value="0" data-i18n-title="判定窗口，0 使用默认 30ms；有效范围 5~200" title="Decision window. 0 uses the default 30 ms. Valid range 5–200."></label>
+              <label><span data-i18n="点按保持 (ms)">Tap hold (ms)</span> <input id="advComboTapHold" type="number" min="0" max="100" value="0" data-i18n-title="最短保持/回退 tap 保持，0 使用默认 10ms；有效范围 2~100" title="Minimum hold / fallback tap hold. 0 uses the default 10 ms. Valid range 2–100."></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="1">
-              <label>和弦键码 <input id="advChord" type="text" value="0xE0,0x06" size="16"></label>
+              <label><span data-i18n="和弦键码">Chord keycodes</span> <input id="advChord" type="text" value="0xE0,0x06" size="16"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="2">
-              <label>目标键码 <input id="advReplace" type="text" value="0x05" size="12"></label>
+              <label><span data-i18n="目标键码">Target keycode</span> <input id="advReplace" type="text" value="0x05" size="12"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="3">
-              <label>步骤数 <input id="advMacroN" type="number" min="1" max="100" value="1"></label>
-              <label>tap_hold_ms <input id="advMacroTapHold" type="number" min="0" max="100" value="0" title="步骤最小间隔/TAP 保持，0 使用默认 10ms；有效范围 2~100"></label>
-              <span class="muted">步骤内容在下方向量编辑区按当前宏槽位读写</span>
+              <label><span data-i18n="步骤数">Step count</span> <input id="advMacroN" type="number" min="1" max="100" value="1"></label>
+              <label><span data-i18n="步骤间隔 (ms)">Step interval (ms)</span> <input id="advMacroTapHold" type="number" min="0" max="100" value="0" data-i18n-title="步骤最小间隔/TAP 保持，0 使用默认 10ms；有效范围 2~100" title="Minimum step interval / tap hold. 0 uses the default 10 ms. Valid range 2–100."></label>
+              <span class="muted" data-i18n="步骤内容在下方向量编辑区按当前宏槽位读写">Edit step contents below for the current macro slot</span>
             </div>
             <div class="upgrade-row adv-field" data-adv="4">
-              <label>tap 键码 <input id="advMtTap" type="text" value="0x04" size="12"></label>
-              <label>hold 键码 <input id="advMtHold" type="text" value="0xE1" size="12"></label>
-              <label>tap_ms <input id="advMtTapMs" type="number" min="0" max="1000" value="0" title="判定时长，0 使用默认 200ms；有效范围 10~1000"></label>
-              <label>tap_hold_ms <input id="advMtTapHold" type="number" min="0" max="100" value="0" title="TAP 输出释放前的最小保持时间，0 使用默认 10ms；有效范围 2~100"></label>
+              <label><span data-i18n="点按键码">Tap keycode</span> <input id="advMtTap" type="text" value="0x04" size="12"></label>
+              <label><span data-i18n="长按键码">Hold keycode</span> <input id="advMtHold" type="text" value="0xE1" size="12"></label>
+              <label><span data-i18n="判定时长 (ms)">Decision time (ms)</span> <input id="advMtTapMs" type="number" min="0" max="1000" value="0" data-i18n-title="判定时长，0 使用默认 200ms；有效范围 10~1000" title="Decision time. 0 uses the default 200 ms. Valid range 10–1000."></label>
+              <label><span data-i18n="点按保持 (ms)">Tap hold (ms)</span> <input id="advMtTapHold" type="number" min="0" max="100" value="0" data-i18n-title="TAP 输出释放前的最小保持时间，0 使用默认 10ms；有效范围 2~100" title="Minimum hold before releasing a tap output. 0 uses the default 10 ms. Valid range 2–100."></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="5">
-              <label>切换键码 <input id="advTglCode" type="text" value="0x04" size="12"></label>
-              <label>tap_ms <input id="advTglTapMs" type="number" min="0" max="1000" value="0" title="判定时长，0 使用默认 200ms；有效范围 10~1000"></label>
+              <label><span data-i18n="切换键码">Toggle keycode</span> <input id="advTglCode" type="text" value="0x04" size="12"></label>
+              <label><span data-i18n="判定时长 (ms)">Decision time (ms)</span> <input id="advTglTapMs" type="number" min="0" max="1000" value="0" data-i18n-title="判定时长，0 使用默认 200ms；有效范围 10~1000" title="Decision time. 0 uses the default 200 ms. Valid range 10–1000."></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="6">
-              <label>A 侧输出 <input id="advSocdCode1" type="text" value="0x04" size="12"></label>
-              <label>B 侧输出 <input id="advSocdCode2" type="text" value="0x07" size="12"></label>
-              <label>模式
+              <label><span data-i18n="A 侧输出">Side A output</span> <input id="advSocdCode1" type="text" value="0x04" size="12"></label>
+              <label><span data-i18n="B 侧输出">Side B output</span> <input id="advSocdCode2" type="text" value="0x07" size="12"></label>
+              <label><span data-i18n="模式">Mode</span>
                 <select id="advSocdMd">
-                  <option value="0">关闭</option>
-                  <option value="1">后输入优先</option>
-                  <option value="2">A 优先</option>
-                  <option value="3">B 优先</option>
-                  <option value="4">中立</option>
+                  <option value="0" data-i18n="关闭">Off</option>
+                  <option value="1" data-i18n="后输入优先">Last input wins</option>
+                  <option value="2" data-i18n="A 优先">A priority</option>
+                  <option value="3" data-i18n="B 优先">B priority</option>
+                  <option value="4" data-i18n="中立">Neutral</option>
                 </select>
               </label>
             </div>
             <div class="upgrade-row adv-field" data-adv="7">
-              <label>A 侧输出 <input id="advRsCode1" type="text" value="0x04" size="12"></label>
-              <label>B 侧输出 <input id="advRsCode2" type="text" value="0x07" size="12"></label>
-              <label>同深度模式
+              <label><span data-i18n="A 侧输出">Side A output</span> <input id="advRsCode1" type="text" value="0x04" size="12"></label>
+              <label><span data-i18n="B 侧输出">Side B output</span> <input id="advRsCode2" type="text" value="0x07" size="12"></label>
+              <label><span data-i18n="同深度模式">Equal-depth mode</span>
                 <select id="advRsMd">
-                  <option value="0">关闭</option>
-                  <option value="1">后输入优先</option>
-                  <option value="2">A 优先</option>
-                  <option value="3">B 优先</option>
-                  <option value="4">中立</option>
+                  <option value="0" data-i18n="关闭">Off</option>
+                  <option value="1" data-i18n="后输入优先">Last input wins</option>
+                  <option value="2" data-i18n="A 优先">A priority</option>
+                  <option value="3" data-i18n="B 优先">B priority</option>
+                  <option value="4" data-i18n="中立">Neutral</option>
                 </select>
               </label>
             </div>
             <div class="upgrade-row adv-field" data-adv="8">
-              <label>三级深度(µm) <input id="advMptDepth" type="text" value="500,1500,2500" size="16"></label>
-              <label>三级键码 <input id="advMptCode" type="text" value="0x06,0x07,0x08" size="18"></label>
+              <label><span data-i18n="三级深度(µm)">Three depths (µm)</span> <input id="advMptDepth" type="text" value="500,1500,2500" size="16"></label>
+              <label><span data-i18n="三级键码">Three keycodes</span> <input id="advMptCode" type="text" value="0x06,0x07,0x08" size="18"></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="9">
-              <label>按住输出 <input id="advEndCode" type="text" value="0x09" size="12"></label>
-              <label>松开点按 <input id="advEndRelease" type="text" value="0x0A" size="12"></label>
-              <label>tap_hold_ms <input id="advEndTapHold" type="number" min="0" max="100" value="0" title="附加键输出后的保持时间，0 使用默认 10ms；有效范围 2~100"></label>
+              <label><span data-i18n="按住输出">Hold output</span> <input id="advEndCode" type="text" value="0x09" size="12"></label>
+              <label><span data-i18n="松开点按">Release tap</span> <input id="advEndRelease" type="text" value="0x0A" size="12"></label>
+              <label><span data-i18n="点按保持 (ms)">Tap hold (ms)</span> <input id="advEndTapHold" type="number" min="0" max="100" value="0" data-i18n-title="附加键输出后的保持时间，0 使用默认 10ms；有效范围 2~100" title="Hold time after the extra key output. 0 uses the default 10 ms. Valid range 2–100."></label>
             </div>
             <div class="upgrade-row adv-field" data-adv="10">
               <div class="dks-editor" id="advDksEditor">
                 <div class="dks-toolbar">
-                  <span class="dks-desc">单个按键实现多种功能：按不同按压程度绑定输出（最多 8 个键码）；单击 + 添加单点触发，拖动生成连续区间，拖动胶囊端点可调整范围。</span>
-                  <label>顶部深度(µm) <input id="advDksTop" type="number" min="100" max="3900" step="10" value="700" title="起始/完全释放深度（距顶部）"></label>
-                  <label>底部深度(µm) <input id="advDksBot" type="number" min="200" max="4000" step="10" value="3500" title="触底/抬起深度（距顶部），需比顶部深至少 100µm"></label>
+                  <span class="dks-desc" data-i18n="单个按键实现多种功能：按不同按压程度绑定输出（最多 8 个键码）；单击 + 添加单点触发，拖动生成连续区间，拖动胶囊端点可调整范围。">One key can do several things: bind outputs to different press depths (up to 8 keycodes). Click + to add a tap, drag to make a hold range, and drag capsule ends to resize.</span>
+                  <label><span data-i18n="顶部深度(µm)">Top depth (µm)</span> <input id="advDksTop" type="number" min="100" max="3900" step="10" value="700" data-i18n-title="起始/完全释放深度（距顶部）" title="Start / full-release depth from the top"></label>
+                  <label><span data-i18n="底部深度(µm)">Bottom depth (µm)</span> <input id="advDksBot" type="number" min="200" max="4000" step="10" value="3500" data-i18n-title="触底/抬起深度（距顶部），需比顶部深至少 100µm" title="Bottom / lift depth from the top. Must be at least 100 µm deeper than the top."></label>
                 </div>
                 <div class="dks-grid">
                   <div class="dks-keys-col">
-                    <div class="dks-col-head"><span>绑定键码</span><span id="advDksCount" class="muted">0/8</span></div>
+                    <div class="dks-col-head"><span data-i18n="绑定键码">Bound keycodes</span><span id="advDksCount" class="muted">0/8</span></div>
                     <div id="advDksKeyList" class="dks-key-list"></div>
                   </div>
                   <div class="dks-stage-col">
                     <div class="dks-stage-head">
-                      <div class="dks-head-cell dks-press-head"><span class="dks-dir">↧</span><b id="advDksDepthTop0">0.7mm</b><small>阶段0 按下初段</small></div>
-                      <div class="dks-head-cell dks-press-head"><span class="dks-dir">↧</span><b id="advDksDepthBot0">3.5mm</b><small>阶段1 按下触底</small></div>
-                      <div class="dks-head-cell dks-release-head"><span class="dks-dir">↥</span><b id="advDksDepthBot1">3.5mm</b><small>阶段2 抬起初段</small></div>
-                      <div class="dks-head-cell dks-release-head"><span class="dks-dir">↥</span><b id="advDksDepthTop1">0.7mm</b><small>阶段3 完全释放</small></div>
+                      <div class="dks-head-cell dks-press-head"><span class="dks-dir">↧</span><b id="advDksDepthTop0">0.7mm</b><small data-i18n="阶段0 按下初段">Stage 0 press start</small></div>
+                      <div class="dks-head-cell dks-press-head"><span class="dks-dir">↧</span><b id="advDksDepthBot0">3.5mm</b><small data-i18n="阶段1 按下触底">Stage 1 press bottom</small></div>
+                      <div class="dks-head-cell dks-release-head"><span class="dks-dir">↥</span><b id="advDksDepthBot1">3.5mm</b><small data-i18n="阶段2 抬起初段">Stage 2 release start</small></div>
+                      <div class="dks-head-cell dks-release-head"><span class="dks-dir">↥</span><b id="advDksDepthTop1">0.7mm</b><small data-i18n="阶段3 完全释放">Stage 3 full release</small></div>
                     </div>
                     <div class="dks-stage-body">
                       <div class="dks-panel-bg dks-panel-press"></div>
@@ -407,89 +465,87 @@
                 </div>
                 <div class="dks-foot">
                   <div class="dks-add">
-                    <input id="advDksAddCode" type="text" placeholder="输入键码，如 0x04 / B:0x01" size="28">
-                    <button id="advDksAddBtn" type="button" class="secondary">+ 添加键码</button>
+                    <input id="advDksAddCode" type="text" data-i18n-placeholder="输入键码，如 0x04 / B:0x01" placeholder="Enter a keycode, e.g. 0x04 / B:0x01" size="28">
+                    <button id="advDksAddBtn" type="button" class="secondary" data-i18n="+ 添加键码">+ Add keycode</button>
                   </div>
-                  <span id="advDksNote" class="muted">单击 + 添加单点触发（圆点）；拖动生成连续区间（胶囊），多个区间首尾相接成链时，后一阶段按下会自动抬起前一阶段；末端仍可点 + 加单点；右键清除。</span>
+                  <span id="advDksNote" class="muted" data-i18n="单击 + 添加单点触发（圆点）；拖动生成连续区间（胶囊），多个区间首尾相接成链时，后一阶段按下会自动抬起前一阶段；末端仍可点 + 加单点；右键清除。">Click + to add a tap (dot). Drag to make a hold range (capsule). When ranges chain end to end, pressing the next stage releases the previous one. You can still add a tap at the end. Right-click to clear.</span>
                 </div>
               </div>
             </div>
           </div>
-          <div id="advState" class="hint">连接设备后读取高级键信息。</div>
+          <div id="advState" class="hint" data-i18n="连接设备后读取高级键信息。">Connect a device to load advanced-key info.</div>
         </div>
         </div>
         <div class="adv-side">
           <div class="interface-head">
-            <strong class="grow">已激活的高级键</strong>
-            <span id="advListInfo" class="muted">0 个</span>
+            <strong class="grow" data-i18n="已激活的高级键">Active advanced keys</strong>
+            <span id="advListInfo" class="muted" data-i18n="0 个">0</span>
           </div>
           <div id="advList" class="adv-list">
-            <div class="hint">连接设备后读取。</div>
+            <div class="hint" data-i18n="连接设备后读取。">Connect a device to load.</div>
           </div>
         </div>
       </section>
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">共享存储</strong>
+          <strong class="grow" data-i18n="共享存储">Shared storage</strong>
           <span id="advGlobalInfo" class="muted">--</span>
         </div>
         <div class="upgrade-body">
-          <div class="hint">
-            所有高级键定义共用 OBA 记录区的 4096 字节（32 字节头 + 4064 字节记录区），单类型可占满全部空闲空间；
-            每条记录只占实际载荷大小。时间参数（combo term_ms/tap_hold_ms、MT tap_ms/tap_hold_ms、TGL tap_ms、
-            MACRO/END tap_hold_ms）随定义保存，不再有全局时间配置。
+          <div class="hint" data-i18n="所有高级键定义共用 OBA 记录区的 4096 字节（32 字节头 + 4064 字节记录区），单类型可占满全部空闲空间；每条记录只占实际载荷大小。时间参数（combo term_ms/tap_hold_ms、MT tap_ms/tap_hold_ms、TGL tap_ms、MACRO/END tap_hold_ms）随定义保存，不再有全局时间配置。">
+            All advanced-key definitions share a 4096-byte OBA record area (32-byte header + 4064-byte records). One type can use all free space, and each record uses only its payload size. Timing values are stored with each definition; there is no global timing table.
           </div>
         </div>
       </section>
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">恢复出厂设置</strong>
-          <span class="muted">按高级键类型</span>
+          <strong class="grow" data-i18n="恢复出厂设置">Factory reset</strong>
+          <span class="muted" data-i18n="按高级键类型">By advanced-key type</span>
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
-            <label>类型
+            <label><span data-i18n="类型">Type</span>
               <select id="advResetType">
-                <option value="0">COMBO 组合键</option>
-                <option value="1">SHORTCUT 快捷键</option>
-                <option value="2">REPLACE 替换</option>
-                <option value="3">MACRO 宏</option>
-                <option value="4">MT 长按点按</option>
-                <option value="5">TGL 切换</option>
-                <option value="6">SOCD 方向净化</option>
-                <option value="7">RS 快速切换</option>
-                <option value="8">MPT 多段触发</option>
-                <option value="9">END 松手附加键</option>
-                <option value="10">DKS 动态键程</option>
+                <option value="0" data-i18n="COMBO 组合键">COMBO</option>
+                <option value="1" data-i18n="SHORTCUT 快捷键">SHORTCUT</option>
+                <option value="2" data-i18n="REPLACE 替换">REPLACE</option>
+                <option value="3" data-i18n="MACRO 宏">MACRO</option>
+                <option value="4" data-i18n="MT 长按点按">MT tap/hold</option>
+                <option value="5" data-i18n="TGL 切换">TGL toggle</option>
+                <option value="6" data-i18n="SOCD 方向净化">SOCD</option>
+                <option value="7" data-i18n="RS 快速切换">RS rapid switch</option>
+                <option value="8" data-i18n="MPT 多段触发">MPT multi-point</option>
+                <option value="9" data-i18n="END 松手附加键">END release key</option>
+                <option value="10" data-i18n="DKS 动态键程">DKS dynamic travel</option>
               </select>
             </label>
-            <button id="btnAdvResetType" class="danger" disabled>恢复该类型</button>
+            <button id="btnAdvResetType" class="danger" disabled data-i18n="恢复该类型">Reset This Type</button>
           </div>
-          <div class="hint">
-            只恢复所选类型：清空该类型全部定义并清掉映射到该类型的键位，其他类型保留。
+          <div class="hint" data-i18n="只恢复所选类型：清空该类型全部定义并清掉映射到该类型的键位，其他类型保留。">
+            Resets only the selected type: clears its definitions and mapped keys, and leaves other types unchanged.
           </div>
         </div>
       </section>
 
       <section class="interface">
         <div class="interface-head">
-          <strong class="grow">宏步骤（当前宏槽位）</strong>
+          <strong class="grow" data-i18n="宏步骤（当前宏槽位）">Macro steps (current slot)</strong>
           <span id="advStepInfo" class="muted">--</span>
         </div>
-        <div class="hint">每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 0 表示纯延时。每个宏槽位独立保存最多 100 步。<br>
-          点击“开始录制”后，在页面聚焦状态下直接按键，会按实际按下/抬起事件和毫秒间隔记录为 DOWN/UP 步骤；录制期间页面会拦截按键默认行为，浏览器/系统保留快捷键可能无法录制。</div>
+        <div class="hint"><span data-i18n="每行：delay_ms op code。op：0=TAP、1=DOWN、2=UP；code 0 表示纯延时。每个宏槽位独立保存最多 100 步。">Each line is delay_ms op code. op: 0=TAP, 1=DOWN, 2=UP. code 0 is delay only. Each macro slot stores up to 100 steps.</span><br>
+          <span data-i18n="点击“开始录制”后，在页面聚焦状态下直接按键，会按实际按下/抬起事件和毫秒间隔记录为 DOWN/UP 步骤；录制期间页面会拦截按键默认行为，浏览器/系统保留快捷键可能无法录制。">After Start Recording, press keys while this page is focused. Down/up events and millisecond gaps are stored as DOWN/UP steps. The page blocks default key actions while recording, so some browser or system shortcuts may not be captured.</span></div>
         <textarea id="advSteps" class="adv-steps" rows="8" spellcheck="false"></textarea>
         <div class="upgrade-row">
-          <button id="btnAdvStepsRecord" class="secondary" disabled>开始录制</button>
-          <span id="advRecordState" class="muted">未录制</span>
+          <button id="btnAdvStepsRecord" class="secondary" disabled data-i18n="开始录制">Start Recording</button>
+          <span id="advRecordState" class="muted" data-i18n="未录制">Not recording</span>
         </div>
         <div class="upgrade-row">
-          <label>起始 <input id="advStepStart" type="number" min="0" max="99" value="0"></label>
-          <label>数量 <input id="advStepCount" type="number" min="1" max="100" value="1"></label>
-          <button id="btnAdvStepsRead" class="secondary" disabled>读取步骤</button>
-          <button id="btnAdvStepsSave" class="secondary" disabled>保存步骤</button>
+          <label><span data-i18n="起始">Start</span> <input id="advStepStart" type="number" min="0" max="99" value="0"></label>
+          <label><span data-i18n="数量">Count</span> <input id="advStepCount" type="number" min="1" max="100" value="1"></label>
+          <button id="btnAdvStepsRead" class="secondary" disabled data-i18n="读取步骤">Read Steps</button>
+          <button id="btnAdvStepsSave" class="secondary" disabled data-i18n="保存步骤">Save Steps</button>
         </div>
       </section>
     </section>
@@ -497,72 +553,72 @@
     <section id="view-calib" class="view">
       <section class="interface keyboard-card">
         <div class="kc-panel">
+          <div class="view-kicker">
+            <strong data-i18n="校准">Calibration</strong>
+            <span data-i18n="开始校准后，把每个按键按到底再完全松开">After calibration starts, press each key fully down and release it completely</span>
+          </div>
           <div id="calibKeyboard" class="keyboard"></div>
-          <div id="calibKeyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
+          <div id="calibKeyboardEmpty" class="keyboard-empty" data-i18n="连接设备后显示按键布局">Connect a device to show the layout</div>
         </div>
       </section>
       <div class="calib-workspace">
         <section class="interface calib-panel">
         <div class="interface-head">
-          <strong class="grow">按键校准</strong>
-          <span id="calibStatus" class="muted">校准 --</span>
+          <strong class="grow" data-i18n="按键校准">Key Calibration</strong>
+          <span id="calibStatus" class="muted" data-i18n="校准 --">Calibration --</span>
         </div>
-        <div class="hint">
-          进入本页自动读取校准状态与自校准配置。开始校准后，依次把每个按键按压到底
-          再完全松开，让设备记录每个按键的量程；点击完成校准时保存量程并重新计算触发
-          曲线，停止校准则放弃本次采样。自校准是设备上电后的自动校准开关，保存在
-          板载信息里，勾选变化后立即下发。
-          sensor 上报开启后，设备按固定频率把所有按键sensor的数据发到上位机，
-          键盘上会实时显示行程（mm）；点击按键可查看该键最近 10 秒的曲线，
-          可切换 dist/val 与滤波前后对比，支持极值线、暂停缩放和录制导出。
+        <div class="hint" data-i18n="进入本页会自动读取校准状态。开始校准后，依次把每个按键按压到底再完全松开。完成后会保存量程；停止校准则放弃本次采样。自校准会在设备上电后自动执行。打开行程监测后，键盘上会实时显示每个按键的行程，点击按键可查看曲线。">
+          This page loads calibration status automatically. After starting, press each key fully down and release it. Finish saves the range; Stop discards this session. Auto-calibration runs after power-on. With travel monitoring on, each key shows live travel; click a key to view its curve.
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
-            <button id="btnCalibStart" class="secondary" disabled>开始校准</button>
-            <button id="btnCalibFinish" disabled>完成校准</button>
-            <button id="btnCalibStop" class="secondary" disabled>停止校准</button>
+            <button id="btnCalibStart" class="secondary" disabled data-i18n="开始校准">Start Calibration</button>
+            <button id="btnCalibFinish" disabled data-i18n="完成校准">Finish Calibration</button>
+            <button id="btnCalibStop" class="secondary" disabled data-i18n="停止校准">Stop Calibration</button>
           </div>
           <div class="upgrade-row">
-            <label><input id="chkAutoCalib" type="checkbox" disabled> 自校准（修改后自动保存）</label>
+            <label><input id="chkAutoCalib" type="checkbox" disabled> <span data-i18n="自校准（修改后自动保存）">Auto-calibration (saved when changed)</span></label>
           </div>
           <div class="upgrade-row">
-            <label><input id="chkSensorRpt" type="checkbox" disabled> sensor 上报</label>
-            <label>频率
+            <label><input id="chkSensorRpt" type="checkbox" disabled> <span data-i18n="行程监测">Travel monitor</span></label>
+            <label><span data-i18n="频率">Rate</span>
               <input id="numSensorFreq" class="sensor-freq" type="number"
                      min="1" max="8000" step="1" value="50" disabled> Hz
             </label>
-            <span id="calibSensorState" class="muted">sensor 上报未开启</span>
+            <span id="calibSensorState" class="muted" data-i18n="sensor 上报未开启">Sensor reporting is off</span>
           </div>
-          <div id="calibState" class="hint">连接后可执行校准。</div>
+          <div id="calibState" class="hint" data-i18n="连接后可执行校准。">Connect to run calibration.</div>
         </div>
         </section>
         <section class="interface sensor-panel">
           <div class="interface-head">
-            <strong id="sensorChartTitle" class="grow">sensor 曲线</strong>
-            <span id="sensorChartValue" class="muted">选择按键查看曲线</span>
+            <strong id="sensorChartTitle" class="grow" data-i18n="行程曲线">Travel curve</strong>
+            <span id="sensorChartValue" class="muted" data-i18n="选择按键查看曲线">Select a key to view the curve</span>
           </div>
           <div class="sensor-toolbar">
-            <label for="selSensorMetric">格式</label>
+            <label for="selSensorMetric" data-i18n="格式">Format</label>
             <select id="selSensorMetric">
-              <option value="3">行程 dist 对比</option>
-              <option value="2">传感器值 val 对比</option>
-              <option value="1">行程 dist</option>
-              <option value="0">传感器值 val</option>
+              <option value="3" data-i18n="行程 dist 对比">Travel dist compare</option>
+              <option value="2" data-i18n="传感器值 val 对比">Sensor val compare</option>
+              <option value="1" data-i18n="行程 dist">Travel dist</option>
+              <option value="0" data-i18n="传感器值 val">Sensor val</option>
             </select>
             <label class="check"><input id="chkSensorShowRaw" type="checkbox" checked> raw</label>
             <label class="check"><input id="chkSensorShowFiltered" type="checkbox" checked> flt</label>
-            <label class="check"><input id="chkSensorExtrema" type="checkbox" checked> 极值线</label>
-            <button id="btnSensorPause" class="secondary" disabled>暂停</button>
-            <button id="btnSensorZoomOut" class="secondary" disabled>缩小</button>
-            <button id="btnSensorZoomIn" class="secondary" disabled>放大</button>
-            <button id="btnSensorReset" class="secondary" disabled>复位</button>
+            <label class="check"><input id="chkSensorExtrema" type="checkbox" checked> <span data-i18n="极值线">Extrema</span></label>
+            <button id="btnSensorPause" class="secondary" disabled data-i18n="暂停">Pause</button>
+            <button id="btnSensorZoomOut" class="secondary" disabled data-i18n="缩小">Zoom out</button>
+            <button id="btnSensorZoomIn" class="secondary" disabled data-i18n="放大">Zoom in</button>
+            <button id="btnSensorReset" class="secondary" disabled data-i18n="复位">Reset</button>
             <button id="btnSensorRecord" class="secondary" disabled
-              title="独立录制当前按键的连续数据，不受 10s 窗口限制（上限 50 万条）">开始录制</button>
-            <button id="btnSensorRecordClear" class="secondary" hidden>清除录制</button>
-            <span id="sensorRecordState" class="muted">未录制</span>
+              data-i18n="开始录制" data-i18n-title="独立录制当前按键的连续数据，不受 10s 窗口限制（上限 50 万条）"
+              title="Record continuous data for the current key, independent of the 10 s window (up to 500,000 samples)">Start Recording</button>
+            <button id="btnSensorRecordClear" class="secondary" hidden data-i18n="清除录制">Clear Recording</button>
+            <span id="sensorRecordState" class="muted" data-i18n="未录制">Not recording</span>
             <button id="btnSensorExport" class="secondary" disabled
-              title="导出当前按键的曲线数据（Excel）">导出 Excel</button>
-            <span id="sensorZoomState" class="muted">滚轮缩放 / 拖动平移</span>
+              data-i18n="导出 Excel" data-i18n-title="导出当前按键的曲线数据（Excel）"
+              title="Export the current key curve as Excel">Export Excel</button>
+            <span id="sensorZoomState" class="muted" data-i18n="滚轮缩放 / 拖动平移">Wheel to zoom / drag to pan</span>
           </div>
           <div class="sensor-chart-body">
             <canvas id="sensorChart"></canvas>
@@ -572,18 +628,42 @@
     </section>
 
     <section id="view-debug" class="view">
+      <section class="interface debug-tools">
+        <div class="interface-head">
+          <strong class="grow" data-i18n="调试选项">Debug options</strong>
+        </div>
+        <div class="upgrade-body">
+          <div class="upgrade-row">
+            <label><input id="chkAllInterfaces" type="checkbox"> <span data-i18n="尝试占用全部接口">Try to claim all interfaces</span></label>
+            <label><span data-i18n="显示">Display</span>
+              <select id="displayMode">
+                <option value="text" data-i18n="文本">Text</option>
+                <option value="hex">HEX</option>
+              </select>
+            </label>
+            <label><span data-i18n="发送">Send</span>
+              <select id="inputMode">
+                <option value="text" data-i18n="文本">Text</option>
+                <option value="hex">HEX</option>
+              </select>
+            </label>
+            <label><input id="chkLf" type="checkbox" checked> <span data-i18n="文本追加 LF">Append LF to text</span></label>
+            <button id="btnClear" class="secondary" data-i18n="清空日志">Clear Log</button>
+          </div>
+        </div>
+      </section>
       <div id="layout-bottom">
         <section id="left">
           <section id="interfaces">
             <div class="interface">
-              <div class="interface-head"><strong>尚未连接</strong></div>
-              <div class="hint">连接后会列出所有接口、端点和 claim 结果。</div>
+              <div class="interface-head"><strong data-i18n="尚未连接">Not connected</strong></div>
+              <div class="hint" data-i18n="连接后会列出所有接口、端点和 claim 结果。">After connecting, this lists interfaces, endpoints, and claim results.</div>
             </div>
           </section>
         </section>
         <section id="right">
           <div id="log-head">
-            <strong class="grow">数据日志</strong>
+            <strong class="grow" data-i18n="数据日志">Data log</strong>
             <span id="traffic" class="muted">RX 0 B · TX 0 B</span>
           </div>
           <pre id="log"></pre>
@@ -592,29 +672,33 @@
     </section>
   </main>
 </div>
+</div>
 
-  <script src="./js/core.js?v=9"></script>
+  <script src="./js/brand.js?v=1"></script>
+  <script src="./js/i18n.js?v=4"></script>
+  <script src="./js/i18n/en.js?v=1"></script>
+  <script src="./js/core.js?v=11"></script>
   <script src="./js/protocol/rotgen.js?v=2"></script>
-  <script src="./js/protocol/rotcc.js?v=17"></script>
-  <script src="./js/cc/client.js?v=1"></script>
-  <script src="./js/cc/endpoint.js"></script>
-  <script src="./js/cc/request.js?v=1"></script>
-  <script src="./js/cc/device-info.js"></script>
-  <script src="./js/cc/system.js?v=6"></script>
-  <script src="./js/cc/gamepad.js?v=6"></script>
+  <script src="./js/protocol/rotcc.js?v=18"></script>
+  <script src="./js/cc/client.js?v=2"></script>
+  <script src="./js/cc/endpoint.js?v=2"></script>
+  <script src="./js/cc/request.js?v=2"></script>
+  <script src="./js/cc/device-info.js?v=2"></script>
+  <script src="./js/cc/system.js?v=7"></script>
+  <script src="./js/cc/gamepad.js?v=7"></script>
   <script src="./js/xlsx.js?v=1"></script>
-  <script src="./js/cc/calib.js?v=18"></script>
-  <script src="./js/cc/sensor.js?v=4"></script>
-  <script src="./js/keymap/data.js?v=4"></script>
-  <script src="./js/keymap/picker.js?v=5"></script>
-  <script src="./js/keymap/keyboard.js?v=6"></script>
-  <script src="./js/keymap/params.js"></script>
-  <script src="./js/keymap/axis.js?v=2"></script>
-  <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/cc/adv.js?v=29"></script>
-  <script src="./js/ui.js?v=7"></script>
-  <script src="./js/interfaces.js?v=4"></script>
-  <script src="./js/keymap/layers.js?v=2"></script>
-  <script src="./js/app.js?v=16"></script>
+  <script src="./js/cc/calib.js?v=19"></script>
+  <script src="./js/cc/sensor.js?v=5"></script>
+  <script src="./js/keymap/data.js?v=5"></script>
+  <script src="./js/keymap/picker.js?v=6"></script>
+  <script src="./js/keymap/keyboard.js?v=7"></script>
+  <script src="./js/keymap/params.js?v=2"></script>
+  <script src="./js/keymap/axis.js?v=3"></script>
+  <script src="./js/firmware.js?v=2"></script>
+  <script src="./js/cc/adv.js?v=30"></script>
+  <script src="./js/ui.js?v=9"></script>
+  <script src="./js/interfaces.js?v=6"></script>
+  <script src="./js/keymap/layers.js?v=3"></script>
+  <script src="./js/app.js?v=20"></script>
 </body>
 </html>

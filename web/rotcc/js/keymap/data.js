@@ -236,15 +236,15 @@ function kcDescribe(code) {
     case 0:
       return KC_USAGE_NAMES[usage] || `KBD 0x${usage.toString(16).padStart(2, '0')}`;
     case 1:
-      return KC_SYS_NAMES[usage] || `SYS 0x${usage.toString(16).padStart(2, '0')}`;
+      return tn(KC_SYS_NAMES[usage] || `SYS 0x${usage.toString(16).padStart(2, '0')}`);
     case 2: {
       const cc = (code >>> 16) & 0xffff;
-      return KC_CSM_NAMES[cc] || `CSM 0x${cc.toString(16).padStart(4, '0')}`;
+      return tn(KC_CSM_NAMES[cc] || `CSM 0x${cc.toString(16).padStart(4, '0')}`);
     }
     case 3: {
       const sy = (code >>> 6) & 0x1f;
       const co = (code >>> 16) & 0xffff;
-      const name = KC_ADV_NAMES[sy] || `ADV ${sy}`;
+      const name = tn(KC_ADV_NAMES[sy] || `ADV ${sy}`);
       return co !== 0 ? `${name}(${co})` : name;
     }
     case 4: {
@@ -253,19 +253,19 @@ function kcDescribe(code) {
         const co = (code >>> 16) & 0xffff;
         const names = [];
         for (let bit = 0; bit < 8; bit++) {
-          if (co & (1 << bit)) names.push(KC_MS_BTN_NAMES[1 << bit]);
+          if (co & (1 << bit)) names.push(tn(KC_MS_BTN_NAMES[1 << bit]));
         }
-        return names.length > 0 ? names.join('+') : `MS 按键 0x${co.toString(16)}`;
+        return names.length > 0 ? names.join('+') : tfmt`MS 按键 0x${co.toString(16)}`;
       }
-      return KC_MS_NAMES[sy] || `MS 0x${sy.toString(16).padStart(2, '0')}`;
+      return tn(KC_MS_NAMES[sy] || `MS 0x${sy.toString(16).padStart(2, '0')}`);
     }
     case 5: {
       const sy = (code >>> 6) & 0x1f;
       const md = (code >>> 11) & 0x07;
       const co = (code >>> 16) & 0xffff;
       const names = md === 1 ? KC_GP_XBOX_NAMES : KC_GP_CLASSIC_NAMES;
-      const name = names[sy] || `GP ${sy}`;
-      return `${md === 1 ? 'Xbox' : '经典'}·${name}${co !== 0 ? `(${co})` : ''}`;
+      const name = tn(names[sy] || `GP ${sy}`);
+      return tfmt`${md === 1 ? 'Xbox' : tn('经典')}·${name}${co !== 0 ? `(${co})` : ''}`;
     }
     case 6: {
       const sub = (code >>> 6) & 0x1f;
@@ -278,7 +278,7 @@ function kcDescribe(code) {
           6: '速度+', 7: '速度-', 8: '速度设为',
           9: '灯效开关'
         };
-        const name = actions[fy] || `灯效动作${fy}`;
+        const name = tn(actions[fy] || tfmt`灯效动作${fy}`);
         const showDetail = (fy === 2) || (fy === 5) || (fy === 8) ||
           (((fy === 3) || (fy === 4) || (fy === 6) || (fy === 7)) && (detail !== 0));
         return showDetail ? `${name}(${detail})` : name;
@@ -286,7 +286,7 @@ function kcDescribe(code) {
       const fnNames = { 0: 'FN', 2: '蓝牙', 3: '2.4G', 4: '显示', 5: '快捷' };
       if (fnNames[sub] !== undefined) {
         const index = (sub === 0 && detail >= 0xf0) ? detail - 0xf0 : detail;
-        return `${fnNames[sub]}${index}`;
+        return `${tn(fnNames[sub])}${index}`;
       }
       return `FN${sub}:${detail.toString(16).padStart(4, '0')}`;
     }

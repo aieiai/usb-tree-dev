@@ -4,10 +4,10 @@
 
 async function writeCcFrame(target, data, label) {
   if (!device || !device.opened || !target.link.claimed) {
-    throw new Error(`Interface ${target.link.number} 不可用`);
+    throw new Error(tfmt`Interface ${target.link.number} 不可用`);
   }
   if (data.length > target.packetSize) {
-    throw new Error(`CC 帧超过端点 MPS ${target.packetSize} 字节`);
+    throw new Error(tfmt`CC 帧超过端点 MPS ${target.packetSize} 字节`);
   }
   const result = await device.transferOut(target.epOut.endpointNumber, data);
   if (result.status !== 'ok') {
@@ -15,7 +15,7 @@ async function writeCcFrame(target, data, label) {
   }
   if (result.bytesWritten !== data.length) {
     throw new Error(
-      `transferOut 只提交了 ${result.bytesWritten}/${data.length} 字节`
+      tfmt`transferOut 只提交了 ${result.bytesWritten}/${data.length} 字节`
     );
   }
   txBytes += data.length;
@@ -40,7 +40,7 @@ async function makeCcClient(target, { bytes = null, crc32 = 0, onProgress = null
   if (!target.link.claimed) {
     const claimed = await claimLink(target.link);
     if (!claimed || !target.link.claimed) {
-      throw new Error(`Interface ${target.link.number} 占用失败`);
+      throw new Error(tfmt`Interface ${target.link.number} 占用失败`);
     }
   }
 
@@ -98,7 +98,7 @@ function ccDetachRxClient(client) {
 /* 一次性请求：共用常驻分发器，结束只摘客户端，不摘分发器。 */
 async function ccCall(target, handler) {
   if (ccRxClient) {
-    throw new Error('CC 接收通道正在被其他功能使用');
+    throw new Error(t('CC 接收通道正在被其他功能使用'));
   }
 
   let client = null;

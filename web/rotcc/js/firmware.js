@@ -38,7 +38,7 @@ function formatDuration(milliseconds) {
 
 function renderFirmwareDuration(milliseconds) {
   $firmwareDuration.textContent =
-    milliseconds > 0 ? `总用时 ${formatDuration(milliseconds)}` : '总用时 --';
+    milliseconds > 0 ? t('总用时 {duration}', { duration: formatDuration(milliseconds) }) : t('总用时 --');
 }
 
 function tickFirmwareDuration() {
@@ -51,7 +51,7 @@ function startFirmwareDuration() {
   if (firmwareDurationTimer) clearInterval(firmwareDurationTimer);
   firmwareLastDurationMs = 0;
   firmwareStartedAt = monotonicNow();
-  $firmwareDuration.textContent = '总用时 0.00 s';
+  $firmwareDuration.textContent = t('总用时 0.00 s');
   firmwareDurationTimer = setInterval(tickFirmwareDuration, 100);
 }
 
@@ -104,23 +104,23 @@ async function sendCcAbort(target) {
     packCcMessage(CC.CMD_UPGRADE, CC.UPGRADE_REQUEST, 0, payload)
   );
   await writeCcFrame(target, frame, 'STOP').catch(error => {
-    appendLine(`[CC] 发送取消帧失败：${error.message || error}`, 'warn');
+    appendLine(tfmt`[CC] 发送取消帧失败：${error.message || error}`, 'warn');
   });
 }
 
 async function startFirmwareUpgrade() {
   if (isFirmwareActive()) return;
   if (kcBusy || sysBusy || ccQueryPromise !== null) {
-    setFirmwareState('CC 通道忙，请稍后再试。', 'err');
+    setFirmwareState(t('CC 通道忙，请稍后再试。'), 'err');
     return;
   }
   const file = $firmwareFile.files[0];
   if (!file) {
-    setFirmwareState('请选择升级文件。', 'err');
+    setFirmwareState(t('请选择升级文件。'), 'err');
     return;
   }
   if (!device || !device.opened) {
-    setFirmwareState('请先连接设备。', 'err');
+    setFirmwareState(t('请先连接设备。'), 'err');
     return;
   }
 
@@ -134,29 +134,29 @@ async function startFirmwareUpgrade() {
   try {
     target = findCcTarget();
     if (!target) {
-      throw new Error('没有找到 CC Interface 1 的 IN/OUT 端点');
+      throw new Error(t('没有找到 CC Interface 1 的 IN/OUT 端点'));
     }
     appendLine(
-      `[CC] 固件端点：IN=${target.epIn.packetSize} B，` +
+      tfmt`[CC] 固件端点：IN=${target.epIn.packetSize} B，` +
       `OUT=${target.epOut.packetSize} B，USB=${device.speed || 'unknown'}，` +
-      `单帧数据=${target.maxDataSize} B`
+      tfmt`单帧数据=${target.maxDataSize} B`
     );
 
-    setFirmwareState(`读取文件 ${file.name} ...`);
+    setFirmwareState(tfmt`读取文件 ${file.name} ...`);
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length === 0) {
-      throw new Error('升级文件为空');
+      throw new Error(t('升级文件为空'));
     }
     if (bytes.length > 256 * 1024) {
-      throw new Error('升级文件超过 256 KiB 槽容量');
+      throw new Error(t('升级文件超过 256 KiB 槽容量'));
     }
     const bootAtPlain = bytes.length > 0xC00 && bytes[0xC00] === 0xbf;
     const bootAtExip = bytes.length > 0x1000 && bytes[0x1000] === 0xbf;
     if (!bootAtPlain && !bootAtExip) {
-      throw new Error('升级文件不是有效的应用镜像（未找到 0xBF 启动头）');
+      throw new Error(t('升级文件不是有效的应用镜像（未找到 0xBF 启动头）'));
     }
     if (!device || !device.opened || !links.includes(target.link)) {
-      throw new Error('设备已断开');
+      throw new Error(t('设备已断开'));
     }
     const crc32 = ccCrc32(bytes);
     updateFirmwareProgress(0, bytes.length);
@@ -171,38 +171,38 @@ async function startFirmwareUpgrade() {
 
     ccAttachRxClient(target, current);
 
-    setFirmwareState(`正在通过 CC 升级 ${file.name}（${formatByteCount(bytes.length)}）...`);
+    setFirmwareState(tfmt`正在通过 CC 升级 ${file.name}（${formatByteCount(bytes.length)}）...`);
     await current.run();
     succeeded = true;
     const durationMs = stopFirmwareDuration();
     setFirmwareState(
-      `设备校验完成：${file.name}，总用时 ${formatDuration(durationMs)}`
+      tfmt`设备校验完成：${file.name}，总用时 ${formatDuration(durationMs)}`
     );
     appendLine(
-      `[CC] ${file.name} 升级完成，共 ${bytes.length} 字节，` +
-      `总用时 ${formatDuration(durationMs)}（${Math.round(durationMs)} ms）`,
+      tfmt`[CC] ${file.name} 升级完成，共 ${bytes.length} 字节，` +
+      tfmt`总用时 ${formatDuration(durationMs)}（${Math.round(durationMs)} ms）`,
       ''
     );
   } catch (error) {
     const durationMs = stopFirmwareDuration();
     if ((current && current.cancelled) || error instanceof CcAbortError) {
       setFirmwareState(
-        `CC 传输已取消，总用时 ${formatDuration(durationMs)}`,
+        tfmt`CC 传输已取消，总用时 ${formatDuration(durationMs)}`,
         'warn'
       );
       appendLine(
-        `[CC] 传输已取消，总用时 ${formatDuration(durationMs)}` +
+        tfmt`[CC] 传输已取消，总用时 ${formatDuration(durationMs)}` +
         `（${Math.round(durationMs)} ms）`,
         'warn'
       );
     } else {
       const message = error.message || String(error);
       setFirmwareState(
-        `升级失败：${message}，总用时 ${formatDuration(durationMs)}`,
+        tfmt`升级失败：${message}，总用时 ${formatDuration(durationMs)}`,
         'err'
       );
       appendLine(
-        `[CC 失败] ${message}，总用时 ${formatDuration(durationMs)}` +
+        tfmt`[CC 失败] ${message}，总用时 ${formatDuration(durationMs)}` +
         `（${Math.round(durationMs)} ms）`,
         'err'
       );
@@ -221,7 +221,7 @@ async function startFirmwareUpgrade() {
 
 function cancelFirmwareUpgrade() {
   if (!firmwareSession) return;
-  setFirmwareState('正在取消 CC 传输...', 'warn');
+  setFirmwareState(t('正在取消 CC 传输...'), 'warn');
   firmwareSession.cancel();
 }
 

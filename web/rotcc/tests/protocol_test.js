@@ -35,11 +35,23 @@ const sandbox = {
       return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     }
     return new Uint8Array(data);
+  },
+  localStorage: {
+    getItem() { return null; },
+    setItem() {}
+  },
+  document: {
+    documentElement: {},
+    title: '',
+    querySelectorAll() { return []; }
   }
 };
 const context = vm.createContext(sandbox);
 
 for (const file of [
+  'js/brand.js',
+  'js/i18n.js',
+  'js/i18n/en.js',
   'js/protocol/rotgen.js',
   'js/protocol/rotcc.js',
   'js/cc/client.js',
@@ -715,7 +727,7 @@ async function main() {
         payload: Uint8Array.of(8, 6, 0, 0),
         label: '非法范围'
       }),
-      /参数错误/
+      /Invalid argument/
     );
     await assert.rejects(
       client.readPayload(CC.CMD_KC, CC.KC_GET, 8, {
@@ -723,7 +735,7 @@ async function main() {
         payload: Uint8Array.of(40, 50, 0, 0),
         label: '越界范围'
       }),
-      /参数错误/
+      /Invalid argument/
     );
     await assert.rejects(
       client.readPayload(CC.CMD_KC, CC.KC_GET, 8, {
@@ -731,7 +743,7 @@ async function main() {
         payload: Uint8Array.of(6, 8),
         label: '查询帧缺少保留字节'
       }),
-      /参数错误/
+      /Invalid argument/
     );
     await assert.rejects(
       client.statusRequest(CC.CMD_KC, CC.KC_SET, {
@@ -739,7 +751,7 @@ async function main() {
         payload: Uint8Array.of(6, 8, 1, 2, 3, 4, 5, 6, 7, 8),
         label: '设置帧带多个条目'
       }),
-      /参数错误/
+      /Invalid argument/
     );
   });
 
@@ -875,7 +887,7 @@ async function main() {
         payload: Uint8Array.of(30, 30, 0, 0, 9, 0),
         label: '设置非法轴体'
       }),
-      /参数错误/
+      /Invalid argument/
     );
   });
 
@@ -909,7 +921,7 @@ async function main() {
         payload: Uint8Array.of(CC.CALIB_STA_DONE, 0),
         label: '未开始就完成'
       }),
-      /失败/
+      /Failed/
     );
 
     await assert.rejects(
@@ -917,7 +929,7 @@ async function main() {
         payload: Uint8Array.of(0x83, 0),
         label: '非法校准状态'
       }),
-      /参数错误/
+      /Invalid argument/
     );
 
     payload = await client.readPayload(CC.CMD_CALIB, CC.CALIB_AUTO_GET, 2, {
@@ -939,7 +951,7 @@ async function main() {
         payload: Uint8Array.of(2, 0),
         label: '非法自校准参数'
       }),
-      /参数错误/
+      /Invalid argument/
     );
   });
 
@@ -1014,10 +1026,11 @@ async function main() {
     );
 
     const lines = api.upgradeInfoLines(info);
-    assert(lines.some(line => line.includes('运行 APP1')));
+    assert(lines.some(line => line.includes('running APP1')));
+
     assert(lines.some(line => line.includes('APP1 SW 290')));
     assert(lines.some(line => line.includes('APP2 SW 301')));
-    assert(lines.some(line => line.includes('匹配')));
+    assert(lines.some(line => line.includes('match')));
     assert(lines.some(line => line.includes('boot head=0xc00')));
     assert(lines.some(line => line.includes('v1.1.0-release+12345678')));
   });
@@ -1053,7 +1066,7 @@ async function main() {
     target.dropNextDataResponse = true;
     const bytes = new Uint8Array(100).fill(0x5a);
     const { client: up } = makeUpgradeClient(target, bytes);
-    await assert.rejects(up.run(), /超时/);
+    await assert.rejects(up.run(), /timed out|Timeout|超时/);
     assert.strictEqual(target.upgrade.data.length, 1, '首帧之后不应继续发送');
     assert.strictEqual(target.upgrade.data[0].length, 48);
   });

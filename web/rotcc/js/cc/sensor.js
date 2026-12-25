@@ -47,6 +47,10 @@ const SENSOR_DAT_TY_LABELS = {
   [CC.SENSOR_DAT_CMP_VAL]: '传感器值 val 对比',
   [CC.SENSOR_DAT_CMP_DIST]: '行程 dist 对比'
 };
+
+function sensorDatTyLabel(ty) {
+  return t(SENSOR_DAT_TY_LABELS[ty] || '');
+}
 let sensorDataTy = Number($selSensorMetric.value);
 /* 当前格式对应的曲线指标，以及是否包含滤波前数据。 */
 let sensorMetric = ((sensorDataTy === CC.SENSOR_DAT_VAL) ||
@@ -101,7 +105,7 @@ async function applySensorDataTy() {
   if (SENSOR_DAT_TY_LABELS[ty] === undefined) return;
 
   sensorSetDataTy(ty);
-  if (sensorRecording) sensorRecordStop('切换上报格式');
+  if (sensorRecording) sensorRecordStop(t('切换上报格式'));
   sensorValues.clear();
   sensorHistory = [];
   sensorHover = null;
@@ -111,7 +115,7 @@ async function applySensorDataTy() {
   drawSensorChart();
 
   if (!sensorRptEnabled || !findCcTarget()) {
-    sensorLog(`[sensor] 上报格式：${SENSOR_DAT_TY_LABELS[ty]}（开启上报后生效）`);
+    sensorLog(tfmt`[sensor] 上报格式：${SENSOR_DAT_TY_LABELS[ty]}（开启上报后生效）`);
     return;
   }
 
@@ -121,13 +125,13 @@ async function applySensorDataTy() {
     await sysCall(client =>
       client.statusRequest(CC.CMD_CALIB, CC.CALIB_SENSOR_RPT_SET, {
         payload: Uint8Array.of(1, ty),
-        label: '切换 sensor 上报格式',
+        label: t('切换 sensor 上报格式'),
         timeoutMs: 5000
       })
     );
-    sensorLog(`[sensor] 上报格式已切换为 ${label}`);
+    sensorLog(tfmt`[sensor] 上报格式已切换为 ${label}`);
   } catch (error) {
-    sensorLog(`[sensor] 切换上报格式失败：${error.message || error}`, 'err');
+    sensorLog(tfmt`[sensor] 切换上报格式失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
   }
@@ -136,11 +140,11 @@ async function applySensorDataTy() {
 function updateSensorState(text, className = 'muted') {
   if (text === undefined) {
     if (sensorRptEnabled) {
-      text = `上报 ${sensorFreqHz} Hz · ${SENSOR_DAT_TY_LABELS[sensorDataTy]} · ` +
-        `实测 ${Math.round(sensorRateHz)} Hz · 已接收 ${sensorPacketCount} 条`;
+      text = tfmt`上报 ${sensorFreqHz} Hz · ${SENSOR_DAT_TY_LABELS[sensorDataTy]} · ` +
+        tfmt`实测 ${Math.round(sensorRateHz)} Hz · 已接收 ${sensorPacketCount} 条`;
       className = 'ok';
     } else {
-      text = 'sensor 上报未开启';
+      text = t('sensor 上报未开启');
       className = 'muted';
     }
   }
@@ -156,7 +160,7 @@ function sensorRenderKeycaps() {
       el.value.textContent = label;
       el.value.classList.remove('set');
       el.root.classList.remove('pressed');
-      el.root.title = `${label} · 索引 ${index}`;
+      el.root.title = tfmt`${label} · 索引 ${index}`;
       continue;
     }
     /* 按当前上报格式显示：dist 用 mm（3 位小数即 1um），val 直接显示数值。 */
@@ -168,7 +172,7 @@ function sensorRenderKeycaps() {
     const valueText = sensorCompare
       ? `val ${data.rawVal}→${data.fltVal} · dist ${data.rawDist}→${data.fltDist} um`
       : ((sensorMetric === 'val') ? `val ${data.fltVal}` : `dist ${data.fltDist} um`);
-    el.root.title = `${label} · 索引 ${index} · ${data.trg ? 'press' : 'release'} · ${valueText}`;
+    el.root.title = tfmt`${label} · 索引 ${index} · ${data.trg ? 'press' : 'release'} · ${valueText}`;
   }
 }
 
@@ -260,7 +264,7 @@ function sensorIngestPayload(payload) {
         sensorRecording = false;
         sensorUpdateRecordState();
         sensorUpdateControls();
-        sensorLog(`[sensor] 录制达到上限 ${SENSOR_RECORD_MAX} 条，已自动停止`, 'warn');
+        sensorLog(tfmt`[sensor] 录制达到上限 ${SENSOR_RECORD_MAX} 条，已自动停止`, 'warn');
       } else {
         sensorRecordSamples.push({
           t: now,
@@ -293,7 +297,7 @@ function handleCcNotification(msg) {
     const sta = readLe32(msg.payload, 0);
     if (sta === sensorLastException) return;
     sensorLastException = sta;
-    appendLine(`[CC 异常] 状态 0x${sta.toString(16).padStart(8, '0')}`, 'err');
+    appendLine(tfmt`[CC 异常] 状态 0x${sta.toString(16).padStart(8, '0')}`, 'err');
   }
 }
 
@@ -302,13 +306,13 @@ function syncCalibSelection() {
     const selected = (index === sensorSelectedKey);
     el.root.classList.toggle('selected', selected);
     if (selected) {
-      el.root.title = `${el.root.dataset.label} · 索引 ${index} · 已选中`;
+      el.root.title = tfmt`${el.root.dataset.label} · 索引 ${index} · 已选中`;
     }
   }
 }
 
 function sensorSelectKey(index) {
-  if (sensorRecording) sensorRecordStop('切换按键');
+  if (sensorRecording) sensorRecordStop(t('切换按键'));
   sensorSelectedKey = (sensorSelectedKey === index) ? null : index;
   sensorHistory = [];
   sensorHover = null;
@@ -354,18 +358,18 @@ function sensorUpdateChartTitle() {
     ? null
     : calibKeyEls.get(sensorSelectedKey);
   if (!el) {
-    $sensorChartTitle.textContent = 'sensor 曲线';
+    $sensorChartTitle.textContent = t('sensor 曲线');
     $sensorChartValue.textContent = sensorRptEnabled
-      ? '点击上方键盘选择按键'
-      : '选择按键查看曲线';
+      ? t('点击上方键盘选择按键')
+      : t('选择按键查看曲线');
     return;
   }
 
   $sensorChartTitle.textContent =
-    `sensor 曲线 · K${sensorSelectedKey} ${el.root.dataset.label}`;
+    tfmt`sensor 曲线 · K${sensorSelectedKey} ${el.root.dataset.label}`;
   const data = sensorValues.get(sensorSelectedKey);
   if (!data) {
-    $sensorChartValue.textContent = '等待数据...';
+    $sensorChartValue.textContent = t('等待数据...');
     return;
   }
 
@@ -388,17 +392,17 @@ function sensorUpdateChartTitle() {
 function sensorUpdateRecordState() {
   const count = sensorRecordSamples.length;
   if (count === 0) {
-    $sensorRecordState.textContent = '未录制';
+    $sensorRecordState.textContent = t('未录制');
     $sensorRecordState.className = 'muted';
     return;
   }
   const spanMs = Math.round(sensorRecordSamples[count - 1].t - sensorRecordSamples[0].t);
   const keyText = `K${sensorRecordKey}`;
   if (sensorRecording) {
-    $sensorRecordState.textContent = `录制中 ${keyText} · ${count} 条 · ${spanMs} ms`;
+    $sensorRecordState.textContent = tfmt`录制中 ${keyText} · ${count} 条 · ${spanMs} ms`;
     $sensorRecordState.className = 'rec';
   } else {
-    $sensorRecordState.textContent = `已录制 ${keyText} · ${count} 条 · ${spanMs} ms`;
+    $sensorRecordState.textContent = tfmt`已录制 ${keyText} · ${count} 条 · ${spanMs} ms`;
     $sensorRecordState.className = 'muted';
   }
 }
@@ -414,7 +418,7 @@ function sensorRecordStart() {
   sensorRecording = true;
   sensorUpdateRecordState();
   sensorUpdateControls();
-  sensorLog(`[sensor] 开始录制 K${sensorRecordKey} ${sensorRecordLabel}` +
+  sensorLog(tfmt`[sensor] 开始录制 K${sensorRecordKey} ${sensorRecordLabel}` +
     `（${SENSOR_DAT_TY_LABELS[sensorRecordDataTy]}）`);
 }
 
@@ -423,8 +427,8 @@ function sensorRecordStop(reason = '') {
   sensorRecording = false;
   sensorUpdateRecordState();
   sensorUpdateControls();
-  sensorLog(`[sensor] 停止录制 K${sensorRecordKey}，共 ${sensorRecordSamples.length} 条` +
-    (reason ? `（${reason}）` : ''));
+  sensorLog(tfmt`[sensor] 停止录制 K${sensorRecordKey}，共 ${sensorRecordSamples.length} 条` +
+    (reason ? `（${reason}）` : ')'));
 }
 
 function sensorRecordClear() {
@@ -436,12 +440,12 @@ function sensorRecordClear() {
   sensorRecordSamples = [];
   sensorUpdateRecordState();
   sensorUpdateControls();
-  if (had) sensorLog('[sensor] 已清除录制数据');
+  if (had) sensorLog(t('[sensor] 已清除录制数据'));
 }
 
 function sensorToggleRecord() {
   if (sensorRecording) {
-    sensorRecordStop('手动停止');
+    sensorRecordStop(t('手动停止'));
   } else {
     sensorRecordStart();
   }
@@ -453,7 +457,7 @@ function sensorExportExcel() {
   const source = useRecord ? sensorRecordSamples : sensorHistory;
   const keyIndex = useRecord ? sensorRecordKey : sensorSelectedKey;
   if ((source.length === 0) || (keyIndex === null)) {
-    sensorLog('[sensor] 暂无可导出的数据', 'warn');
+    sensorLog(t('[sensor] 暂无可导出的数据'), 'warn');
     return;
   }
 
@@ -469,7 +473,7 @@ function sensorExportExcel() {
   const isCmp = (dataTy === CC.SENSOR_DAT_CMP_VAL) || (dataTy === CC.SENSOR_DAT_CMP_DIST);
   const base = source[0].t;
   const rows = new Array(source.length);
-  const headers = ['时间(ms)'];
+  const headers = [t('时间(ms)')];
   const widths = [14];
 
   if (isCmp) {
@@ -488,7 +492,7 @@ function sensorExportExcel() {
       widths.push(16);
     }
   }
-  headers.push('状态(1=press)');
+  headers.push(t('状态(1=press)'));
   widths.push(14);
 
   for (let i = 0; i < source.length; i++) {
@@ -524,7 +528,7 @@ function sensorExportExcel() {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 
-  sensorLog(`[sensor] 已导出${useRecord ? '录制' : '曲线'}数据 ` +
+  sensorLog(`[sensor] 已导出${useRecord ? t('录制') : t('曲线')}数据 ` +
     `K${keyIndex} ${label}（${SENSOR_DAT_TY_LABELS[dataTy]}）共 ${rows.length} 条`);
 }
 
@@ -579,23 +583,23 @@ function sensorUpdateControls() {
   const recordCount = sensorRecordSamples.length;
   if ($sensorZoomState) {
     $sensorZoomState.textContent =
-      `${sensorPaused ? '已暂停' : '实时'} · 窗口 ${formatSensorSpan(sensorViewSpanMs)}` +
-      ' · 滚轮缩放 / 拖动平移';
+      `${sensorPaused ? t('已暂停') : t('实时')} · 窗口 ${formatSensorSpan(sensorViewSpanMs)}` +
+      t(' · 滚轮缩放 / 拖动平移');
   }
-  $btnSensorPause.textContent = sensorPaused ? '继续' : '暂停';
+  $btnSensorPause.textContent = sensorPaused ? t('继续') : t('暂停');
   $btnSensorPause.disabled = !ready;
   $btnSensorZoomIn.disabled = !ready || (sensorViewSpanMs <= SENSOR_ZOOM_MIN_MS);
   $btnSensorZoomOut.disabled = !ready || (sensorViewSpanMs >= SENSOR_HISTORY_MS);
   $btnSensorReset.disabled = !ready;
   $btnSensorRecord.disabled = !ready;
-  $btnSensorRecord.textContent = sensorRecording ? '停止录制' : '开始录制';
+  $btnSensorRecord.textContent = sensorRecording ? t('停止录制') : t('开始录制');
   $btnSensorRecordClear.hidden = (recordCount === 0);
   $btnSensorRecordClear.disabled = sensorRecording;
   $chkSensorShowRaw.disabled = !sensorCompare;
   $btnSensorExport.disabled = !(recordCount > 0 || (ready && sensorHistory.length > 0));
   $btnSensorExport.title = (recordCount > 0)
     ? `导出录制数据（K${sensorRecordKey} · ${recordCount} 条）为 Excel`
-    : '导出当前按键最近 10s 的曲线数据（Excel）';
+    : t('导出当前按键最近 10s 的曲线数据（Excel）');
   $selSensorMetric.disabled = false;
 }
 
@@ -901,7 +905,7 @@ function drawSensorHover(ctx, cache, cssW, cssH) {
   ctx.stroke();
 
   const lines = [
-    `#${hover.index + 1}${hover.edge ? ' 切换点' : ''}  ${formatSensorPointOffset(sample.t - sensorViewEndMs)}`
+    `#${hover.index + 1}${hover.edge ? t(' 切换点') : ''}  ${formatSensorPointOffset(sample.t - sensorViewEndMs)}`
   ];
   if (sensorCompare) {
     lines.push(`raw val ${sample.rawVal} / dist ${(sample.rawDist / 1000).toFixed(3)} mm`);
@@ -1077,7 +1081,7 @@ function drawSensorChart() {
   ctx.font = '11px Consolas, monospace';
 
   if (sensorSelectedKey === null) {
-    drawChartMessage(ctx, cssW, cssH, '点击上方键盘选择要观察的按键');
+    drawChartMessage(ctx, cssW, cssH, t('点击上方键盘选择要观察的按键'));
     return;
   }
   if (!sensorRptEnabled) {
@@ -1170,7 +1174,7 @@ function drawSensorChart() {
     ctx.stroke();
     ctx.fillStyle = '#8b98a5';
     const label = (i === tickCount)
-      ? (sensorPaused ? '暂停' : '现在')
+      ? (sensorPaused ? t('暂停') : t('现在'))
       : formatSensorOffset(t - sensorViewEndMs);
     ctx.fillText(label, px, padT + plotH + 5);
   }
@@ -1562,7 +1566,7 @@ function startSensorMonitor() {
 }
 
 function stopSensorMonitor() {
-  if (sensorRecording) sensorRecordStop('上报停止');
+  if (sensorRecording) sensorRecordStop(t('上报停止'));
   if (sensorRenderTimer) {
     clearInterval(sensorRenderTimer);
     sensorRenderTimer = 0;
@@ -1596,7 +1600,7 @@ function sensorSetEnabled(enabled) {
 
 /* 断开连接时清空本地状态；不向设备发送任何命令。 */
 function resetSensorMonitor() {
-  if (sensorRecording) sensorRecordStop('连接断开');
+  if (sensorRecording) sensorRecordStop(t('连接断开'));
   sensorRptEnabled = false;
   sensorFreqHz = SENSOR_FREQ_DEFAULT;
   sensorSelectedKey = null;
@@ -1631,13 +1635,13 @@ async function writeSensorReport() {
     await sysCall(client =>
       client.statusRequest(CC.CMD_CALIB, CC.CALIB_SENSOR_RPT_SET, {
         payload: Uint8Array.of(enabled ? 1 : 0, sensorDataTy),
-        label: enabled ? '开启 sensor 上报' : '关闭 sensor 上报',
+        label: enabled ? t('开启 sensor 上报') : t('关闭 sensor 上报'),
         timeoutMs: 5000
       })
     );
     sensorSetEnabled(enabled);
-    setCalibState(`sensor 上报已${enabled ? '开启' : '关闭'}。`);
-    appendLine(`[CALIB] sensor 上报${enabled ? '开启' : '关闭'}`);
+    setCalibState(`sensor 上报已${enabled ? t('开启') : t('关闭')}。`);
+    appendLine(`[CALIB] sensor 上报${enabled ? t('开启') : t('关闭')}`);
   } catch (error) {
     $chkSensorRpt.checked = sensorRptEnabled;
     setCalibState(`设置 sensor 上报失败：${error.message || error}`, 'err');
@@ -1668,7 +1672,7 @@ async function writeSensorFreq() {
     await sysCall(client =>
       client.statusRequest(CC.CMD_CALIB, CC.CALIB_SENSOR_FREQ_SET, {
         payload,
-        label: '设置 sensor 上报频率',
+        label: t('设置 sensor 上报频率'),
         timeoutMs: 5000
       })
     );

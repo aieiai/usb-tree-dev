@@ -28,7 +28,7 @@ function axisReady() {
 }
 
 function axisLabel(type) {
-  return AXIS_NAMES[type] || `轴体 ${type}`;
+  return AXIS_NAMES[type] || tfmt`轴体 ${type}`;
 }
 
 function setAxisState(text, className = '') {
@@ -47,7 +47,7 @@ function renderAxisTabs() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `picker-tab${tab.id === axisTab.id ? ' active' : ''}`;
-    btn.textContent = tab.name;
+    btn.textContent = t(tab.name);
     btn.addEventListener('click', () => {
       if (kcBusy || sysBusy || isFirmwareActive()) return;
       axisTab = tab;
@@ -71,8 +71,8 @@ function renderAxisOptions() {
     $axisValue.appendChild(option);
   }
   const text = axisSupport.length
-    ? `支持 ${axisSupport.map(axisLabel).join(' / ')}`
-    : '支持列表 --';
+    ? t('支持 {list}', { list: axisSupport.map(axisLabel).join(' / ') })
+    : t('支持列表 --');
   $axisSupport.textContent = text;
   $axisListText.textContent = text;
 }
@@ -87,7 +87,7 @@ function syncAxisSelection() {
   for (const [index, el] of axisKeyEls) {
     el.root.classList.toggle('selected', axisSelected.has(index));
   }
-  $axisSelection.textContent = `已选择 ${axisSelected.size} 个键位`;
+  $axisSelection.textContent = t('已选择 {n} 个键位', { n: axisSelected.size });
   refreshControls();
 }
 
@@ -97,8 +97,8 @@ function toggleAxisKey(index) {
   else axisSelected.add(index);
   syncAxisSelection();
   setAxisState(axisSelected.size
-    ? `已选择 ${axisSelected.size} 个键位`
-    : '请选择要设置轴体的按键。');
+    ? tfmt`已选择 ${axisSelected.size} 个键位`
+    : t('请选择要设置轴体的按键。'));
 
   if ((axisSelected.size > 0) && (axisSupport.length === 0) &&
       !kcBusy && axisReady()) {
@@ -112,7 +112,7 @@ function selectAllAxisKeys() {
   axisSelected.clear();
   for (const index of axisKeyEls.keys()) axisSelected.add(index);
   syncAxisSelection();
-  setAxisState(`已选择 ${axisSelected.size} 个键位`);
+  setAxisState(tfmt`已选择 ${axisSelected.size} 个键位`);
   scheduleAxisTypeRead();
 }
 
@@ -124,7 +124,7 @@ function clearAxisSelection() {
   }
   axisSelected.clear();
   syncAxisSelection();
-  setAxisState('请选择要设置轴体的按键。');
+  setAxisState(t('请选择要设置轴体的按键。'));
 }
 
 /* 选择变化后稍等再读，避免连续点选时反复占用 CC 通道。 */
@@ -142,35 +142,35 @@ function scheduleAxisTypeRead() {
 
 async function fetchAxisSupport(client) {
   const payload = await client.readPayload(CC.CMD_AXIS, CC.AXIS_LIST, 1, {
-    label: '轴体支持列表',
+    label: t('轴体支持列表'),
     timeoutMs: 3000
   });
   axisSupport = [...payload];
   renderAxisOptions();
-  appendLine(`[AXIS] 支持 ${axisSupport.map(axisLabel).join(', ')}`);
+  appendLine(tfmt`[AXIS] 支持 ${axisSupport.map(axisLabel).join(', ')}`);
 }
 
 async function readAxisSupportList() {
   if (!axisReady()) {
-    setAxisState('请先连接设备。', 'warn');
+    setAxisState(t('请先连接设备。'), 'warn');
     return;
   }
   const target = findCcTarget();
   if (!target) {
-    setAxisState('没有找到 CC IN/OUT 端点。', 'err');
+    setAxisState(t('没有找到 CC IN/OUT 端点。'), 'err');
     return;
   }
 
   kcBusy = true;
   refreshControls();
-  setAxisState('读取支持列表...');
+  setAxisState(t('读取支持列表...'));
   try {
     await ccCall(target, client => fetchAxisSupport(client));
-    setAxisState('支持列表已读取');
+    setAxisState(t('支持列表已读取'));
     refreshControls();
   } catch (error) {
-    setAxisState(`读取失败：${error.message || error}`, 'err');
-    appendLine(`[AXIS] 支持列表读取失败：${error.message || error}`, 'err');
+    setAxisState(tfmt`读取失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[AXIS] 支持列表读取失败：${error.message || error}`, 'err');
   } finally {
     kcBusy = false;
     refreshControls();
@@ -181,16 +181,16 @@ async function readAxisSupportList() {
 /* 读取选中键所在连续区间的轴体类型：查询帧为 {start, end, rsv, rsv}，每键 4 字节。 */
 async function readAxisTypes() {
   if (!axisReady()) {
-    setAxisState('请先连接设备。', 'warn');
+    setAxisState(t('请先连接设备。'), 'warn');
     return;
   }
   if (axisSelected.size === 0) {
-    setAxisState('请先在键盘上选择按键。', 'warn');
+    setAxisState(t('请先在键盘上选择按键。'), 'warn');
     return;
   }
   const target = findCcTarget();
   if (!target) {
-    setAxisState('没有找到 CC IN/OUT 端点。', 'err');
+    setAxisState(t('没有找到 CC IN/OUT 端点。'), 'err');
     return;
   }
 
@@ -200,7 +200,7 @@ async function readAxisTypes() {
 
   kcBusy = true;
   refreshControls();
-  setAxisState('读取轴体...');
+  setAxisState(t('读取轴体...'));
   try {
     await ccCall(target, async client => {
       const entrySize = 4;
@@ -210,7 +210,7 @@ async function readAxisTypes() {
         const count = last - first + 1;
         const payload = await client.readPayload(CC.CMD_AXIS, CC.AXIS_GET, count * entrySize, {
           payload: Uint8Array.of(first & 0xff, last & 0xff, 0, 0),
-          label: `读取轴体 K${first}-${last}`,
+          label: tfmt`读取轴体 K${first}-${last}`,
           timeoutMs: 3000
         });
         for (let i = 0; i < count; i++) {
@@ -225,8 +225,8 @@ async function readAxisTypes() {
     setAxisState(text);
     appendLine(`[AXIS] ${text}`);
   } catch (error) {
-    setAxisState(`读取失败：${error.message || error}`, 'err');
-    appendLine(`[AXIS] 轴体读取失败：${error.message || error}`, 'err');
+    setAxisState(tfmt`读取失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[AXIS] 轴体读取失败：${error.message || error}`, 'err');
   } finally {
     kcBusy = false;
     refreshControls();
@@ -239,20 +239,20 @@ async function writeAxisToSelection() {
     return;
   }
   if (!axisReady()) {
-    setAxisState('请先连接设备。', 'warn');
+    setAxisState(t('请先连接设备。'), 'warn');
     return;
   }
   if (axisSelected.size === 0) {
-    setAxisState('请先在键盘上选择按键。', 'warn');
+    setAxisState(t('请先在键盘上选择按键。'), 'warn');
     return;
   }
   if (axisSupport.length === 0) {
-    setAxisState('请先读取支持列表。', 'warn');
+    setAxisState(t('请先读取支持列表。'), 'warn');
     return;
   }
   const target = findCcTarget();
   if (!target) {
-    setAxisState('没有找到 CC IN/OUT 端点。', 'err');
+    setAxisState(t('没有找到 CC IN/OUT 端点。'), 'err');
     return;
   }
 
@@ -263,7 +263,7 @@ async function writeAxisToSelection() {
   axisWriting = true;
   kcBusy = true;
   refreshControls();
-  setAxisState(`写入${axisLabel(axis)}...`);
+  setAxisState(tfmt`写入${axisLabel(axis)}...`);
   try {
     await ccCall(target, async client => {
       for (const run of runs) {
@@ -273,18 +273,18 @@ async function writeAxisToSelection() {
         writeLe32(payload, 2, axis);
         await client.statusRequest(CC.CMD_AXIS, CC.AXIS_SET, {
           payload,
-          label: `写入轴体 K${run.start}-${run.end}`,
+          label: tfmt`写入轴体 K${run.start}-${run.end}`,
           timeoutMs: 3000
         });
       }
       for (const index of indices) axisValues.set(index, axis);
     });
 
-    setAxisState(`${axisLabel(axis)} 已写入 ${indices.length} 个键位`);
-    appendLine(`[AXIS] ${axisLabel(axis)} 已写入 ${indices.length} 个键位`);
+    setAxisState(tfmt`${axisLabel(axis)} 已写入 ${indices.length} 个键位`);
+    appendLine(tfmt`[AXIS] ${axisLabel(axis)} 已写入 ${indices.length} 个键位`);
   } catch (error) {
-    setAxisState(`写入失败：${error.message || error}`, 'err');
-    appendLine(`[AXIS] 写入失败：${error.message || error}`, 'err');
+    setAxisState(tfmt`写入失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[AXIS] 写入失败：${error.message || error}`, 'err');
   } finally {
     axisWriting = false;
     kcBusy = false;

@@ -3,7 +3,7 @@
 /* ----------------------------------------------------------- CC 客户端 */
 
 class CcAbortError extends Error {
-  constructor(message = 'CC 传输已取消') {
+  constructor(message = t('CC 传输已取消')) {
     super(message);
     this.name = 'CcAbortError';
   }
@@ -22,14 +22,14 @@ function ccDispatchNotification(msg) {
   try {
     handler(msg);
   } catch (error) {
-    appendLine(`[CC 通知处理失败] ${error.message || error}`, 'err');
+    appendLine(tfmt`[CC 通知处理失败] ${error.message || error}`, 'err');
   }
 }
 
 class CcClient {
   constructor({ packetSize, write, log }) {
     if (!Number.isInteger(packetSize) || packetSize < CC.MIN_FRAME_SIZE) {
-      throw new Error(`CC 端点包大小无效：${packetSize}`);
+      throw new Error(tfmt`CC 端点包大小无效：${packetSize}`);
     }
     this.packetSize = packetSize;
     this.write = write;
@@ -43,13 +43,13 @@ class CcClient {
     if (this.cancelled) return;
     const frame = parseRotGenFrame(data);
     if (!frame) {
-      this.log(`忽略格式或 CRC 无效的响应：${toHex(data)}`, 'warn');
+      this.log(tfmt`忽略格式或 CRC 无效的响应：${toHex(data)}`, 'warn');
       return;
     }
     if ((frame.options & RG.OPT_REQUEST) !== 0) return;
     const msg = parseCcMessage(frame.payload);
     if (!msg) {
-      this.log('忽略缺少 Rot-CC 头的响应', 'warn');
+      this.log(t('忽略缺少 Rot-CC 头的响应'), 'warn');
       return;
     }
     if (msg.cmd === CC.CMD_NOTIFY) {
@@ -83,7 +83,7 @@ class CcClient {
       const msg = this.responses.shift();
       if (msg.cmd !== waiter.cmd || msg.subcmd !== waiter.subcmd) {
         this.log(
-          `忽略过期响应 cmd=0x${msg.cmd.toString(16)} ` +
+          tfmt`忽略过期响应 cmd=0x${msg.cmd.toString(16)} ` +
           `subcmd=0x${msg.subcmd.toString(16)}`,
           'warn'
         );
@@ -97,7 +97,7 @@ class CcClient {
   waitResponse(cmd, subcmd, timeoutMs, label) {
     if (this.cancelled) return Promise.reject(new CcAbortError());
     if (this.waiter) {
-      return Promise.reject(new Error('CC 接收状态冲突：已有等待中的响应'));
+      return Promise.reject(new Error(t('CC 接收状态冲突：已有等待中的响应')));
     }
 
     return new Promise((resolve, reject) => {
@@ -106,7 +106,7 @@ class CcClient {
       waiter.timer = setTimeout(() => {
         if (this.waiter !== waiter) return;
         this.waiter = null;
-        reject(new Error(`${label}超时（${timeoutMs / 1000} 秒）`));
+        reject(new Error(t('{label}超时（{sec} 秒）', { label, sec: timeoutMs / 1000 })));
       }, timeoutMs);
       this.pump();
     });
@@ -127,39 +127,39 @@ class CcClient {
 
     const frame = makeRotGenFrame(packCcMessage(cmd, subcmd, reserve, payload));
     if (frame.length > this.packetSize) {
-      throw new Error(`${label} 帧长 ${frame.length} 超过端点 MPS ${this.packetSize}`);
+      throw new Error(tfmt`${label} 帧长 ${frame.length} 超过端点 MPS ${this.packetSize}`);
     }
 
     let lastError = null;
     for (let attempt = 1; attempt <= retries; attempt++) {
       this.checkCancelled();
-      await this.write(frame, `${label}（第 ${attempt} 次）`);
+      await this.write(frame, tfmt`${label}（第 ${attempt} 次）`);
       try {
-        return await this.waitResponse(cmd, subcmd, timeoutMs, `${label}响应`);
+        return await this.waitResponse(cmd, subcmd, timeoutMs, tfmt`${label}响应`);
       } catch (error) {
         if (this.cancelled || error instanceof CcAbortError) throw error;
         lastError = error;
         if (attempt < retries) {
           this.log(
-            `${label} 失败，重试 ${attempt}/${retries}：` +
+            tfmt`${label} 失败，重试 ${attempt}/${retries}：` +
             `${error.message || error}`,
             'warn'
           );
         }
       }
     }
-    throw lastError || new Error(`${label} 发送失败`);
+    throw lastError || new Error(tfmt`${label} 发送失败`);
   }
 
   async statusRequest(cmd, subcmd, options = {}) {
     const response = await this.request(cmd, subcmd, options);
     if (response.payload.length !== 4) {
-      throw new Error(`${options.label || '请求'}响应长度异常`);
+      throw new Error(tfmt`${options.label || t('请求')}响应长度异常`);
     }
     const status = readLe32(response.payload, 0);
     if (status !== 0) {
       throw new Error(
-        `${options.label || '请求'}失败：${ccStatusText(status)}`
+        tfmt`${options.label || t('请求')}失败：${ccStatusText(status)}`
       );
     }
     return response;
@@ -172,11 +172,11 @@ class CcClient {
     }
     if (response.payload.length === 4) {
       throw new Error(
-        `${options.label || '请求'}失败：` +
+        tfmt`${options.label || t('请求')}失败：` +
         `${ccStatusText(readLe32(response.payload, 0))}`
       );
     }
-    throw new Error(`${options.label || '请求'}响应长度异常`);
+    throw new Error(tfmt`${options.label || t('请求')}响应长度异常`);
   }
 }
 
@@ -190,7 +190,7 @@ class CcUpgradeClient extends CcClient {
     this.dstAddr = dstAddr;
     this.maxDataSize = ccMaxDataSize(packetSize);
     if (this.maxDataSize < 1) {
-      throw new Error(`端点 MPS ${packetSize} 不足以承载升级数据帧`);
+      throw new Error(tfmt`端点 MPS ${packetSize} 不足以承载升级数据帧`);
     }
     this.onProgress = onProgress;
   }
@@ -207,9 +207,9 @@ class CcUpgradeClient extends CcClient {
 
   async run() {
     this.log(
-      `开始升级：${this.bytes.length} 字节，CRC32=0x` +
-      `${this.crc32.toString(16).padStart(8, '0')}；端点 MPS=${this.packetSize} B，` +
-      `单帧数据=${this.maxDataSize} B`
+      tfmt`开始升级：${this.bytes.length} 字节，CRC32=0x` +
+      tfmt`${this.crc32.toString(16).padStart(8, '0')}；端点 MPS=${this.packetSize} B，` +
+      tfmt`单帧数据=${this.maxDataSize} B`
     );
     await this.statusRequest(CC.CMD_UPGRADE, CC.UPGRADE_REQUEST, {
       payload: this.requestPayload(CC.UPGRADE_REQ_START),
@@ -233,14 +233,14 @@ class CcUpgradeClient extends CcClient {
       this.onProgress(offset, this.bytes.length);
     }
 
-    this.log('固件数据已全部确认，请求设备校验并提交');
+    this.log(t('固件数据已全部确认，请求设备校验并提交'));
     await this.statusRequest(CC.CMD_UPGRADE, CC.UPGRADE_REQUEST, {
       payload: this.requestPayload(CC.UPGRADE_REQ_FINISH),
       label: 'FINISH',
       timeoutMs: CC_END_TIMEOUT_MS
     });
     this.onProgress(this.bytes.length, this.bytes.length);
-    this.log('设备校验完成，即将重启');
+    this.log(t('设备校验完成，即将重启'));
   }
 }
 

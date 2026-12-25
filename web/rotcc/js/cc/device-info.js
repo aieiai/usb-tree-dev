@@ -67,10 +67,10 @@ function decodeUpgradeInfo(payload) {
 }
 
 function formatSlotState(index, info) {
-  if (!info.slotValid[index]) return `APP${index + 1} 无镜像`;
+  if (!info.slotValid[index]) return tfmt`APP${index + 1} ${t('无镜像')}`;
   const flags = [];
-  if (index === info.slotAct) flags.push('运行');
-  if (info.slotRetired[index]) flags.push('已退役');
+  if (index === info.slotAct) flags.push(t('运行'));
+  if (info.slotRetired[index]) flags.push(t('已退役'));
   const suffix = flags.length ? ` (${flags.join('/')})` : '';
   return `APP${index + 1} SW ${info.slotVersion[index]}${suffix}`;
 }
@@ -81,19 +81,19 @@ function upgradeInfoLines(info) {
   for (let i = 0; i < info.slotCount; i++) {
     slots.push(formatSlotState(i, info));
   }
-  const match = (ok) => (ok ? '匹配' : '不匹配');
+  const match = (ok) => (ok ? t('匹配') : t('不匹配'));
   return [
-    `升级 运行 APP${info.slotAct + 1} · 目标 APP${info.slotTag + 1} · ` +
-      `槽位 ${info.slotCount} × ${Math.round(info.slotSize / 1024)} KiB · ` +
-      `加密 ${info.encrypt ? '是' : '否'} · remap ${info.remap ? '是' : '否'} · ` +
-      `固件 ${formatFwVersion64(info.firmwareVersion)}`,
-    `槽位版本 ${slots.join(' · ')}`,
+    tfmt`${t('升级')} ${t('运行')} APP${info.slotAct + 1} · ${t('目标')} APP${info.slotTag + 1} · ` +
+      tfmt`${t('槽位')} ${info.slotCount} × ${Math.round(info.slotSize / 1024)} KiB · ` +
+      tfmt`${t('加密状态')} ${info.encrypt ? t('是') : t('否')} · remap ${info.remap ? t('是') : t('否')} · ` +
+      tfmt`${t('固件')} ${formatFwVersion64(info.firmwareVersion)}`,
+    tfmt`${t('槽位版本')} ${slots.join(' · ')}`,
     `OTP SEC_IMG_OFFSET=${info.otpSecImgOffset} ` +
       `(${Math.round(info.otpOffset / 1024)} KiB, ${match(info.otpAddressMatch)}) · ` +
-      `MAX_IMG_LEN=${info.otpMaxImgLen === 0 ? '默认' : info.otpMaxImgLen} ` +
+      tfmt`MAX_IMG_LEN=${info.otpMaxImgLen === 0 ? t('默认') : info.otpMaxImgLen} ` +
       `(${Math.round(info.otpSize / 1024)} KiB, ${match(info.otpLengthMatch)}) · ` +
-      `BootOTA ${info.bootOta ? '启用' : '未启用'}`,
-    `镜像 base=0x${info.imageBaseOffset.toString(16)} · ` +
+      tfmt`BootOTA ${info.bootOta ? t('启用') : t('未启用')}`,
+    tfmt`${t('镜像')} base=0x${info.imageBaseOffset.toString(16)} · ` +
       `boot head=0x${info.fileBootOffset.toString(16)}`
   ];
 }
@@ -118,19 +118,19 @@ function applyCcDeviceInfo(deviceInfo, upgradeInfo) {
 async function queryCcDeviceInfo({ silent = false } = {}) {
   if (ccQueryPromise) return ccQueryPromise;
   if (!device || !device.opened) {
-    throw new Error('请先连接设备');
+    throw new Error(t('请先连接设备'));
   }
   if (isFirmwareActive()) {
-    throw new Error('固件传输期间不能查询设备信息');
+    throw new Error(t('固件传输期间不能查询设备信息'));
   }
 
   ccQueryPromise = (async () => {
     const target = findCcTarget();
-    if (!target) throw new Error('没有找到 CC IN/OUT 端点');
+    if (!target) throw new Error(t('没有找到 CC IN/OUT 端点'));
 
     return ccCall(target, async client => {
       const devicePayload = await client.readPayload(
-        CC.CMD_SYS, CC.SYS_INFO, 61, { label: '设备信息' }
+        CC.CMD_SYS, CC.SYS_INFO, 61, { label: t('设备信息') }
       );
       const deviceInfo = decodeDeviceInfo(devicePayload);
 
@@ -138,11 +138,11 @@ async function queryCcDeviceInfo({ silent = false } = {}) {
       try {
         const payload = await client.readPayload(
           CC.CMD_UPGRADE, CC.UPGRADE_INFO, CC.UPGRADE_INFO_LEN,
-          { label: '升级信息' }
+          { label: t('升级信息') }
         );
         upgradeInfo = decodeUpgradeInfo(payload);
       } catch (error) {
-        appendLine(`[CC INFO] 升级信息查询失败：${error.message || error}`, 'warn');
+        appendLine(tfmt`[CC INFO] 升级信息查询失败：${error.message || error}`, 'warn');
       }
 
       applyCcDeviceInfo(deviceInfo, upgradeInfo);
@@ -154,9 +154,9 @@ async function queryCcDeviceInfo({ silent = false } = {}) {
   try {
     return await ccQueryPromise;
   } catch (error) {
-    $ccDeviceInfo.textContent = `查询失败：${error.message || error}`;
+    $ccDeviceInfo.textContent = tfmt`查询失败：${error.message || error}`;
     if (!silent) {
-      appendLine(`[CC INFO 失败] ${error.message || error}`, 'err');
+      appendLine(tfmt`[CC INFO 失败] ${error.message || error}`, 'err');
     }
     throw error;
   } finally {

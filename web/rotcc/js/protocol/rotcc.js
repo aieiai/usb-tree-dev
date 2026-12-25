@@ -125,30 +125,30 @@ function ccCrc32(data) {
 }
 
 function ccStatusText(status) {
-  if (status === 0) return '成功';
+  if (status === 0) return t('成功');
   const group = Math.floor(status / 512);
   const code = status % 512;
   if (group === 0) {
-    const common = ['成功', '失败', '超时', '参数错误', '不支持', '未找到'];
-    return common[code] || `通用错误 0x${status.toString(16)}`;
+    const common = [t('成功'), t('失败'), t('超时'), t('参数错误'), t('不支持'), t('未找到')];
+    return common[code] || tfmt`通用错误 0x${status.toString(16)}`;
   }
   if (group === 3) {
-    const hal = ['', '参数错误', '启动失败', '端点忙', '设备未就绪'];
-    return hal[code] || `HAL 错误 0x${status.toString(16)}`;
+    const hal = ['', t('参数错误'), t('启动失败'), t('端点忙'), t('设备未就绪')];
+    return hal[code] || tfmt`HAL 错误 0x${status.toString(16)}`;
   }
   if (group === 4) {
-    const rotcc = ['', '初始化失败', '未初始化', '发送超时', '发送锁失败'];
-    return rotcc[code] || `CC 错误 0x${status.toString(16)}`;
+    const rotcc = ['', t('初始化失败'), t('未初始化'), t('发送超时'), t('发送锁失败')];
+    return rotcc[code] || tfmt`CC 错误 0x${status.toString(16)}`;
   }
   if (group === 6) {
     const upgrade = [
-      '', '升级初始化失败', '升级未初始化', '升级忙', '升级槽无效',
-      '文件头无效', '镜像过大', '数据不完整', '校验失败',
-      '镜像无效', '升级记录无效', '镜像验证失败',
-      'BootROM 双槽布局不匹配', '需要 EXIP 镜像'
+      '', t('升级初始化失败'), t('升级未初始化'), t('升级忙'), t('升级槽无效'),
+      t('文件头无效'), t('镜像过大'), t('数据不完整'), t('校验失败'),
+      t('镜像无效'), t('升级记录无效'), t('镜像验证失败'),
+      t('BootROM 双槽布局不匹配'), t('需要 EXIP 镜像')
     ];
-    return upgrade[code] || `升级错误 0x${status.toString(16)}`;
+    return upgrade[code] || tfmt`升级错误 0x${status.toString(16)}`;
   }
-  return `设备错误 0x${status.toString(16).padStart(8, '0')}`;
+  return tfmt`设备错误 0x${status.toString(16).padStart(8, '0')}`;
 }
 

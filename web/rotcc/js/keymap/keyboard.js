@@ -7,6 +7,12 @@ function kcCacheKey(layer, index) {
 
 
 let keyboardEmptyText = '连接设备后显示按键布局';
+
+function translateKeyboardEmpty(text) {
+  const match = /^未定义 (\d+) 键配列$/.exec(text);
+  if (match) return t('未定义 {count} 键配列', { count: match[1] });
+  return t(text);
+}
 const keyboardEmptyEls = new Map();
 
 function keyboardEmptyElement(container) {
@@ -26,7 +32,7 @@ function buildKeyboard(container, onKeyClick) {
   if (!layout) {
     container.hidden = true;
     if (empty) {
-      empty.textContent = keyboardEmptyText;
+      empty.textContent = translateKeyboardEmpty(keyboardEmptyText);
       empty.hidden = false;
     }
     return new Map();
@@ -141,7 +147,7 @@ function clearKeyboards(message = '连接设备后显示按键布局') {
 function applyKeyboardLayout(keyCount) {
   const layout = KEYBOARD_LAYOUTS[keyCount];
   if (!layout) {
-    appendLine(`[KC] 未定义 ${keyCount} 键配列，不显示键盘`, 'warn');
+    appendLine(tfmt`[KC] 未定义 ${keyCount} 键配列，不显示键盘`, 'warn');
     clearKeyboards(`未定义 ${keyCount} 键配列`);
     return false;
   }
@@ -159,7 +165,7 @@ function applyKeyboardLayout(keyCount) {
   renderCalibKeyboard();
   renderGamepadKeyboard();
   if (typeof renderAdvKeyboard === 'function') renderAdvKeyboard();
-  appendLine(`[KC] 键盘配列：${layout.name}（${keyCount} 键）`);
+  appendLine(tfmt`[KC] 键盘配列：${layout.name}（${keyCount} 键）`);
   return true;
 }
 
@@ -197,7 +203,7 @@ function renderQuickSelect() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'kc-layer';
-    btn.textContent = group.name;
+    btn.textContent = t(group.name);
     btn.addEventListener('click', () => applyQuickGroup(group));
     $kcQuickSelect.appendChild(btn);
   }
@@ -246,8 +252,8 @@ function syncSharedKeyboardValues(keyEls) {
     el.value.textContent = code === undefined ? label : kcDescribe(code);
     el.value.classList.add('set');
     el.root.title = code === undefined
-      ? `${label} · 索引 ${index}`
-      : `${label} · 索引 ${index} · 0x${(code >>> 0).toString(16).padStart(8, '0')} · ${kcDescribe(code)}`;
+      ? tfmt`${label} · 索引 ${index}`
+      : tfmt`${label} · 索引 ${index} · 0x${(code >>> 0).toString(16).padStart(8, '0')} · ${kcDescribe(code)}`;
   }
 }
 
@@ -267,9 +273,9 @@ function syncKeycaps() {
     el.root.classList.toggle('selected', selected);
     el.root.classList.toggle('adv-bound', Boolean(bound));
     const base = code === undefined
-      ? `${label} · 索引 ${index}（未读取）`
-      : `${label} · 索引 ${index} · 0x${(code >>> 0).toString(16).padStart(8, '0')} · ${kcDescribe(code)}`;
-    el.root.title = selected ? `${base} · 再次点击取消选择` : (bound ? `${base} · 高级键` : base);
+      ? tfmt`${label} · 索引 ${index}（未读取）`
+      : tfmt`${label} · 索引 ${index} · 0x${(code >>> 0).toString(16).padStart(8, '0')} · ${kcDescribe(code)}`;
+    el.root.title = selected ? tfmt`${base} · 再次点击取消选择` : (bound ? tfmt`${base} · 高级键` : base);
   }
 
   syncSharedKeyboardValues(paramKeyEls);
@@ -304,7 +310,7 @@ async function readKeycodeRange(client, layer, start, end) {
     const payload = await client.readPayload(CC.CMD_KC, CC.KC_GET, count * entrySize, {
       reserve: (layer & 0xff) << 8,
       payload: query,
-      label: `读取键码 Fn${layer} K${first}-${last}`,
+      label: tfmt`读取键码 Fn${layer} K${first}-${last}`,
       timeoutMs: 3000
     });
 
@@ -320,7 +326,7 @@ async function readKeycodes(indices) {
   const layer = kcLayerIndex;
   const target = findCcTarget();
   if (!target) {
-    appendLine('[KC] 没有找到 CC IN/OUT 端点', 'err');
+    appendLine(t('[KC] 没有找到 CC IN/OUT 端点'), 'err');
     return;
   }
 
@@ -342,7 +348,7 @@ async function readKeycodes(indices) {
       syncKeycaps();
     });
   } catch (error) {
-    appendLine(`[KC] 读取失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[KC] 读取失败：${error.message || error}`, 'err');
   } finally {
     kcBusy = false;
     syncKeycaps();
@@ -359,7 +365,7 @@ async function readKeycodeLayer() {
   const layer = kcLayerIndex;
   const target = findCcTarget();
   if (!target) {
-    appendLine('[KC] 没有找到 CC IN/OUT 端点', 'err');
+    appendLine(t('[KC] 没有找到 CC IN/OUT 端点'), 'err');
     return;
   }
 
@@ -375,9 +381,9 @@ async function readKeycodeLayer() {
       await readKeycodeRange(client, layer, start, end);
       syncKeycaps();
     });
-    appendLine(`[KC] 已读取 Fn${layer} 全部键码`);
+    appendLine(tfmt`[KC] 已读取 Fn${layer} 全部键码`);
   } catch (error) {
-    appendLine(`[KC] 读取本层失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[KC] 读取本层失败：${error.message || error}`, 'err');
   } finally {
     kcBusy = false;
     syncKeycaps();
@@ -403,7 +409,7 @@ async function writeKeycodeRange(client, layer, start, end, code) {
   await client.statusRequest(CC.CMD_KC, CC.KC_SET, {
     reserve: (layer & 0xff) << 8,
     payload,
-    label: `写入键码 Fn${layer} K${start}-${end}`,
+    label: tfmt`写入键码 Fn${layer} K${start}-${end}`,
     timeoutMs: 3000
   });
 }
@@ -414,7 +420,7 @@ async function assignKeycode(code, label) {
   const layer = kcLayerIndex;
   const indices = [...kcSelected].sort((a, b) => a - b);
   if (indices.length === 0) {
-    appendLine('[KC] 请先在键盘上点选按键（可多选），再选择键码', 'warn');
+    appendLine(t('[KC] 请先在键盘上点选按键（可多选），再选择键码'), 'warn');
     return;
   }
 
@@ -430,7 +436,7 @@ async function assignKeycode(code, label) {
   refreshControls();
   try {
     const target = findCcTarget();
-    if (!target) throw new Error('没有找到 CC IN/OUT 端点');
+    if (!target) throw new Error(t('没有找到 CC IN/OUT 端点'));
 
     await ccCall(target, async client => {
       for (const run of runs) {
@@ -442,11 +448,11 @@ async function assignKeycode(code, label) {
     });
 
     appendLine(
-      `[KC] ${indices.length} 个按键 <= ${label} 0x` +
+      tfmt`[KC] ${indices.length} 个按键 <= ${label} 0x` +
       `${code.toString(16).padStart(8, '0')} (${kcDescribe(code)})`
     );
   } catch (error) {
-    appendLine(`[KC] 写入失败：${error.message || error}`, 'err');
+    appendLine(tfmt`[KC] 写入失败：${error.message || error}`, 'err');
   } finally {
     kcBusy = false;
     syncKeycaps();

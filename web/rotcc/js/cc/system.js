@@ -40,7 +40,7 @@ function sysEnd() {
 function sysCall(handler) {
   const target = findCcTarget();
   if (!target) {
-    throw new Error('没有找到 CC IN/OUT 端点');
+    throw new Error(t('没有找到 CC IN/OUT 端点'));
   }
   return ccCall(target, handler);
 }
@@ -50,17 +50,17 @@ async function queryHandshake({ silent = false } = {}) {
   try {
     const payload = await sysCall(client =>
       client.readPayload(CC.CMD_SYS, CC.SYS_HANDSHAKE, 4, {
-        label: '握手',
+        label: t('握手'),
         timeoutMs: 3000
       })
     );
     const version = readLe32(payload, 0);
-    $sysProtocol.textContent = `协议版本 v${version}`;
-    setSysState(`握手成功，协议版本 v${version}。`);
-    appendLine(`[SYS] 握手成功，Rot-CC 协议版本 v${version}`);
+    $sysProtocol.textContent = t('协议版本 v{version}', { version });
+    setSysState(t('握手成功，协议版本 v{version}。', { version }));
+    appendLine(tfmt`[SYS] 握手成功，Rot-CC 协议版本 v${version}`);
     return version;
   } catch (error) {
-    if (!silent) setSysState(`握手失败：${error.message || error}`, 'err');
+    if (!silent) setSysState(tfmt`握手失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -72,24 +72,24 @@ async function queryKeyCount({ silent = false } = {}) {
   try {
     const payload = await sysCall(client =>
       client.readPayload(CC.CMD_SYS, CC.SYS_KEY_COUNT, 4, {
-        label: '按键数量',
+        label: t('按键数量'),
         timeoutMs: 3000
       })
     );
     const count = readLe32(payload, 0);
     applyKeyboardLayout(count);
     const uiCount = kcKeyEls.size;
-    $sysKeyCount.textContent = `按键数量 ${count}`;
-    appendLine(`[SYS] 设备按键数量 ${count}`);
+    $sysKeyCount.textContent = t('按键数量 {count}', { count });
+    appendLine(tfmt`[SYS] 设备按键数量 ${count}`);
     if (uiCount > 0 && count !== uiCount) {
       appendLine(
-        `[SYS] 按键数量与界面不一致（设备 ${count} / 界面 ${uiCount}）`,
+        tfmt`[SYS] 按键数量与界面不一致（设备 ${count} / 界面 ${uiCount}）`,
         'warn'
       );
     }
     return count;
   } catch (error) {
-    if (!silent) setSysState(`读取按键数量失败：${error.message || error}`, 'err');
+    if (!silent) setSysState(tfmt`读取按键数量失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -101,22 +101,22 @@ async function queryPopupSupport() {
   try {
     const payload = await sysCall(client =>
       client.readPayload(CC.CMD_SYS, CC.SYS_POPUP_SUPPORT, 4, {
-        label: '驱动弹窗支持',
+        label: t('驱动弹窗支持'),
         timeoutMs: 3000
       })
     );
     const supported = readLe32(payload, 0) !== 0;
     ccPopupSupported = supported;
-    $sysPopup.textContent = supported ? '驱动弹窗 支持' : '驱动弹窗 不支持';
-    setSysState(supported ? '设备支持驱动弹窗。' : '设备不支持驱动弹窗。',
+    $sysPopup.textContent = supported ? t('驱动弹窗 支持') : t('驱动弹窗 不支持');
+    setSysState(supported ? t('设备支持驱动弹窗。') : t('设备不支持驱动弹窗。'),
       supported ? '' : 'warn');
-    appendLine(`[SYS] 驱动弹窗支持：${supported ? '是' : '否'}`,
+    appendLine(tfmt`[SYS] 驱动弹窗支持：${supported ? t('是') : t('否')}`,
       supported ? '' : 'warn');
     return supported;
   } catch (error) {
     ccPopupSupported = null;
-    $sysPopup.textContent = '驱动弹窗 --';
-    setSysState(`查询驱动弹窗支持失败：${error.message || error}`, 'err');
+    $sysPopup.textContent = t('驱动弹窗 --');
+    setSysState(tfmt`查询驱动弹窗支持失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -128,18 +128,18 @@ async function queryPopupState() {
   try {
     const payload = await sysCall(client =>
       client.readPayload(CC.CMD_SYS, CC.SYS_POPUP_GET, 4, {
-        label: '驱动弹窗状态',
+        label: t('驱动弹窗状态'),
         timeoutMs: 3000
       })
     );
     const enabled = readLe32(payload, 0) !== 0;
     $chkPopup.checked = enabled;
-    $sysPopup.textContent = `驱动弹窗 ${enabled ? '开启' : '关闭'}`;
-    setSysState(`驱动弹窗当前${enabled ? '开启' : '关闭'}。`);
-    appendLine(`[SYS] 驱动弹窗状态：${enabled ? '开启' : '关闭'}`);
+    $sysPopup.textContent = tfmt`驱动弹窗 ${enabled ? t('开启') : t('关闭')}`;
+    setSysState(tfmt`驱动弹窗当前${enabled ? t('开启') : t('关闭')}。`);
+    appendLine(tfmt`[SYS] 驱动弹窗状态：${enabled ? t('开启') : t('关闭')}`);
     return enabled;
   } catch (error) {
-    setSysState(`读取驱动弹窗失败：${error.message || error}`, 'err');
+    setSysState(tfmt`读取驱动弹窗失败：${error.message || error}`, 'err');
     throw error;
   } finally {
     sysEnd();
@@ -150,7 +150,7 @@ async function writePopupState() {
   if (sysBusy || kcBusy || isFirmwareActive()) return;
 
   if (ccPopupSupported !== true) {
-    setSysState('请先检查设备是否支持驱动弹窗。', 'warn');
+    setSysState(t('请先检查设备是否支持驱动弹窗。'), 'warn');
     return;
   }
 
@@ -163,18 +163,18 @@ async function writePopupState() {
     await sysCall(client =>
       client.statusRequest(CC.CMD_SYS, CC.SYS_POPUP_SET, {
         payload,
-        label: '设置驱动弹窗',
+        label: t('设置驱动弹窗'),
         timeoutMs: 5000
       })
     );
-    $sysPopup.textContent = `驱动弹窗 ${enabled ? '开启' : '关闭'}`;
+    $sysPopup.textContent = tfmt`驱动弹窗 ${enabled ? t('开启') : t('关闭')}`;
     setSysState(
-      `驱动弹窗已${enabled ? '开启' : '关闭'}，重新枚举后生效。`
+      tfmt`驱动弹窗已${enabled ? t('开启') : t('关闭')}，重新枚举后生效。`
     );
-    appendLine(`[SYS] 驱动弹窗设置为${enabled ? '开启' : '关闭'}`);
+    appendLine(tfmt`[SYS] 驱动弹窗设置为${enabled ? t('开启') : t('关闭')}`);
   } catch (error) {
     $chkPopup.checked = !enabled;
-    setSysState(`设置驱动弹窗失败：${error.message || error}`, 'err');
+    setSysState(tfmt`设置驱动弹窗失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
   }
@@ -205,14 +205,14 @@ async function rebootDevice() {
   try {
     await sysCall(client =>
       client.statusRequest(CC.CMD_SYS, CC.SYS_REBOOT, {
-        label: '重启设备',
+        label: t('重启设备'),
         timeoutMs: 3000
       })
     );
-    setSysState('设备已接受重启命令，正在复位...');
-    appendLine('[SYS] 重启命令已发送');
+    setSysState(t('设备已接受重启命令，正在复位...'));
+    appendLine(t('[SYS] 重启命令已发送'));
   } catch (error) {
-    setSysState(`重启失败：${error.message || error}`, 'err');
+    setSysState(tfmt`重启失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
   }
@@ -235,10 +235,10 @@ async function resetDevice(options, label) {
       })
     );
     ok = true;
-    setSysState(`${label}完成。`);
-    appendLine(`[SYS] ${label}完成（options=0x${(options >>> 0).toString(16)}）`);
+    setSysState(tfmt`${label}完成。`);
+    appendLine(tfmt`[SYS] ${label}完成（options=0x${(options >>> 0).toString(16)}）`);
   } catch (error) {
-    setSysState(`${label}失败：${error.message || error}`, 'err');
+    setSysState(tfmt`${label}失败：${error.message || error}`, 'err');
   } finally {
     sysEnd();
   }
