@@ -363,14 +363,11 @@
 |cmd|subcmd|reserve|payload|response|
 |---|---|---|---|---|
 |0x07|0x00|0x0000||36 byte 信息（布局见下）|
-|0x07|0x01|0x0000|`{u8 ty; u8 rsv; u16 idx}`|定义条目（DKS 46 byte，其余 32 byte；未启用下标返回全 0）|
-|0x07|0x08|0x0000|`{u8 ty; u8 count; u16 start_idx}`|8 byte 头 `{u8 n; u8 rsv[7]}` + `n * 条目长度` byte（按 idx 升序取 >= start_idx 的定义，n<=count 且受单帧容量限制；无记录返回 n=0 的 8 字节头）|
-|0x07|0x09|0x0000|`{u8 ty; u8 rsv; u16 idx}`|0x00: succeed（释放记录并清除映射到该下标/侧键的键位；删除宏时一并清除宏步骤）|
-|0x07|0x02|0x0000|`{u8 ty; u8 rsv; u16 idx; 定义条目}`|0x00: succeed（不存在则追加记录，条目长度按 ty 区分；条目的 idx 字段须与请求一致）|
 |0x07|0x03|0x0000|`{u16 slot; u16 start; u16 cnt}`|`cnt * 8` byte 宏步骤（slot 为宏下标，每槽最多 100 步；单帧受 CC 端点帧长限制，超过时需分片读写）|
-|0x07|0x04|0x0000|`{u16 slot; u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed|
-|0x07|0x05|0x0000||0x00: succeed（整表校验 + 落盘）|
-|0x07|0x06|0x0000||0x00: succeed（恢复全部高级键默认值，破坏性）|
+|0x07|0x04|0x0000|`{u16 slot; u16 start; u16 cnt; cnt * 8 byte 宏步骤}`|0x00: succeed（写入步骤；写满该宏声明步数后整表校验并落盘）|
+|0x07|0x0A|0x0000|8 byte 头 + 定义条目|8 byte：`{u16 idx; u8 ty; u8 ki0; u8 ki1; u8 rsv[3]}`（一步绑定：固件分配/复用 idx，写定义并映射物理键）|
+|0x07|0x0B|0x0000|`{u8 layer; u8 ki}`|8 byte 头 + 定义条目（未绑定仅返回 8 byte 头，`ty=0xFF`）|
+|0x07|0x0C|0x0000|`{u8 layer; u8 ki}`|0x00: succeed（解除该键高级键并恢复默认映射；SOCD/RS 同时解开配对键；定义无人引用时删除）|
 
 INFO 36 byte：`{u16 version(=6); u16 total_bytes(=4096); u16 used_bytes(=32+记录区已用); u16 free_bytes(=total-used); u16 macro_step_max(=100); u16 idx_max(0x7FFF); u16 counts[11]; u16 rsv}`。
 `counts[ty]` 为该类型当前有效记录数。
@@ -399,14 +396,24 @@ INFO 36 byte：`{u16 version(=6); u16 total_bytes(=4096); u16 used_bytes(=32+记
 
 宏步骤固定 8 byte：`{rotkc_t code; u16 delay; u8 op; u8 rsv}`（code @0、delay @4、op @6、rsv @7）。`op`：0 TAP、1 DOWN、2 UP。每槽独立保存，最大 100 步；步骤存于独立宏数据区（`DB_ITEM_OBMA`，8 KB arena），记录区中的宏条目只保存 `id`（等于宏下标）、`tap_hold_ms`、步数与 flags。
 
+一步绑定（上位机主路径）：
+
+- `BIND 0x07/0x0A` 请求：`{u8 layer; u8 ty; u8 ki0; u8 ki1; u8 flags; u8 rsv[3]; 定义条目}`。普通类型 32 byte 条目，DKS 46 byte。新建时条目内 `idx` 填 `0xFFFF`；编辑已有绑定时固件按物理键复用原下标，否则分配该类型最小空闲下标。COMBO 只要参与键已属于某条组合，就复用该组合下标，不会因为 `idx=0` 覆盖第一条。
+- 单键类型使用 `ki0`，`ki1=0xFF`。SOCD/RS 必须提供两个不同物理键。COMBO 的参与键写在条目 `keys[]`，`ki0/ki1` 可填 `0xFF`。
+- 固件在同一命令内写入定义、映射物理键并落盘。宏步骤仍经 `0x07/0x03/0x04` 读写，上位机在一次“完成”里先 BIND 再写步骤；`STEP_SET` 在写满声明步数后自行校验并落盘。
+- `GET_KEY 0x07/0x0B` 响应头：`{u8 ty; u8 side; u16 idx; u8 ki; u8 layer; u8 rsv[2]}`。`ty=0xFF` 表示未绑定。COMBO 即使键位仍是普通键码，只要出现在某条 COMBO 的 `keys[]` 中也视为已绑定。
+- `UNBIND 0x07/0x0C` 把该键（及 SOCD/RS 配对键）恢复为出厂默认键码；若定义不再被任何键位或 COMBO 引用则删除记录。
+- 上位机枚举已绑定高级键时，对当前层每个物理键发 `GET_KEY`，按 `ty+idx` 去重。
+- 恢复全部或某一类型高级键走系统复位 `0x00/0x04`，不再提供独立的 `0x07` 复位命令。
+
 映射说明：
 
 - MT/TGL/MPT/END/DKS/SHORTCUT/REPLACE/MACRO 等通过映射键的 `adv.sy=ty`、`adv.idx=下标`（16 位）触发。
 - DKS 行为参考量产 `sk_dks.c`：阶段 0（按下过 top_depth）、阶段 1（按下过 bot_depth）、阶段 2（从触底回升过 bot_depth）、阶段 3（完全释放，回升过 top_depth-100µm）；阶段 1/2/3 会自动抬起之前按下且未配置抬起的键码，阶段 3 的按下事件为点按；输出事件入队后按 5ms（不同键）/8ms（同键）间隔派发；运行时按轴体实际行程钳制阈值。
 - SOCD/RS 每个下标组需要两个物理键分别映射到 A/B 侧：`adv.idx = (idx << 1) | side`（side 0=A，1=B，idx 为 16 位），输出码取自该组 `code[2]`。
 - COMBO 的参与键由定义中的物理键索引 `keys[]` 决定，core 按下时抑制这些普通键并交给高级键线程判定；也可以额外映射 `ADV_COMBO(idx)`。
-- `DEF_DEL` 释放该记录（记录区后续记录前移压缩）并清除引用该下标/侧的键位映射；删除宏下标时一并清除其独立步骤记录；`idx` 由上位机分配并可复用。
-- `COMMIT` 校验整表（头部、`used` 边界/对齐、记录头 `len` 与类型规范载荷一致、下标范围、同类型无重复 idx、所有记录参数与各类型时间参数）；宏下标同时校验独立宏数据区中的步骤；校验失败返回参数错误且不落盘。
+- `UNBIND` 在定义不再被引用时释放该记录（记录区后续记录前移压缩）；删除宏下标时一并清除其独立步骤记录。一步绑定路径下 `idx` 由固件分配并可复用。
+- `STEP_SET` 在写满该宏声明步数后校验整表（头部、`used` 边界/对齐、记录头 `len` 与类型规范载荷一致、下标范围、同类型无重复 idx、所有记录参数与各类型时间参数，以及宏步骤）；校验失败返回参数错误。
 - 系统复位 0x00/0x04 的高级键位：bit2 MT、bit3 COMBO、bit4 SHORTCUT、bit5 REPLACE、bit6 MACRO、bit7 TGL、bit8 SOCD、bit9 RS、bit10 MPT、bit11 END、bit12 DKS。
 
 ---

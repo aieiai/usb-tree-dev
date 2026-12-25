@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
 <title> USB Debug Tool </title>
-  <link rel="stylesheet" href="./css/app.css?v=12">
+  <link rel="stylesheet" href="./css/app.css?v=19">
 </head>
 <body>
 <header>
@@ -261,45 +261,39 @@
     </section>
 
     <section id="view-adv" class="view">
-      <section class="interface">
-        <div class="interface-head">
-          <strong class="grow">已创建的高级键</strong>
-          <span id="advListInfo" class="muted">0 个</span>
-        </div>
-        <div class="upgrade-body">
-          <div class="upgrade-row">
-            <button id="btnAdvNew" class="secondary" disabled>新建高级键</button>
-            <button id="btnAdvDelete" class="danger" disabled>删除选中</button>
-            <span id="advSlotLabel" class="muted">未选择</span>
+      <section class="interface keyboard-card">
+        <div class="kc-panel">
+          <div id="advKeyboard" class="keyboard"></div>
+          <div id="advKeyboardEmpty" class="keyboard-empty">连接设备后显示按键布局</div>
+          <div class="kc-toolbar">
+            <div id="advLayers" class="kc-layers" role="group" aria-label="高级键层"></div>
           </div>
-          <div id="advList" class="adv-list">
-            <div class="hint">连接设备后读取。</div>
-          </div>
+          <span id="advBindHint" class="muted">选择类型后，在键盘上点选要绑定的物理键</span>
+          <span id="advInfo" class="muted">高级键信息未读取</span>
         </div>
       </section>
 
-      <section class="interface">
-        <div class="interface-head">
-          <strong class="grow">高级键定义（所有类型共享 4096 字节空间）</strong>
-          <span id="advInfo" class="muted">未读取</span>
+      <section class="interface adv-workspace">
+        <div class="adv-side">
+          <div class="interface-head">
+            <strong class="grow">高级键类型</strong>
+          </div>
+          <div id="advTypeList" class="adv-type-list"></div>
         </div>
-        <div class="hint">
-          所有高级键共用同一块 4096 字节记录区，不限制各类型数量，只受总空间限制；映射页按类型和下标选择（如 MT0、SOCD0-A）。
-          时间参数随每条定义独立保存，填 0 使用该类型默认值。输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；
-          B:0x01 鼠标按键；X:5 起为鼠标移动轴。修改后点“保存并提交”。
+        <div class="adv-main">
+        <div class="interface-head">
+          <strong class="grow" id="advWizardTitle">配置高级键</strong>
+          <span id="advSlotLabel" class="muted">未选择</span>
+        </div>
+        <div class="hint" id="advWizardHint">
+          选择类型并点选物理键后配置参数，点“完成”即可绑定到该键。时间参数填 0 使用默认值。
+          输出键码格式：默认 0xNN 为键盘 usage；S:0xNN 系统键；C:0xNNNN 多媒体键；
+          B:0x01 鼠标按键；X:5 起为鼠标移动轴。
         </div>
         <div class="upgrade-body">
           <div class="upgrade-row">
             <input id="advIdx" type="hidden" value="0">
-            <button id="btnAdvInfo" class="secondary" disabled>读取信息</button>
-            <button id="btnAdvRead" class="secondary" disabled>读取定义</button>
-            <button id="btnAdvSave" class="secondary" disabled>保存并提交</button>
-            <button id="btnAdvCommit" class="secondary" disabled>仅提交</button>
-            <button id="btnAdvReset" class="danger" disabled>恢复全部高级键</button>
-          </div>
-          <div class="upgrade-row">
-            <label>类型
-              <select id="advType">
+            <select id="advType" hidden>
                 <option value="0">COMBO 组合键</option>
                 <option value="1">SHORTCUT 快捷键</option>
                 <option value="2">REPLACE 替换</option>
@@ -312,12 +306,19 @@
                 <option value="9">END 松手附加键</option>
                 <option value="10">DKS 动态键程</option>
               </select>
-            </label>
+            <button id="btnAdvInfo" class="secondary" disabled>刷新</button>
+            <button id="btnAdvCancel" class="secondary" disabled>取消</button>
+            <button id="btnAdvSave" disabled>完成</button>
+            <button id="btnAdvDelete" class="danger" disabled>解除绑定</button>
+            <button id="btnAdvReset" class="danger" disabled>恢复全部高级键</button>
+          </div>
+          <div class="upgrade-row">
+            <span id="advSelectedKeys" class="muted">尚未选择物理键</span>
             <label id="advFlagsField">flags <input id="advFlags" type="number" min="0" max="255" value="0" title="combo bit0=one-shot；MT bit0=permissive hold；macro bit0=stop-on-release"></label>
           </div>
           <div id="advFields" class="upgrade-body">
             <div class="upgrade-row adv-field" data-adv="0">
-              <label>物理键索引 <input id="advComboKeys" type="text" value="1,2" size="10"></label>
+              <label>物理键 <input id="advComboKeys" type="text" value="" size="10" readonly title="在上方键盘点选 2~4 个物理键"></label>
               <label>输出键码 <input id="advComboOut" type="text" value="0x29" size="12"></label>
               <label>term_ms <input id="advComboTerm" type="number" min="0" max="200" value="0" title="判定窗口，0 使用默认 30ms；有效范围 5~200"></label>
               <label>tap_hold_ms <input id="advComboTapHold" type="number" min="0" max="100" value="0" title="最短保持/回退 tap 保持，0 使用默认 10ms；有效范围 2~100"></label>
@@ -415,6 +416,16 @@
             </div>
           </div>
           <div id="advState" class="hint">连接设备后读取高级键信息。</div>
+        </div>
+        </div>
+        <div class="adv-side">
+          <div class="interface-head">
+            <strong class="grow">已激活的高级键</strong>
+            <span id="advListInfo" class="muted">0 个</span>
+          </div>
+          <div id="advList" class="adv-list">
+            <div class="hint">连接设备后读取。</div>
+          </div>
         </div>
       </section>
 
@@ -582,9 +593,9 @@
   </main>
 </div>
 
-  <script src="./js/core.js?v=8"></script>
+  <script src="./js/core.js?v=9"></script>
   <script src="./js/protocol/rotgen.js?v=2"></script>
-  <script src="./js/protocol/rotcc.js?v=13"></script>
+  <script src="./js/protocol/rotcc.js?v=17"></script>
   <script src="./js/cc/client.js?v=1"></script>
   <script src="./js/cc/endpoint.js"></script>
   <script src="./js/cc/request.js?v=1"></script>
@@ -595,15 +606,15 @@
   <script src="./js/cc/calib.js?v=18"></script>
   <script src="./js/cc/sensor.js?v=4"></script>
   <script src="./js/keymap/data.js?v=4"></script>
-  <script src="./js/keymap/picker.js?v=4"></script>
-  <script src="./js/keymap/keyboard.js?v=3"></script>
+  <script src="./js/keymap/picker.js?v=5"></script>
+  <script src="./js/keymap/keyboard.js?v=6"></script>
   <script src="./js/keymap/params.js"></script>
   <script src="./js/keymap/axis.js?v=2"></script>
   <script src="./js/firmware.js?v=1"></script>
-  <script src="./js/cc/adv.js?v=18"></script>
+  <script src="./js/cc/adv.js?v=29"></script>
   <script src="./js/ui.js?v=7"></script>
   <script src="./js/interfaces.js?v=4"></script>
-  <script src="./js/keymap/layers.js"></script>
-  <script src="./js/app.js?v=13"></script>
+  <script src="./js/keymap/layers.js?v=2"></script>
+  <script src="./js/app.js?v=16"></script>
 </body>
 </html>

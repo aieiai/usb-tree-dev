@@ -111,20 +111,20 @@ enum {
 
 enum {
     ROTCC_ADV_INFO = 0x00,
-    ROTCC_ADV_DEF_GET = 0x01,
-    ROTCC_ADV_DEF_SET = 0x02,
     ROTCC_ADV_STEP_GET = 0x03,
     ROTCC_ADV_STEP_SET = 0x04,
-    ROTCC_ADV_COMMIT = 0x05,
-    ROTCC_ADV_RESET = 0x06,
-    ROTCC_ADV_DEF_LIST = 0x08,
-    ROTCC_ADV_DEF_DEL = 0x09,
+    ROTCC_ADV_BIND = 0x0A,     /* 一步绑定：写定义并映射物理键，固件分配 idx */
+    ROTCC_ADV_GET_KEY = 0x0B,  /* 按物理键读取已绑定的高级键 */
+    ROTCC_ADV_UNBIND = 0x0C,   /* 解除物理键上的高级键并恢复默认映射 */
 };
 
 #define ROTCC_ADV_DEF_WIRE_LEN  (32U)
 #define ROTCC_ADV_DKS_WIRE_LEN  (46U) /* DKS 条目：2 B idx + 44 B 载荷 */
 #define ROTCC_ADV_INFO_LEN      (36U)
-#define ROTCC_ADV_LIST_HDR_LEN  (8U)  /* DEF_LIST 响应头：n + 7B 保留 */
+#define ROTCC_ADV_BIND_HDR_LEN  (8U)  /* BIND 请求头：layer/ty/ki0/ki1/flags/rsv[3] */
+#define ROTCC_ADV_BIND_RSP_LEN  (8U)  /* BIND 响应：idx/ty/ki0/ki1/rsv[3] */
+#define ROTCC_ADV_GET_KEY_HDR   (8U)  /* GET_KEY 响应头：ty/side/idx/ki/layer/rsv[2] */
+#define ROTCC_ADV_KEY_NONE      (0xFFU)
 
 /* sensor_data_t.dat_ty: which union member the record carries.
  * CMP_* records hold two values: raw (before filter) then filtered. */

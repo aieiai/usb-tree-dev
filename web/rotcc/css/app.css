@@ -123,7 +123,8 @@
   #view-param,
   #view-axis,
   #view-calib,
-  #view-gamepad { overflow-y: auto; }
+  #view-gamepad,
+  #view-adv { overflow-y: auto; }
   #view-remap > .interface,
   #view-param > .interface,
   #view-axis > .interface,
@@ -133,7 +134,8 @@
   #view-param > .keyboard-card,
   #view-axis > .keyboard-card,
   #view-calib > .keyboard-card,
-  #view-gamepad > .keyboard-card {
+  #view-gamepad > .keyboard-card,
+  #view-adv > .keyboard-card {
     flex: 4 1 0;
     min-height: 120px;
     padding: 10px;
@@ -291,6 +293,8 @@
   .keyboard-card .keyboard {
     position: relative;
     isolation: isolate;
+    /* 给向外扩 0.5U 的底色留出位置，避免盖住下方层按钮和提示文字 */
+    margin: calc(var(--u) * 0.5) auto;
   }
   .keyboard-card .keyboard::before {
     content: '';
@@ -718,13 +722,84 @@
   overflow-y: auto;
 }
 #view-adv > .interface { flex: none; }
+#view-adv > .keyboard-card {
+  flex: 0 0 auto;
+  min-height: 280px;
+  height: clamp(280px, 42vh, 460px);
+  overflow: hidden;
+}
+#view-adv > .keyboard-card .kc-panel {
+  min-height: 0;
+  overflow: hidden;
+}
+#view-adv > .keyboard-card .kc-toolbar {
+  width: min(100%, 920px);
+  justify-content: center;
+}
+#advBindHint,
+#advInfo {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.4;
+  text-align: center;
+}
+#view-adv > .adv-workspace {
+  flex: none;
+  min-height: 280px;
+  overflow: auto;
+}
+.adv-workspace {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) 260px;
+  gap: 12px;
+  align-items: start;
+}
+.adv-side, .adv-main { min-width: 0; }
+.adv-type-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.adv-type-btn {
+  text-align: left;
+  padding: 8px 10px;
+  color: var(--text);
+  background: #111820;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.adv-type-btn:hover { border-color: var(--accent); }
+.adv-type-btn.selected { border-color: var(--accent); background: #143038; }
+.adv-type-btn small { display: block; color: var(--muted); margin-top: 2px; }
 /* advanced key list */
 .adv-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 240px;
+  max-height: 360px;
   overflow-y: auto;
+}
+.adv-item-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.adv-item-row .adv-item { flex: 1; }
+.adv-item-del {
+  width: 36px;
+  padding: 0;
+}
+#advKeyboard .keycap.adv-bound { border-color: #c9a227; }
+#advKeyboard .keycap.adv-pick { border-color: var(--accent); background: #143038; }
+#advKeyboard .keycap .kc-badge {
+  display: block;
+  font-size: 10px;
+  color: #f0d36a;
+  line-height: 1.1;
+}
+@media (max-width: 1100px) {
+  .adv-workspace { grid-template-columns: 1fr; }
 }
 .adv-item {
   text-align: left;

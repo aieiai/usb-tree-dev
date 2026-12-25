@@ -82,6 +82,7 @@ function renderKeyboard() {
   for (const [index, el] of buildKeyboard($keyboard, selectKey)) {
     kcKeyEls.set(index, el);
   }
+  if (typeof renderAdvKeyboard === 'function') renderAdvKeyboard();
   syncKeycaps();
   syncKeycapSize();
 }
@@ -93,17 +94,28 @@ function fitKeyboardSize(container) {
   const panel = container.parentElement;
   if (!panel) return;
   const style = getComputedStyle(panel);
-  const width = panel.clientWidth -
+  let width = panel.clientWidth -
     parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const height = panel.clientHeight -
+  let height = panel.clientHeight -
     parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const gap = parseFloat(style.rowGap || style.gap) || 0;
+  for (const child of panel.children) {
+    if (child === container || child.hidden) continue;
+    const childStyle = getComputedStyle(child);
+    if (childStyle.display === 'none') continue;
+    height -= child.offsetHeight;
+    height -= parseFloat(childStyle.marginTop) || 0;
+    height -= parseFloat(childStyle.marginBottom) || 0;
+    height -= gap;
+  }
   if (width <= 0 || height <= 0) return;
 
   const layout = activeKeyboardLayout;
   if (!layout || layout.rows.length === 0) return;
   const rowUnits = layout.rows.length + (layout.firstRowGap || 0);
-  const unit = Math.min(55, Math.max(20,
-    Math.floor(Math.min(width / layout.units, height / rowUnits))));
+  /* 键盘底色向外扩 0.5U，四周共预留 1U，避免键帽画出卡片。 */
+  const unit = Math.min(55, Math.max(16,
+    Math.floor(Math.min(width / (layout.units + 1), height / (rowUnits + 1)))));
   if (keyboardUnits.get(container) === unit) return;
   keyboardUnits.set(container, unit);
   container.style.setProperty('--u', `${unit}px`);
@@ -122,6 +134,7 @@ function clearKeyboards(message = '连接设备后显示按键布局') {
   renderAxisKeyboard();
   renderCalibKeyboard();
   renderGamepadKeyboard();
+  if (typeof renderAdvKeyboard === 'function') renderAdvKeyboard();
 }
 
 /* 按设备上报的按键数量切换 40%/68%/80% 配列。 */
@@ -145,12 +158,13 @@ function applyKeyboardLayout(keyCount) {
   renderAxisKeyboard();
   renderCalibKeyboard();
   renderGamepadKeyboard();
+  if (typeof renderAdvKeyboard === 'function') renderAdvKeyboard();
   appendLine(`[KC] 键盘配列：${layout.name}（${keyCount} 键）`);
   return true;
 }
 
 function syncKeycapSize() {
-  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard, $gamepadKeyboard]) {
+  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard, $gamepadKeyboard, $advKeyboard]) {
     if (keyboard) fitKeyboardSize(keyboard);
   }
 }
@@ -244,18 +258,24 @@ function syncKeycaps() {
     const code = kcValues.get(kcCacheKey(layer, index));
     const label = el.root.dataset.label;
     const selected = kcSelected.has(index);
-    el.value.textContent = code === undefined ? '--' : kcDescribe(code);
-    el.value.classList.toggle('set', code !== undefined);
+    const bound = (typeof advBoundOnKey === 'function') ? advBoundOnKey(index) : null;
+    const shown = bound
+      ? ((typeof ADV_SHORT_NAMES !== 'undefined' && ADV_SHORT_NAMES[bound.ty]) || 'ADV')
+      : (code === undefined ? '--' : kcDescribe(code));
+    el.value.textContent = shown;
+    el.value.classList.toggle('set', code !== undefined || Boolean(bound));
     el.root.classList.toggle('selected', selected);
+    el.root.classList.toggle('adv-bound', Boolean(bound));
     const base = code === undefined
       ? `${label} · 索引 ${index}（未读取）`
       : `${label} · 索引 ${index} · 0x${(code >>> 0).toString(16).padStart(8, '0')} · ${kcDescribe(code)}`;
-    el.root.title = selected ? `${base} · 再次点击取消选择` : base;
+    el.root.title = selected ? `${base} · 再次点击取消选择` : (bound ? `${base} · 高级键` : base);
   }
 
   syncSharedKeyboardValues(paramKeyEls);
   syncSharedKeyboardValues(axisKeyEls);
   syncSharedKeyboardValues(gamepadKeyEls);
+  if (typeof advSyncKeyboard === 'function') advSyncKeyboard();
 }
 
 function selectKey(index) {

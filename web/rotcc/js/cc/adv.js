@@ -33,6 +33,12 @@ const $advListInfo = document.getElementById('advListInfo');
 const $advSlotLabel = document.getElementById('advSlotLabel');
 const $btnAdvNew = document.getElementById('btnAdvNew');
 const $btnAdvDelete = document.getElementById('btnAdvDelete');
+const $btnAdvCancel = document.getElementById('btnAdvCancel');
+const $advTypeList = document.getElementById('advTypeList');
+const $advLayers = document.getElementById('advLayers');
+const $advBindHint = document.getElementById('advBindHint');
+const $advWizardTitle = document.getElementById('advWizardTitle');
+const $advSelectedKeys = document.getElementById('advSelectedKeys');
 const $advInfo = document.getElementById('advInfo');
 const $advGlobalInfo = document.getElementById('advGlobalInfo');
 const $advIdx = document.getElementById('advIdx');
@@ -78,6 +84,27 @@ let advInfoCache = null;
 let advDefsCache = [];
 let advDefsLoading = false;
 let advDefsLoaded = false;
+let advKeyEls = new Map();
+const advWizard = {
+  mode: 'idle', /* idle | pick | config | edit */
+  ty: 4,
+  keys: [],
+  idx: null,
+};
+
+const ADV_TYPE_HINTS = [
+  '同时按下多个物理键触发组合输出',
+  '一键输出一组快捷键',
+  '把物理键替换成另一个键码',
+  '一键播放宏步骤',
+  '短按一个键，长按另一个键',
+  '点按切换按下/抬起',
+  '两个方向键同时按时净化输出',
+  '两个键按行程更深者优先',
+  '按不同行程触发不同键码',
+  '松开时追加一个点按',
+  '按不同按压程度绑定多种动作',
+];
 
 const ADV_DKS_MAX_KEYS = 8;
 const ADV_DKS_STAGE_NAMES = ['按下初段', '按下触底', '抬起初段', '完全释放'];
@@ -985,74 +1012,227 @@ function advDefSummary(item) {
   }
 }
 
+function advNeedKeys(ty) {
+  if (ty === 0) return { min: 2, max: 4 };
+  if (ty === 6 || ty === 7) return { min: 2, max: 2 };
+  return { min: 1, max: 1 };
+}
+
+function advKeyLabel(ki) {
+  if (typeof activeKeyboardLayout !== 'undefined' && activeKeyboardLayout) {
+    for (const row of activeKeyboardLayout.rows) {
+      for (const [name, index] of row) {
+        if (index === ki) return name.replace('\n', ' ');
+      }
+    }
+  }
+  return `K${ki}`;
+}
+
+function advDecodeMap(code) {
+  if (code === undefined) return null;
+  const type = (code >>> 1) & 0x1f;
+  if (type !== 3) return null;
+  const ty = (code >>> 6) & 0x1f;
+  const raw = (code >>> 16) & 0xffff;
+  const socd = ty === 6 || ty === 7;
+  return {
+    ty,
+    raw,
+    slot: socd ? (raw >> 1) : raw,
+    side: socd ? (raw & 1) : 0,
+  };
+}
+
+function advFindDef(ty, slot) {
+  return advDefsCache.find(entry => entry.ty === ty && entry.slot === slot) || null;
+}
+
+function advComboOwner(ki) {
+  return advDefsCache.find(entry => entry.ty === 0 && (entry.keys || []).includes(ki)) || null;
+}
+
+function advBoundOnKey(ki) {
+  const mapped = advDecodeMap(kcValues.get(kcCacheKey(kcLayerIndex, ki)));
+  if (mapped) return mapped;
+  const combo = advComboOwner(ki);
+  if (combo) return { ty: 0, slot: combo.slot, side: 0, raw: combo.slot };
+  return null;
+}
+
+function advCollectBound() {
+  const items = [];
+  const seen = new Set();
+  const indices = [...advKeyEls.keys()].sort((a, b) => a - b);
+  for (const ki of indices) {
+    const bound = advBoundOnKey(ki);
+    if (!bound) continue;
+    const id = `${bound.ty}:${bound.slot}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const keys = [];
+    if (bound.ty === 0) {
+      const def = advFindDef(0, bound.slot);
+      keys.push(...((def && def.keys) || [ki]));
+    } else if (bound.ty === 6 || bound.ty === 7) {
+      for (const other of indices) {
+        const peer = advDecodeMap(kcValues.get(kcCacheKey(kcLayerIndex, other)));
+        if (peer && peer.ty === bound.ty && peer.slot === bound.slot) keys.push(other);
+      }
+    } else {
+      keys.push(ki);
+    }
+    const def = advFindDef(bound.ty, bound.slot);
+    items.push({
+      ty: bound.ty,
+      slot: bound.slot,
+      keys,
+      def,
+      label: `${ADV_SHORT_NAMES[bound.ty] || 'ADV'} · ${keys.map(advKeyLabel).join('+')}`,
+    });
+  }
+  for (const def of advDefsCache) {
+    if (def.ty !== 0) continue;
+    const id = `0:${def.slot}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    items.push({
+      ty: 0,
+      slot: def.slot,
+      keys: def.keys || [],
+      def,
+      label: `COMBO · ${(def.keys || []).map(advKeyLabel).join('+')}`,
+    });
+  }
+  return items;
+}
+
 function advUpdateSlotLabel() {
-  if (!advInfoCache) {
+  if (!$advSlotLabel) return;
+  if (advWizard.mode === 'idle') {
     $advSlotLabel.textContent = '未选择';
     return;
   }
-  const ty = Number($advType.value);
-  const slot = Number($advIdx.value);
-  const item = advDefsCache.find(entry => entry.ty === ty && entry.slot === slot);
-  const label = `${ADV_SHORT_NAMES[ty] || 'ADV'}${slot}`;
-  if (item) {
-    $advSlotLabel.textContent = `当前：${label}（${ADV_TYPE_NAMES[ty]}）`;
-  } else if (advDefsLoaded) {
-    $advSlotLabel.textContent = `空白下标：${label}`;
-  } else {
-    $advSlotLabel.textContent = `当前：${label}`;
+  const ty = advWizard.ty;
+  const keys = advWizard.keys.map(advKeyLabel).join(' + ') || '未选键';
+  $advSlotLabel.textContent = `${ADV_TYPE_NAMES[ty] || 'ADV'} · ${keys}`;
+}
+
+function advRenderTypeList() {
+  if (!$advTypeList) return;
+  $advTypeList.textContent = '';
+  for (const item of ADV_TYPES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `adv-type-btn${advWizard.ty === item.ty && advWizard.mode !== 'idle' ? ' selected' : ''}`;
+    btn.innerHTML = `${item.name}<small>${ADV_TYPE_HINTS[item.ty] || ''}</small>`;
+    btn.addEventListener('click', () => advStartType(item.ty));
+    $advTypeList.appendChild(btn);
   }
+}
+
+function advRenderLayers() {
+  if (!$advLayers) return;
+  $advLayers.textContent = '';
+  for (let layer = 0; layer < kcLayerCount; layer++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `kc-layer${layer === kcLayerIndex ? ' active' : ''}`;
+    btn.textContent = layer === 0 ? '主层' : `Fn${layer}`;
+    btn.addEventListener('click', () => selectLayer(layer));
+    $advLayers.appendChild(btn);
+  }
+}
+
+function renderAdvKeyboard() {
+  if (!$advKeyboard) return;
+  advKeyEls = buildKeyboard($advKeyboard, advOnKeyClick);
+  advSyncKeyboard();
+  if (typeof syncKeycapSize === 'function') syncKeycapSize();
+}
+
+function advSyncKeyboard() {
+  const layer = kcLayerIndex;
+  for (const [index, el] of advKeyEls) {
+    const code = kcValues.get(kcCacheKey(layer, index));
+    const label = el.root.dataset.label;
+    const bound = advBoundOnKey(index);
+    const picked = advWizard.keys.includes(index);
+    el.value.textContent = bound
+      ? (ADV_SHORT_NAMES[bound.ty] || 'ADV')
+      : (code === undefined ? label : kcDescribe(code));
+    el.value.classList.toggle('set', true);
+    el.root.classList.toggle('adv-bound', Boolean(bound));
+    el.root.classList.toggle('adv-pick', picked);
+    el.root.classList.toggle('selected', picked);
+    el.root.title = bound
+      ? `${label} · ${ADV_TYPE_NAMES[bound.ty] || 'ADV'}`
+      : `${label} · 索引 ${index}`;
+  }
+  if ($advSelectedKeys) {
+    $advSelectedKeys.textContent = advWizard.keys.length
+      ? `已选：${advWizard.keys.map(advKeyLabel).join(' + ')}`
+      : '尚未选择物理键';
+  }
+  const comboInput = document.getElementById('advComboKeys');
+  if (comboInput && advWizard.ty === 0) comboInput.value = advWizard.keys.join(',');
 }
 
 function advRenderList() {
   if (!$advList) return;
   $advList.textContent = '';
-  $advListInfo.textContent = `${advDefsCache.length} 个`;
+  const items = advCollectBound();
+  $advListInfo.textContent = `${items.length} 个`;
 
-  if (advDefsCache.length === 0) {
+  if (items.length === 0) {
     const hint = document.createElement('div');
     hint.className = 'hint';
-    if (!device?.opened) hint.textContent = '连接设备后读取已创建的高级键。';
+    if (!device?.opened) hint.textContent = '连接设备后读取已激活的高级键。';
     else if (advDefsLoading) hint.textContent = '正在读取...';
-    else if (advDefsLoaded) hint.textContent = '尚未创建高级键，点“新建高级键”开始。';
+    else if (advDefsLoaded) hint.textContent = '尚未绑定高级键。选择左侧类型后点键盘即可创建。';
     else hint.textContent = '正在读取...';
     $advList.appendChild(hint);
     return;
   }
 
-  const curTy = Number($advType.value);
-  const curSlot = Number($advIdx.value);
-  for (const item of advDefsCache) {
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'adv-item-row';
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `adv-item${(item.ty === curTy && item.slot === curSlot) ? ' selected' : ''}`;
-    btn.textContent = `${item.label}  ${advDefSummary(item)}`;
-    btn.title = `${ADV_TYPE_NAMES[item.ty] || 'ADV'} · 槽位 ${item.slot}`;
-    btn.addEventListener('click', () => advSelectSlot(item.ty, item.slot));
-    $advList.appendChild(btn);
+    const selected = advWizard.mode === 'edit' && advWizard.ty === item.ty && advWizard.idx === item.slot;
+    btn.className = `adv-item${selected ? ' selected' : ''}`;
+    btn.textContent = `${item.label}  ${item.def ? advDefSummary(item.def) : ''}`;
+    btn.title = `${ADV_TYPE_NAMES[item.ty] || 'ADV'} · 点击编辑`;
+    btn.addEventListener('click', () => advEditBound(item));
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'danger adv-item-del';
+    del.textContent = '×';
+    del.title = '解除绑定';
+    del.addEventListener('click', event => {
+      event.stopPropagation();
+      advUnbindItem(item);
+    });
+    row.appendChild(btn);
+    row.appendChild(del);
+    $advList.appendChild(row);
   }
 }
 
 function advSelectSlot(ty, slot) {
-  if (advBusy) return;
-  if (advMacroRecording) advMacroRecordStop('已切换槽位，录制停止');
-  $advType.value = String(ty);
-  $advIdx.value = String(slot);
-  const item = advDefsCache.find(entry => entry.ty === ty && entry.slot === slot);
-  if (item) {
-    advApplyDef(item);
-  } else {
-    advReadDef();
-  }
-  advUpdateSlotLabel();
-  advRenderList();
+  const item = advCollectBound().find(entry => entry.ty === ty && entry.slot === slot);
+  if (item) advEditBound(item);
 }
 
 function advRenderFields() {
+  const idle = advWizard.mode === 'idle';
   const type = advNumber($advType.value, 0, ADV_TYPE_NAMES.length - 1, 0);
-  if ($advFlagsField) $advFlagsField.style.display = type === 10 ? 'none' : '';
+  if ($advFlagsField) $advFlagsField.style.display = idle || type === 10 ? 'none' : '';
+  if ($advFields) $advFields.style.display = idle ? 'none' : '';
   for (const row of $advFields.querySelectorAll('[data-adv]')) {
     const types = row.dataset.adv.split(',').map(Number);
-    row.style.display = types.includes(type) ? '' : 'none';
+    row.style.display = !idle && types.includes(type) ? '' : 'none';
   }
 }
 
@@ -1146,8 +1326,12 @@ function advSerializeDef(idx) {
   };
 
   if (ty === 0) {
-    item.keys = advParseKeyList(document.getElementById('advComboKeys').value, 2, 4);
+    const comboKeys = (advWizard.keys.length >= 2)
+      ? advWizard.keys.slice()
+      : advParseKeyList(document.getElementById('advComboKeys').value, 2, 4);
+    item.keys = comboKeys;
     item.out = advParseOutputList(document.getElementById('advComboOut').value, 1, 4);
+    if (item.keys.length < 2 || item.keys.length > 4) throw new Error('组合键需要选择 2~4 个物理键');
     if (new Set(item.keys).size !== item.keys.length) throw new Error('物理键索引不能重复');
     item.term = advReadTimeMs('advComboTerm', 5, 200, 'COMBO term_ms');
     item.tapHold = advReadTimeMs('advComboTapHold', 2, 100, 'COMBO tap_hold_ms');
@@ -1215,17 +1399,22 @@ async function advReadInfo(force = false) {
       counts,
     };
     advUpdateMacroLimits();
-    $advInfo.textContent =
-      `v${advInfoCache.version} · 共享区 ${advInfoCache.usedBytes}/${advInfoCache.totalBytes} B` +
-      `（空闲 ${advInfoCache.freeBytes} B） · 宏每槽 ${advInfoCache.macroStepMax} 步`;
+    if ($advInfo) {
+      $advInfo.textContent =
+        `INFO v${advInfoCache.version} · 共享区 ${advInfoCache.usedBytes}/${advInfoCache.totalBytes} B` +
+        ` · 空闲 ${advInfoCache.freeBytes} B · 宏每槽 ${advInfoCache.macroStepMax} 步` +
+        ` · 下标上限 ${advInfoCache.idxMax}`;
+    }
     const parts = [];
     for (let ty = 0; ty < ADV_TYPES.length; ty++) {
       if (counts[ty] > 0) parts.push(`${ADV_SHORT_NAMES[ty]}×${counts[ty]}`);
     }
-    $advGlobalInfo.textContent =
-      `已用 ${advInfoCache.usedBytes} / ${advInfoCache.totalBytes} B` +
-      (parts.length > 0 ? ` · ${parts.join(' · ')}` : ' · 暂无定义');
-    advSetState('信息已读取；可新建或点击列表修改已有高级键。');
+    if ($advGlobalInfo) {
+      $advGlobalInfo.textContent =
+        `已用 ${advInfoCache.usedBytes} / ${advInfoCache.totalBytes} B` +
+        (parts.length > 0 ? ` · ${parts.join(' · ')}` : ' · 暂无定义');
+    }
+    advSetState('信息已读取。选择类型后在键盘上点选物理键，配置完成即可绑定。');
   } catch (error) {
     advSetState(`读取失败：${error.message || error}`, 'err');
   } finally {
@@ -1236,10 +1425,6 @@ async function advReadInfo(force = false) {
 
 async function advLoadDefs() {
   if (advDefsLoading || advBusy) return;
-  if (!advInfoCache) {
-    await advReadInfo();
-  }
-  if (!advInfoCache) return;
   const target = findCcTarget();
   if (!target) {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
@@ -1249,46 +1434,32 @@ async function advLoadDefs() {
   advDefsLoading = true;
   advBusy = true;
   advRefreshControls();
-  advSetState('正在读取已创建的高级键...');
+  advSetState('正在读取已绑定的高级键...');
   try {
     const defs = [];
+    const keys = [...advKeyEls.keys()].sort((a, b) => a - b);
     await ccCall(target, async client => {
-      const idxMax = advIdxMax();
-      for (let ty = 0; ty < ADV_TYPES.length; ty++) {
-        let remaining = advInfoCache.counts[ty] || 0;
-        if (remaining === 0) continue;
-        const wireLen = advWireLen(ty);
-        /* DKS 条目 46 B，按单帧上限缩小批量分片，避免超出 CC 512 B 帧 */
-        const chunk = ty === 10 ? 8 : 12;
-        let start = 0;
-        while ((remaining > 0) && (start <= idxMax)) {
-          const reqCount = Math.min(chunk, remaining);
-          const payload = new Uint8Array(4);
-          payload[0] = ty;
-          payload[1] = reqCount;
-          writeLe16(payload, 2, start);
-          const data = await client.readPayload(
-            CC.CMD_ADV, CC.ADV_DEF_LIST, CC.ADV_LIST_HDR_LEN,
-            { payload, label: `读取 ${ADV_SHORT_NAMES[ty]} 自下标 ${start}` }
-          );
-          const n = data[0];
-          if (n === 0) break;
-          if (data.length < CC.ADV_LIST_HDR_LEN + n * wireLen) {
-            throw new Error(`${ADV_SHORT_NAMES[ty]} 列表响应长度异常`);
-          }
-          for (let i = 0; i < n; i++) {
-            const offset = CC.ADV_LIST_HDR_LEN + i * wireLen;
-            const item = advDecodeEntry(ty, data.subarray(offset, offset + wireLen));
-            item.ty = ty;
-            item.slot = item.idx;
-            item.label = `${ADV_SHORT_NAMES[ty]}${item.slot}`;
-            defs.push(item);
-          }
-          remaining -= n;
-          const lastIdx = readLe16(data, CC.ADV_LIST_HDR_LEN + (n - 1) * wireLen);
-          if (lastIdx >= idxMax) break;
-          start = lastIdx + 1;
+      const seen = new Set();
+      for (const ki of keys) {
+        const payload = Uint8Array.of(kcLayerIndex & 0xff, ki & 0xff);
+        const data = await client.readPayload(
+          CC.CMD_ADV, CC.ADV_GET_KEY, CC.ADV_GET_KEY_HDR,
+          { payload, label: `读取键 ${ki} 高级键` }
+        );
+        const ty = data[0];
+        if (ty === CC.ADV_KEY_NONE) continue;
+        const idx = readLe16(data, 2);
+        const id = `${ty}:${idx}`;
+        if (seen.has(id)) continue;
+        if (data.length < CC.ADV_GET_KEY_HDR + advWireLen(ty)) {
+          throw new Error(`键 ${ki} 的高级键响应长度异常`);
         }
+        seen.add(id);
+        const item = advDecodeEntry(ty, data.subarray(CC.ADV_GET_KEY_HDR));
+        item.ty = ty;
+        item.slot = idx;
+        item.label = `${ADV_SHORT_NAMES[ty]}${idx}`;
+        defs.push(item);
       }
     });
     defs.sort((a, b) => (a.ty - b.ty) || (a.slot - b.slot));
@@ -1296,8 +1467,9 @@ async function advLoadDefs() {
     advDefsLoaded = true;
     advRenderList();
     advUpdateSlotLabel();
+    advSyncKeyboard();
     if (typeof renderPicker === 'function') renderPicker();
-    advSetState(`已读取 ${defs.length} 个高级键。可点击列表修改。`);
+    advSetState(`已读取 ${defs.length} 个高级键定义。`);
   } catch (error) {
     advDefsCache = [];
     advDefsLoaded = false;
@@ -1312,7 +1484,14 @@ async function advLoadDefs() {
 
 async function advRefreshAll() {
   await advReadInfo();
-  if (advInfoCache) await advLoadDefs();
+  if (typeof readKeycodeLayer === 'function') {
+    await readKeycodeLayer();
+  }
+  await advLoadDefs();
+  advRenderLayers();
+  advRenderTypeList();
+  advSyncKeyboard();
+  advRenderList();
 }
 
 async function advRefreshAfterWrite() {
@@ -1322,77 +1501,196 @@ async function advRefreshAfterWrite() {
 
 function renderAdvPicker(wrap) {
   wrap.textContent = '';
-  if (advDefsCache.length === 0) {
-    const hint = document.createElement('span');
-    hint.className = 'muted';
-    if (!device?.opened) hint.textContent = '连接设备后显示已创建的高级键';
-    else if (advDefsLoaded) hint.textContent = '尚未创建高级键，请到“高级键”页新建';
-    else hint.textContent = '正在读取高级键...';
-    wrap.appendChild(hint);
-    if (device?.opened && !advDefsLoaded && !advDefsLoading && !advBusy) advLoadDefs();
-    return;
-  }
+  const hint = document.createElement('span');
+  hint.className = 'muted';
+  hint.textContent = '高级键请到“高级键”页选择类型并绑定物理键，完成后立即生效。';
+  wrap.appendChild(hint);
+}
 
-  for (const item of advDefsCache) {
-    if (item.ty === 6 || item.ty === 7) {
-      /* SOCD/RS 每槽位需要映射 A/B 两侧物理键。 */
-      const base = item.slot << 1;
-      for (const [side, suffix] of [[0, 'A'], [1, 'B']]) {
-        const btn = document.createElement('button');
-        btn.className = 'pick-key';
-        btn.textContent = `${item.label}-${suffix}`;
-        btn.title = `${item.label}-${suffix} · ${advDefSummary(item)}`;
-        btn.addEventListener('click', () => {
-          assignKeycode(KC_BUILDERS.ADV(item.ty, base | side), `${item.label}-${suffix}`);
-        });
-        wrap.appendChild(btn);
-      }
-      continue;
+function advStartType(ty) {
+  if (advBusy) return;
+  if (advMacroRecording) advMacroRecordStop('已切换类型，录制停止');
+  advWizard.mode = 'pick';
+  advWizard.ty = ty;
+  advWizard.keys = [];
+  advWizard.idx = null;
+  $advType.value = String(ty);
+  $advIdx.value = '0';
+  advNewDefaults(ty);
+  advRenderFields();
+  advRenderTypeList();
+  advRenderFields();
+  advUpdateSlotLabel();
+  if ($advWizardTitle) $advWizardTitle.textContent = ADV_TYPE_NAMES[ty] || '配置高级键';
+  const need = advNeedKeys(ty);
+  if ($advBindHint) {
+    $advBindHint.textContent = need.max === 1
+      ? '在键盘上点选一个物理键'
+      : `在键盘上点选 ${need.min}${need.max > need.min ? '~' + need.max : ''} 个物理键`;
+  }
+  advSetState(`已选择 ${ADV_TYPE_NAMES[ty]}，请在键盘上点选物理键。`);
+  advSyncKeyboard();
+  advRefreshControls();
+}
+
+function advCancelWizard() {
+  if (advMacroRecording) advMacroRecordStop('已取消，录制停止');
+  advWizard.mode = 'idle';
+  advWizard.keys = [];
+  advWizard.idx = null;
+  advRenderFields();
+  advUpdateSlotLabel();
+  advRenderTypeList();
+  advSyncKeyboard();
+  if ($advBindHint) $advBindHint.textContent = '选择类型后，在键盘上点选要绑定的物理键';
+  if ($advWizardTitle) $advWizardTitle.textContent = '配置高级键';
+  advSetState('已取消。');
+  advRefreshControls();
+}
+
+function advFillKeyDefaults() {
+  const ty = advWizard.ty;
+  const ki = advWizard.keys[0];
+  if (ki === undefined) return;
+  const code = kcValues.get(kcCacheKey(kcLayerIndex, ki));
+  const live = (code !== undefined && advDecodeMap(code) === null) ? code : 0;
+  if (ty === 4 && live) {
+    document.getElementById('advMtHold').value = advFormatKc(live);
+  } else if (ty === 5 && live) {
+    document.getElementById('advTglCode').value = advFormatKc(live);
+  } else if ((ty === 6 || ty === 7) && advWizard.keys.length === 2) {
+    const a = kcValues.get(kcCacheKey(kcLayerIndex, advWizard.keys[0]));
+    const b = kcValues.get(kcCacheKey(kcLayerIndex, advWizard.keys[1]));
+    if (a !== undefined && advDecodeMap(a) === null) {
+      document.getElementById(ty === 6 ? 'advSocdCode1' : 'advRsCode1').value = advFormatKc(a);
     }
-    const btn = document.createElement('button');
-    btn.className = 'pick-key';
-    btn.textContent = item.label;
-    btn.title = `${item.label} · ${advDefSummary(item)} · 槽位 ${item.slot}`;
-    btn.addEventListener('click', () => {
-      assignKeycode(KC_BUILDERS.ADV(item.ty, item.slot), item.label);
-    });
-    wrap.appendChild(btn);
+    if (b !== undefined && advDecodeMap(b) === null) {
+      document.getElementById(ty === 6 ? 'advSocdCode2' : 'advRsCode2').value = advFormatKc(b);
+    }
   }
 }
 
-async function advReadDef() {
+function advOnKeyClick(index) {
+  if (advBusy) return;
+  const bound = advBoundOnKey(index);
+  if (advWizard.mode === 'idle') {
+    if (bound) {
+      const item = advCollectBound().find(entry => entry.ty === bound.ty && entry.slot === bound.slot);
+      if (item) advEditBound(item);
+      return;
+    }
+    advSetState('请先在左侧选择高级键类型。', 'warn');
+    return;
+  }
+  if (advWizard.mode === 'edit' && bound &&
+      !(bound.ty === advWizard.ty && bound.slot === advWizard.idx)) {
+    const item = advCollectBound().find(entry => entry.ty === bound.ty && entry.slot === bound.slot);
+    if (item) advEditBound(item);
+    return;
+  }
+
+  const need = advNeedKeys(advWizard.ty);
+  const pos = advWizard.keys.indexOf(index);
+  if (pos >= 0) {
+    advWizard.keys.splice(pos, 1);
+  } else if (advWizard.keys.length < need.max) {
+    advWizard.keys.push(index);
+  } else if (need.max === 1) {
+    advWizard.keys = [index];
+  } else {
+    advSetState(`该类型最多选择 ${need.max} 个物理键。`, 'warn');
+    return;
+  }
+
+  if (advWizard.keys.length >= need.min) {
+    advWizard.mode = advWizard.mode === 'edit' ? 'edit' : 'config';
+    advFillKeyDefaults();
+    if ($advBindHint) $advBindHint.textContent = '配置参数后点“完成”，高级键会立即绑定到所选物理键';
+  } else {
+    advWizard.mode = 'pick';
+  }
+  advUpdateSlotLabel();
+  advSyncKeyboard();
+  advRefreshControls();
+}
+
+async function advEditBound(item) {
+  if (advBusy) return;
+  if (advMacroRecording) advMacroRecordStop('已切换绑定，录制停止');
   const target = findCcTarget();
   if (!target) {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
-  const ty = advNumber($advType.value, 0, ADV_TYPES.length - 1, 0);
-  const idx = advNumber($advIdx.value, 0, advIdxMax(), 0);
-  const payload = new Uint8Array(4);
-  payload[0] = ty;
-  payload[1] = 0;
-  writeLe16(payload, 2, idx);
-
+  const ki = item.keys[0];
   advBusy = true;
   advRefreshControls();
-  advSetState(`正在读取 ${ADV_SHORT_NAMES[ty]}${idx}...`);
+  advSetState(`正在读取 ${item.label}...`);
   try {
+    const payload = Uint8Array.of(kcLayerIndex & 0xff, ki & 0xff);
     const data = await ccCall(target, client => client.readPayload(
-      CC.CMD_ADV, CC.ADV_DEF_GET, advWireLen(ty),
-      { payload, label: `读取 ${ADV_SHORT_NAMES[ty]}${idx}` }
+      CC.CMD_ADV, CC.ADV_GET_KEY, CC.ADV_GET_KEY_HDR,
+      { payload, label: `读取 ${item.label}` }
     ));
-    const item = advDecodeEntry(ty, data);
-    item.ty = ty;
-    item.slot = idx;
-    item.label = `${ADV_SHORT_NAMES[ty]}${idx}`;
-    advApplyDef(item);
-    advSetState(`${item.label} 已读取，可直接修改后保存。`);
+    const ty = data[0];
+    if (ty === CC.ADV_KEY_NONE) throw new Error('该键当前没有高级键');
+    const idx = readLe16(data, 2);
+    const def = advDecodeEntry(ty, data.subarray(CC.ADV_GET_KEY_HDR));
+    def.ty = ty;
+    def.slot = idx;
+    def.idx = idx;
+    advWizard.mode = 'edit';
+    advWizard.ty = ty;
+    advWizard.idx = idx;
+    advWizard.keys = item.keys.slice();
+    $advIdx.value = String(idx);
+    advApplyDef(def);
+    if (ty === 3) await advReadSteps();
+    advRenderTypeList();
+    if ($advWizardTitle) $advWizardTitle.textContent = `编辑 ${ADV_TYPE_NAMES[ty]}`;
+    if ($advBindHint) $advBindHint.textContent = '修改后点“完成”保存；点“解除绑定”可恢复默认键码';
+    advSetState(`${item.label} 已载入，可直接修改。`);
   } catch (error) {
-    advSetState(`读取槽位失败：${error.message || error}`, 'err');
+    advSetState(`读取绑定失败：${error.message || error}`, 'err');
   } finally {
     advBusy = false;
+    advSyncKeyboard();
     advRefreshControls();
   }
+}
+
+async function advWriteMacroSteps(client, slot) {
+  const text = String($advSteps.value || '');
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length === 0) throw new Error('宏至少需要 1 步');
+  const steps = [];
+  for (const line of lines) {
+    const parts = line.split(/\s+/);
+    if (parts.length < 3) throw new Error(`宏步骤格式错误：${line}`);
+    const delay = Number(parts[0]);
+    const op = Number(parts[1]);
+    const code = advParseOutput(parts[2]);
+    steps.push({ delay, op, code });
+  }
+  const chunk = advStepChunkSize(findCcTarget());
+  for (let start = 0; start < steps.length; start += chunk) {
+    const slice = steps.slice(start, start + chunk);
+    const payload = new Uint8Array(6 + slice.length * 8);
+    writeLe16(payload, 0, slot);
+    writeLe16(payload, 2, start);
+    writeLe16(payload, 4, slice.length);
+    slice.forEach((step, i) => {
+      const off = 6 + i * 8;
+      writeLe32(payload, off, step.code);
+      writeLe16(payload, off + 4, step.delay & 0xffff);
+      payload[off + 6] = step.op & 0xff;
+    });
+    await client.statusRequest(CC.CMD_ADV, CC.ADV_STEP_SET, {
+      payload,
+      label: `写入宏步骤 ${start}..${start + slice.length - 1}`,
+    });
+  }
+  document.getElementById('advMacroN').value = String(steps.length);
 }
 
 async function advSaveDef() {
@@ -1401,113 +1699,117 @@ async function advSaveDef() {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
-  const ty = advNumber($advType.value, 0, ADV_TYPES.length - 1, 0);
-  const idx = advNumber($advIdx.value, 0, advIdxMax(), 0);
+  const ty = advWizard.ty;
+  const need = advNeedKeys(ty);
+  if (advWizard.keys.length < need.min) {
+    advSetState(`请先选择 ${need.min} 个物理键。`, 'err');
+    return;
+  }
+  const idx = advWizard.idx == null ? 0xffff : advWizard.idx;
   let def;
   try {
     def = advSerializeDef(idx);
+    if (ty === 3) {
+      const lines = String($advSteps.value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (lines.length === 0) throw new Error('宏至少需要 1 步，可先录制或填写步骤');
+      document.getElementById('advMacroN').value = String(lines.length);
+      def = advSerializeDef(idx);
+    }
   } catch (error) {
     advSetState(error.message || String(error), 'err');
     return;
   }
-  const payload = new Uint8Array(4 + advWireLen(ty));
-  payload[0] = ty;
-  payload[1] = 0;
-  writeLe16(payload, 2, idx);
-  payload.set(def, 4);
+  const payload = new Uint8Array(CC.ADV_BIND_HDR_LEN + advWireLen(ty));
+  payload[0] = kcLayerIndex & 0xff;
+  payload[1] = ty;
+  payload[2] = advWizard.keys[0] ?? CC.ADV_KEY_NONE;
+  payload[3] = (ty === 6 || ty === 7) ? (advWizard.keys[1] ?? CC.ADV_KEY_NONE) : CC.ADV_KEY_NONE;
+  payload.set(def, CC.ADV_BIND_HDR_LEN);
 
   advBusy = true;
   advRefreshControls();
-  advSetState(`正在保存 ${ADV_SHORT_NAMES[ty]}${idx} 并提交...`);
+  advSetState(`正在绑定 ${ADV_TYPE_NAMES[ty]}...`);
   try {
-    await ccCall(target, async client => {
-      await client.statusRequest(CC.CMD_ADV, CC.ADV_DEF_SET, {
+    const rsp = await ccCall(target, async client => {
+      const data = await client.readPayload(CC.CMD_ADV, CC.ADV_BIND, CC.ADV_BIND_RSP_LEN, {
         payload,
-        label: `保存 ${ADV_SHORT_NAMES[ty]}${idx}`,
+        label: `绑定 ${ADV_TYPE_NAMES[ty]}`,
       });
-      await client.statusRequest(CC.CMD_ADV, CC.ADV_COMMIT, {
-        label: '提交高级键参数',
-      });
+      const boundIdx = readLe16(data, 0);
+      if (ty === 3) {
+        await advWriteMacroSteps(client, boundIdx);
+      }
+      return data;
     });
-    advSetState(`${ADV_SHORT_NAMES[ty]}${idx} 已保存并提交。`);
+    const boundIdx = readLe16(rsp, 0);
+    $advIdx.value = String(boundIdx);
+    advWizard.idx = boundIdx;
+    advWizard.mode = 'edit';
+    advSetState(`${ADV_TYPE_NAMES[ty]} 已绑定到 ${advWizard.keys.map(advKeyLabel).join(' + ')}。`);
     await advRefreshAfterWrite();
+    await advInvalidateKeymap();
+    advSetState(`${ADV_TYPE_NAMES[ty]} 已绑定到 ${advWizard.keys.map(advKeyLabel).join(' + ')}。`);
   } catch (error) {
-    advSetState(`保存失败：${error.message || error}`, 'err');
+    advSetState(`绑定失败：${error.message || error}`, 'err');
   } finally {
     advBusy = false;
     advRefreshControls();
   }
 }
 
-function advInvalidateKeymap() {
-  if (typeof kcValues !== 'undefined' && typeof autoReadKeymap === 'function') {
-    kcValues.clear();
-    if (typeof syncKeycaps === 'function') syncKeycaps();
+async function advInvalidateKeymap() {
+  if (typeof kcValues === 'undefined') return;
+  kcValues.clear();
+  if (typeof syncKeycaps === 'function') syncKeycaps();
+  if (typeof readKeycodeLayer === 'function') {
+    await readKeycodeLayer();
+  } else if (typeof autoReadKeymap === 'function') {
     autoReadKeymap();
   }
 }
 
-async function advDeleteDef() {
+async function advUnbindItem(item) {
   if (advBusy) return;
   const target = findCcTarget();
   if (!target) {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
-  const ty = Number($advType.value);
-  const slot = advNumber($advIdx.value, 0, advIdxMax(), 0);
-  const item = advDefsCache.find(entry => entry.ty === ty && entry.slot === slot);
-  if (!item) {
-    advSetState('请先在列表中选择要删除的高级键。', 'err');
+  const ki = item.keys[0];
+  if (ki === undefined) {
+    advSetState('找不到要解除的物理键。', 'err');
     return;
   }
-  if (!window.confirm(`删除 ${item.label}？映射到它的按键会被清空。`)) return;
-
-  const payload = new Uint8Array(4);
-  payload[0] = ty;
-  payload[1] = 0;
-  writeLe16(payload, 2, slot);
+  const payload = Uint8Array.of(kcLayerIndex & 0xff, ki & 0xff);
   advBusy = true;
   advRefreshControls();
-  advSetState(`正在删除 ${item.label}...`);
+  advSetState(`正在解除 ${item.label}...`);
   try {
     await ccCall(target, client => client.statusRequest(
-      CC.CMD_ADV, CC.ADV_DEF_DEL,
-      { payload, label: `删除 ${item.label}` }
+      CC.CMD_ADV, CC.ADV_UNBIND,
+      { payload, label: `解除 ${item.label}` }
     ));
     advBusy = false;
+    advCancelWizard();
     await advRefreshAll();
-    advInvalidateKeymap();
-    advSetState(`已删除 ${item.label}。`);
+    await advInvalidateKeymap();
+    advSetState(`已解除 ${item.label}。`);
   } catch (error) {
-    advSetState(`删除失败：${error.message || error}`, 'err');
+    advSetState(`解除失败：${error.message || error}`, 'err');
   } finally {
     advBusy = false;
     advRefreshControls();
   }
 }
 
-async function advCommit() {
-  const target = findCcTarget();
-  if (!target) {
-    advSetState('没有找到 CC IN/OUT 端点。', 'err');
+async function advDeleteDef() {
+  const item = advCollectBound().find(entry =>
+    entry.ty === advWizard.ty && entry.slot === advWizard.idx);
+  if (!item) {
+    advSetState('请先选择要解除的高级键。', 'err');
     return;
   }
-  advBusy = true;
-  advRefreshControls();
-  advSetState('正在提交整表...');
-  try {
-    await ccCall(target, client => client.statusRequest(CC.CMD_ADV, CC.ADV_COMMIT, {
-      label: '提交高级键参数',
-    }));
-    advSetState('整表已提交。');
-    await advRefreshAfterWrite();
-  } catch (error) {
-    advSetState(`提交失败：${error.message || error}`, 'err');
-  } finally {
-    advBusy = false;
-    advRefreshControls();
-  }
+  await advUnbindItem(item);
 }
 
 async function advReset() {
@@ -1516,7 +1818,6 @@ async function advReset() {
     advSetState('没有找到 CC IN/OUT 端点。', 'err');
     return;
   }
-  if (!window.confirm('恢复全部高级键会释放所有高级键输出并清空全部槽位/映射，继续？')) return;
   advBusy = true;
   advRefreshControls();
   advSetState('正在恢复默认...');
@@ -1533,7 +1834,7 @@ async function advReset() {
     $advSteps.value = '';
     $advStepCount.value = '1';
     $advStepInfo.textContent = '--';
-    advInvalidateKeymap();
+    await advInvalidateKeymap();
   } catch (error) {
     advSetState(`恢复失败：${error.message || error}`, 'err');
   } finally {
@@ -1550,8 +1851,6 @@ async function advResetType() {
   }
   const ty = Number($advResetType.value);
   const label = ADV_TYPE_NAMES[ty] || `类型 ${ty}`;
-  if (!window.confirm(`恢复 ${label} 出厂设置？该类型全部槽位和映射会被清空，其他类型保留。`)) return;
-
   const payload = new Uint8Array(4);
   writeLe32(payload, 0, ADV_RESET_OPTIONS[ty] >>> 0);
   advBusy = true;
@@ -1565,7 +1864,7 @@ async function advResetType() {
     }));
     advBusy = false;
     await advRefreshAll();
-    advInvalidateKeymap();
+    await advInvalidateKeymap();
     advSetState(`已恢复 ${label} 出厂设置，其他类型保留。`);
   } catch (error) {
     advSetState(`恢复失败：${error.message || error}`, 'err');
@@ -1841,11 +2140,8 @@ async function advSaveSteps() {
         });
         done += n;
       }
-      await client.statusRequest(CC.CMD_ADV, CC.ADV_COMMIT, {
-        label: '提交宏步骤',
-      });
     });
-    advSetState('宏步骤已保存并提交。');
+    advSetState('宏步骤已保存。');
     await advRefreshAfterWrite();
   } catch (error) {
     advSetState(`保存步骤失败：${error.message || error}`, 'err');
@@ -1855,42 +2151,20 @@ async function advSaveSteps() {
   }
 }
 
-function advNewDef() {
-  if (advBusy) return;
-  if (!advInfoCache) {
-    advSetState('请先读取高级键信息。', 'err');
-    return;
-  }
-  if (advMacroRecording) advMacroRecordStop('已新建槽位，录制停止');
-  const ty = Number($advType.value);
-  const used = new Set(advDefsCache.filter(entry => entry.ty === ty).map(entry => entry.slot));
-  const max = advIdxMax();
-  let slot = -1;
-  for (let i = 0; i <= max; i++) {
-    if (!used.has(i)) { slot = i; break; }
-  }
-  if (slot < 0) {
-    advSetState(`${ADV_TYPE_NAMES[ty]} 的下标已用完。`, 'err');
-    return;
-  }
-  $advIdx.value = String(slot);
-  advNewDefaults(ty);
-  advRenderFields();
-  advUpdateSlotLabel();
-  advRenderList();
-  advSetState(`已新建 ${ADV_SHORT_NAMES[ty]}${slot}，编辑后点“保存并提交”。`);
-  advRefreshControls();
-}
-
 function advRefreshControls() {
   const busy = advBusy || isFirmwareActive() || kcBusy || sysBusy || ccQueryPromise !== null;
   const ready = Boolean(device?.opened) && links.length > 0 && findCcTarget() !== null;
+  const need = advNeedKeys(advWizard.ty);
+  const canSave = ready && !busy && advWizard.keys.length >= need.min &&
+    (advWizard.mode === 'config' || advWizard.mode === 'edit');
 
   if (advMacroRecording && !ready) {
     advMacroRecordStop('设备已断开，录制停止');
   }
   if (!ready) {
     advInfoCache = null;
+    if ($advInfo) $advInfo.textContent = '高级键信息未读取';
+    if ($advGlobalInfo) $advGlobalInfo.textContent = '--';
     if (advDefsCache.length > 0) {
       advDefsCache = [];
       advDefsLoaded = false;
@@ -1901,7 +2175,7 @@ function advRefreshControls() {
   }
 
   for (const button of [
-    $btnAdvNew, $btnAdvDelete, $btnAdvInfo, $btnAdvRead, $btnAdvSave, $btnAdvCommit, $btnAdvReset,
+    $btnAdvDelete, $btnAdvInfo, $btnAdvSave, $btnAdvCancel, $btnAdvReset,
     $btnAdvResetType, $btnAdvStepsRead, $btnAdvStepsSave,
   ]) {
     if (button) button.disabled = busy || !ready;
@@ -1925,18 +2199,13 @@ function advRefreshControls() {
   }
   advDksLocked = busy || !ready;
   advDksApplyLock();
-  if ($btnAdvNew) {
-    $btnAdvNew.disabled = busy || !ready || !advInfoCache;
-  }
+  if ($btnAdvSave) $btnAdvSave.disabled = !canSave;
+  if ($btnAdvCancel) $btnAdvCancel.disabled = busy || advWizard.mode === 'idle';
   if ($btnAdvDelete) {
-    const ty = Number($advType.value);
-    const slot = advNumber($advIdx.value, 0, advIdxMax(), 0);
-    const hasSelection = advDefsCache.some(item => item.ty === ty && item.slot === slot);
-    $btnAdvDelete.disabled = busy || !ready || !hasSelection;
+    $btnAdvDelete.disabled = busy || !ready || advWizard.mode !== 'edit';
   }
   if ($btnAdvStepsRecord) {
-    const ty = Number($advType.value);
-    $btnAdvStepsRecord.disabled = busy || !ready || (ty !== 3);
+    $btnAdvStepsRecord.disabled = busy || !ready || (advWizard.ty !== 3);
     $btnAdvStepsRecord.textContent = advMacroRecording ? '停止录制' : '开始录制';
   }
 }
@@ -1945,31 +2214,36 @@ function advInit() {
   advDksInit();
   advUpdateMacroLimits();
   advRenderFields();
+  advRenderTypeList();
+  advRenderLayers();
+  renderAdvKeyboard();
   advRenderList();
   advRefreshControls();
-  advSetState('连接设备后点击“读取信息”。');
+  advSetState('连接设备后选择类型，点选物理键并完成绑定。');
 }
 
-$advType.addEventListener('change', () => {
-  if (advMacroRecording) advMacroRecordStop('已切换类型，录制停止');
-  advRenderFields();
-  advUpdateSlotLabel();
-  advRenderList();
-  advRefreshControls();
-});
-$btnAdvNew.addEventListener('click', () => advNewDef());
-$btnAdvDelete.addEventListener('click', () => advDeleteDef());
-$btnAdvInfo.addEventListener('click', () => advRefreshAll());
-$btnAdvRead.addEventListener('click', () => advReadDef());
-$btnAdvSave.addEventListener('click', () => advSaveDef());
-$btnAdvCommit.addEventListener('click', () => advCommit());
-$btnAdvReset.addEventListener('click', () => advReset());
-$btnAdvResetType.addEventListener('click', () => advResetType());
-$btnAdvStepsRead.addEventListener('click', () => advReadSteps());
-$btnAdvStepsSave.addEventListener('click', () => advSaveSteps());
-$btnAdvStepsRecord.addEventListener('click', () => {
-  if (advMacroRecording) advMacroRecordStop();
-  else advMacroRecordStart();
-});
+if ($advType) {
+  $advType.addEventListener('change', () => {
+    if (advMacroRecording) advMacroRecordStop('已切换类型，录制停止');
+    advRenderFields();
+    advUpdateSlotLabel();
+    advRenderList();
+    advRefreshControls();
+  });
+}
+if ($btnAdvDelete) $btnAdvDelete.addEventListener('click', () => advDeleteDef());
+if ($btnAdvInfo) $btnAdvInfo.addEventListener('click', () => advRefreshAll());
+if ($btnAdvSave) $btnAdvSave.addEventListener('click', () => advSaveDef());
+if ($btnAdvCancel) $btnAdvCancel.addEventListener('click', () => advCancelWizard());
+if ($btnAdvReset) $btnAdvReset.addEventListener('click', () => advReset());
+if ($btnAdvResetType) $btnAdvResetType.addEventListener('click', () => advResetType());
+if ($btnAdvStepsRead) $btnAdvStepsRead.addEventListener('click', () => advReadSteps());
+if ($btnAdvStepsSave) $btnAdvStepsSave.addEventListener('click', () => advSaveSteps());
+if ($btnAdvStepsRecord) {
+  $btnAdvStepsRecord.addEventListener('click', () => {
+    if (advMacroRecording) advMacroRecordStop();
+    else advMacroRecordStart();
+  });
+}
 
 advInit();

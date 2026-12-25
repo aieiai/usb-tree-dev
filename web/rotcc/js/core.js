@@ -127,6 +127,7 @@ const $btnParamClear = document.getElementById('btnParamClear');
 const $calibKeyboard = document.getElementById('calibKeyboard');
 const $axisKeyboard = document.getElementById('axisKeyboard');
 const $gamepadKeyboard = document.getElementById('gamepadKeyboard');
+const $advKeyboard = document.getElementById('advKeyboard');
 const $axisSupport = document.getElementById('axisSupport');
 const $axisTabs = document.getElementById('axisTabs');
 const $axisListPanel = document.getElementById('axisListPanel');

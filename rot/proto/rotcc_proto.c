@@ -29,7 +29,7 @@
 #define ROTCC_GP_SAVE_TIMEOUT_MS        (2000U)
 #define ROTCC_EXT_CMD_MAX               (8U)
 
-/* 高级键恢复：按类型删除 / 全部恢复；系统 0x00/0x04 和 0x07/0x06 共用。 */
+/* 高级键恢复：按类型删除 / 全部恢复；由系统 0x00/0x04 调用。 */
 static rotsta_t _adv_reset_types(uint32_t mask);
 static rotsta_t _adv_factory_reset(void);
 
@@ -912,7 +912,68 @@ static void _adv_type_clear(uint8_t ty)
     keyadv_item_remove_type(ty);
 }
 
-/* 删除/重置类型后清掉键位表中对应该槽位的 ADV 映射。 */
+static uint32_t _adv_default_code(uint8_t sys, uint8_t layer, uint8_t ki)
+{
+    const uint32_t *p_def = keymap_get_default(sys, layer);
+
+    if ((p_def == NULL) || (ki >= KBD_KEY_MAX)) {
+        return 0U;
+    }
+    return p_def[ki];
+}
+
+static uint32_t _adv_make_code(uint8_t ty, uint16_t idx, uint8_t side)
+{
+    rotkc_t kc;
+    uint16_t raw = idx;
+
+    memset(&kc, 0, sizeof(kc));
+    kc.ty = KCT_ADV;
+    kc.adv.sy = ty;
+    if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+        raw = (uint16_t)((idx << 1) | (side & 1U));
+    }
+    kc.adv.idx = raw;
+    return kc.code;
+}
+
+static uint16_t _adv_slot_from_map(uint8_t ty, uint16_t raw)
+{
+    if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+        return (uint16_t)(raw >> 1);
+    }
+    return raw;
+}
+
+static bool _adv_map_matches(const rotkc_t *pkc, uint8_t ty, uint16_t idx)
+{
+    if ((pkc->ty != KCT_ADV) || (pkc->adv.sy != ty)) {
+        return false;
+    }
+    return _adv_slot_from_map(ty, pkc->adv.idx) == idx;
+}
+
+/* 编辑换键时只恢复当前层上仍指向该下标的键，避免误清其他层。 */
+static bool _adv_map_clear_slot_layer(uint8_t layer, uint8_t ty, uint16_t idx)
+{
+    bool changed = false;
+    uint8_t sys = g_obm.sys_cur;
+
+    if ((layer >= KBD_MAP_MAX) || (sys >= KBD_SYS_MAX)) {
+        return false;
+    }
+    for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+        rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+
+        if (_adv_map_matches(pkc, ty, idx)) {
+            pkc->code = _adv_default_code(sys, layer, ki);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+/* 删除/重置类型后把映射到该槽位的键恢复为默认键码。 */
 static bool _adv_map_clear_slot(uint8_t ty, uint16_t idx)
 {
     bool changed = false;
@@ -921,26 +982,105 @@ static bool _adv_map_clear_slot(uint8_t ty, uint16_t idx)
         for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
             for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
                 rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
-                uint16_t raw;
 
-                if ((pkc->ty != KCT_ADV) || (pkc->adv.sy != ty)) {
-                    continue;
-                }
-                raw = pkc->adv.idx;
-                if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
-                    if ((raw >> 1) == idx) {
-                        pkc->code = 0U;
-                        changed = true;
-                    }
-                }
-                else if (raw == idx) {
-                    pkc->code = 0U;
+                if (_adv_map_matches(pkc, ty, idx)) {
+                    pkc->code = _adv_default_code(sys, layer, ki);
                     changed = true;
                 }
             }
         }
     }
     return changed;
+}
+
+static bool _adv_slot_mapped(uint8_t ty, uint16_t idx)
+{
+    for (uint8_t sys = 0U; sys < KBD_SYS_MAX; sys++) {
+        for (uint8_t layer = 0U; layer < KBD_MAP_MAX; layer++) {
+            for (uint8_t ki = 0U; ki < KBD_KEY_MAX; ki++) {
+                const rotkc_t *pkc = (const rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+
+                if (_adv_map_matches(pkc, ty, idx)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static uint16_t _adv_alloc_idx(uint8_t ty)
+{
+    uint16_t idx = 0U;
+
+    while (idx <= (uint16_t)ADV_IDX_MAX) {
+        uint16_t found;
+
+        if (!keyadv_slot_next_ge(ty, idx, &found, NULL) || (found != idx)) {
+            return idx;
+        }
+        if (idx >= (uint16_t)ADV_IDX_MAX) {
+            break;
+        }
+        idx++;
+    }
+    return 0xFFFFU;
+}
+
+static bool _adv_combo_owns_key(uint8_t ki, uint16_t *p_idx)
+{
+    return keyadv_combo_owner(ki, p_idx);
+}
+
+static void _adv_remove_slot(uint8_t ty, uint16_t idx)
+{
+    (void)keyadv_item_remove(ty, idx);
+    if (ty == ADV_MACRO) {
+        (void)keyadv_macro_store_remove(idx);
+    }
+}
+
+/* 解除当前系统指定层上某个物理键的高级键；SOCD/RS 同时解开配对键。 */
+static bool _adv_unbind_key(uint8_t layer, uint8_t ki)
+{
+    uint8_t sys = g_obm.sys_cur;
+    rotkc_t *pkc;
+    uint8_t ty;
+    uint16_t idx;
+    uint16_t combo_idx;
+    bool changed = false;
+
+    if ((layer >= KBD_MAP_MAX) || (ki >= KBD_KEY_MAX) || (sys >= KBD_SYS_MAX)) {
+        return false;
+    }
+
+    pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+    if (pkc->ty == KCT_ADV) {
+        ty = (uint8_t)pkc->adv.sy;
+        idx = _adv_slot_from_map(ty, pkc->adv.idx);
+        pkc->code = _adv_default_code(sys, layer, ki);
+        changed = true;
+        if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+            for (uint8_t other = 0U; other < KBD_KEY_MAX; other++) {
+                rotkc_t *peer = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, other);
+
+                if ((other != ki) && _adv_map_matches(peer, ty, idx)) {
+                    peer->code = _adv_default_code(sys, layer, other);
+                }
+            }
+        }
+        if (!_adv_slot_mapped(ty, idx)) {
+            _adv_remove_slot(ty, idx);
+        }
+        return changed;
+    }
+
+    if (_adv_combo_owns_key(ki, &combo_idx)) {
+        _adv_remove_slot(ADV_COMBO, combo_idx);
+        (void)_adv_map_clear_slot(ADV_COMBO, combo_idx);
+        return true;
+    }
+    return false;
 }
 
 /* 0x07/00：返回版本、共享区容量/已用字节、各类型记录数与宏步骤上限。 */
@@ -966,178 +1106,6 @@ static void _handle_adv_info(const rotcc_msg_t *msg)
         rotutil_put_le16(&info[12U + ty * 2U], counts[ty]);
     }
     (void)rotcc_proto_reply(msg, info, sizeof(info));
-}
-
-/* 0x07/01：读取一条定义（请求 {ty, rsv, u16 idx}；空槽返回全零线定义）。 */
-static void _handle_adv_def_get(const rotcc_msg_t *msg)
-{
-    uint8_t wire[ROTCC_ADV_DKS_WIRE_LEN];
-    uint8_t ty;
-    uint16_t idx;
-    uint16_t len;
-
-    if (msg->payload_len != 4U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    ty = msg->payload[0];
-    idx = rotutil_get_le16(&msg->payload[2]);
-    if ((ty >= ADV_MAX) || (idx > (uint16_t)ADV_IDX_MAX)) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    len = _adv_wire_len(ty);
-    if (!keyadv_slot_used(ty, idx)) {
-        memset(wire, 0, len);
-        rotutil_put_le16(&wire[0], idx);
-    }
-    else {
-        _adv_slot_to_wire(ty, idx, wire);
-    }
-    (void)rotcc_proto_reply(msg, wire, len);
-}
-
-/* 0x07/08：按 idx 升序批量读取同一类型定义，按帧容量分片。
- * 请求 {ty, count, u16 start_idx}；响应 8B 头 {u8 n, rsv[7]} + n 条线定义。 */
-static void _handle_adv_def_list(const rotcc_msg_t *msg)
-{
-    uint8_t ty;
-    uint8_t count;
-    uint16_t start;
-    uint16_t entry_len;
-    uint8_t max_entries;
-    uint32_t policy_idx;
-    uint16_t n = 0U;
-
-    if (msg->payload_len != 4U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    ty = msg->payload[0];
-    count = msg->payload[1];
-    start = rotutil_get_le16(&msg->payload[2]);
-    if ((ty >= ADV_MAX) || (count == 0U) || (start > (uint16_t)ADV_IDX_MAX)) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    entry_len = _adv_wire_len(ty);
-    max_entries = (uint8_t)((sizeof(s_key_payload) - ROTCC_ADV_LIST_HDR_LEN) / entry_len);
-    if (max_entries == 0U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    if (count > max_entries) {
-        count = max_entries;
-    }
-    memset(s_key_payload, 0, ROTCC_ADV_LIST_HDR_LEN);
-    policy_idx = start;
-    while ((n < count) && (policy_idx <= (uint32_t)ADV_IDX_MAX)) {
-        uint16_t idx;
-        uint16_t next;
-
-        if (!keyadv_slot_next_ge(ty, (uint16_t)policy_idx, &idx, NULL)) {
-            break;
-        }
-        _adv_slot_to_wire(ty, idx, &s_key_payload[ROTCC_ADV_LIST_HDR_LEN + (uint32_t)n * entry_len]);
-        n++;
-        if (idx >= (uint16_t)ADV_IDX_MAX) {
-            break;
-        }
-        next = (uint16_t)(idx + 1U);
-        policy_idx = next;
-    }
-    s_key_payload[0] = (uint8_t)n;
-    (void)rotcc_proto_reply(msg, s_key_payload,
-                            (uint16_t)(ROTCC_ADV_LIST_HDR_LEN + (uint32_t)n * entry_len));
-}
-
-/* 0x07/02：写入一条定义；请求 {ty, rsv, u16 idx, wire}。 */
-static void _handle_adv_def_set(const rotcc_msg_t *msg)
-{
-    uint8_t ty;
-    uint16_t idx;
-    rotsta_t state;
-    bool ok;
-
-    if (msg->payload_len < 4U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    ty = msg->payload[0];
-    if (ty >= ADV_MAX) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    if (msg->payload_len != (uint16_t)(4U + _adv_wire_len(ty))) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    idx = rotutil_get_le16(&msg->payload[2]);
-    if ((idx > (uint16_t)ADV_IDX_MAX) ||
-        (rotutil_get_le16(&msg->payload[4]) != idx)) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-
-    keyadv_cfg_begin();
-    ok = _adv_wire_to_item(ty, idx, &msg->payload[4]);
-    keyadv_cfg_end();
-    if (!ok) {
-        _reply_status(msg, rotsta_fail);
-        return;
-    }
-    keynom_update_trg();
-
-    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_D5S);
-    if (state == rotsta_success) {
-        keyadv_reload();
-    }
-    _reply_status(msg, state);
-}
-
-/* 0x07/09：删除某类型的一个定义（释放记录、清宏步骤）并清掉映射到它的键位。 */
-static void _handle_adv_def_del(const rotcc_msg_t *msg)
-{
-    uint8_t ty;
-    uint16_t idx;
-    rotsta_t state;
-    rotsta_t map_state = rotsta_success;
-    bool map_changed;
-
-    if (msg->payload_len != 4U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-    ty = msg->payload[0];
-    idx = rotutil_get_le16(&msg->payload[2]);
-    if ((ty >= ADV_MAX) || (idx > (uint16_t)ADV_IDX_MAX)) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-
-    keyadv_cfg_begin();
-    (void)keyadv_item_remove(ty, idx);
-    if (ty == ADV_MACRO) {
-        (void)keyadv_macro_store_remove(idx);
-    }
-    keyadv_cfg_end();
-
-    map_changed = _adv_map_clear_slot(ty, idx);
-    if (map_changed) {
-        keynom_update_trg();
-        map_state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
-    }
-    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
-    if ((state == rotsta_success) && (ty == ADV_MACRO)) {
-        state = db_update(DB_ITEM_OBMA, DB_SAVE_TY_NOW);
-    }
-    if ((state == rotsta_success) && (map_state != rotsta_success)) {
-        state = map_state;
-    }
-
-    keyadv_reset_request();
-    keyadv_reload();
-    _reply_status(msg, state);
 }
 
 /* 按类型恢复出厂：清空该类型记录，并清掉对应键位映射。 */
@@ -1166,7 +1134,7 @@ static rotsta_t _adv_reset_types(uint32_t mask)
 
                 if ((pkc->ty == KCT_ADV) && (pkc->adv.sy < ADV_MAX) &&
                     ((mask & (1UL << pkc->adv.sy)) != 0UL)) {
-                    pkc->code = 0U;
+                    pkc->code = _adv_default_code(sys, layer, ki);
                     map_changed = true;
                 }
             }
@@ -1207,7 +1175,7 @@ static rotsta_t _adv_factory_reset(void)
                 rotkc_t *pkc = (rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
 
                 if (pkc->ty == KCT_ADV) {
-                    pkc->code = 0U;
+                    pkc->code = _adv_default_code(sys, layer, ki);
                     map_changed = true;
                 }
             }
@@ -1298,48 +1266,332 @@ static void _handle_adv_step_set(const rotcc_msg_t *msg)
         return;
     }
 
-    state = db_update(DB_ITEM_OBMA, DB_SAVE_TY_D5S);
+    /* 分片写到声明步数后，整表校验并立即落盘，不再单独 COMMIT。 */
+    if (keyadv_slot_used(ADV_MACRO, slot)) {
+        kadv_macro_t macro;
+
+        if (keyadv_slot_read(ADV_MACRO, slot, &macro) &&
+            (((uint32_t)start + cnt) >= macro.n) &&
+            !keyadv_table_valid()) {
+            _reply_status(msg, rotsta_invalid_argument);
+            return;
+        }
+    }
+
+    state = db_update(DB_ITEM_OBMA, DB_SAVE_TY_NOW);
+    if ((state == rotsta_success) && keyadv_table_valid()) {
+        state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    }
     if (state == rotsta_success) {
         keyadv_reload();
     }
     _reply_status(msg, state);
 }
 
-/* 0x07/05：提交整表并做完整校验；失败时不落盘。 */
-static void _handle_adv_commit(const rotcc_msg_t *msg)
+static bool _adv_key_ok(uint8_t ki)
 {
+    return (ki < KBD_KEY_MAX);
+}
+
+static uint32_t _adv_live_or_default(uint8_t layer, uint8_t ki)
+{
+    uint8_t sys = g_obm.sys_cur;
+    const rotkc_t *pkc = (const rotkc_t *)&_keymap_get_slkc(&g_obm, sys, layer, ki);
+
+    if ((pkc->ty != KCT_ADV) && (pkc->code != 0U)) {
+        return pkc->code;
+    }
+    return _adv_default_code(sys, layer, ki);
+}
+
+/* 0x07/0A：一步绑定。请求 8B 头 + 线定义；固件分配/复用 idx，写定义并映射物理键。 */
+static void _handle_adv_bind(const rotcc_msg_t *msg)
+{
+    uint8_t layer;
+    uint8_t ty;
+    uint8_t ki0;
+    uint8_t ki1;
+    uint16_t idx;
+    uint16_t wire_idx;
+    uint16_t wire_len;
+    uint8_t wire[ROTCC_ADV_DKS_WIRE_LEN];
+    uint8_t rsp[ROTCC_ADV_BIND_RSP_LEN] = {0};
     rotsta_t state;
+    bool ok;
+    bool map_changed = false;
+    kadv_payload_t pay;
 
-    if (msg->payload_len != 0U) {
+    if (msg->payload_len < ROTCC_ADV_BIND_HDR_LEN) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
-    if (!keyadv_table_valid()) {
+    layer = msg->payload[0];
+    ty = msg->payload[1];
+    ki0 = msg->payload[2];
+    ki1 = msg->payload[3];
+    if ((layer >= KBD_MAP_MAX) || (ty >= ADV_MAX)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    wire_len = _adv_wire_len(ty);
+    if (msg->payload_len != (uint16_t)(ROTCC_ADV_BIND_HDR_LEN + wire_len)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    memcpy(wire, &msg->payload[ROTCC_ADV_BIND_HDR_LEN], wire_len);
+    wire_idx = rotutil_get_le16(&wire[0]);
+
+    if (ty == ADV_COMBO) {
+        uint8_t n = wire[3];
+
+        if ((n < 2U) || (n > ADV_COMBO_KEY_MAX)) {
+            _reply_status(msg, rotsta_invalid_argument);
+            return;
+        }
+        for (uint8_t i = 0U; i < n; i++) {
+            if (!_adv_key_ok(wire[4U + i])) {
+                _reply_status(msg, rotsta_invalid_argument);
+                return;
+            }
+        }
+        ki0 = wire[4];
+        ki1 = ROTCC_ADV_KEY_NONE;
+    }
+    else if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+        if (!_adv_key_ok(ki0) || !_adv_key_ok(ki1) || (ki0 == ki1)) {
+            _reply_status(msg, rotsta_invalid_argument);
+            return;
+        }
+    }
+    else if (!_adv_key_ok(ki0)) {
         _reply_status(msg, rotsta_invalid_argument);
         return;
     }
 
+    /* 编辑复用上位机给出的已有下标；新建时按物理键复用，否则分配空闲下标。 */
+    idx = 0xFFFFU;
+    if ((wire_idx <= (uint16_t)ADV_IDX_MAX) && keyadv_slot_used(ty, wire_idx)) {
+        idx = wire_idx;
+    }
+    if (ty == ADV_COMBO) {
+        uint8_t n = wire[3];
+
+        for (uint8_t i = 0U; i < n; i++) {
+            uint16_t owned = 0U;
+
+            if (!_adv_combo_owns_key(wire[4U + i], &owned)) {
+                continue;
+            }
+            if ((idx != 0xFFFFU) && (idx != owned)) {
+                _reply_status(msg, rotsta_invalid_argument);
+                return;
+            }
+            idx = owned;
+        }
+    }
+    else if ((idx == 0xFFFFU) && _adv_key_ok(ki0)) {
+        const rotkc_t *pkc = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki0);
+
+        if ((pkc->ty == KCT_ADV) && (pkc->adv.sy == ty)) {
+            idx = _adv_slot_from_map(ty, pkc->adv.idx);
+        }
+    }
+    if (idx == 0xFFFFU) {
+        idx = _adv_alloc_idx(ty);
+    }
+    if (idx > (uint16_t)ADV_IDX_MAX) {
+        _reply_status(msg, rotsta_fail);
+        return;
+    }
+    rotutil_put_le16(&wire[0], idx);
+
+    /* SOCD/RS 未填输出时，沿用当前/默认键码。 */
+    if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+        if (rotutil_get_le32(&wire[4]) == 0U) {
+            rotutil_put_le32(&wire[4], _adv_live_or_default(layer, ki0));
+        }
+        if (rotutil_get_le32(&wire[8]) == 0U) {
+            rotutil_put_le32(&wire[8], _adv_live_or_default(layer, ki1));
+        }
+    }
+
+    keyadv_cfg_begin();
+    if (ty == ADV_COMBO) {
+        uint8_t n = wire[3];
+
+        for (uint8_t i = 0U; i < n; i++) {
+            uint16_t owned = 0U;
+            uint8_t combo_ki = wire[4U + i];
+            const rotkc_t *pkc = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, combo_ki);
+
+            if (_adv_combo_owns_key(combo_ki, &owned) && (owned != idx)) {
+                keyadv_cfg_end();
+                _reply_status(msg, rotsta_invalid_argument);
+                return;
+            }
+            /* 只解开该键上的其他高级键，保留正在编辑的这条 COMBO。 */
+            if ((pkc->ty == KCT_ADV) && _adv_unbind_key(layer, combo_ki)) {
+                map_changed = true;
+            }
+        }
+    }
+    else {
+        const rotkc_t *pkc0 = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki0);
+
+        if (!_adv_map_matches(pkc0, ty, idx) && _adv_unbind_key(layer, ki0)) {
+            map_changed = true;
+        }
+        if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+            const rotkc_t *pkc1 = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki1);
+
+            if (!_adv_map_matches(pkc1, ty, idx) && _adv_unbind_key(layer, ki1)) {
+                map_changed = true;
+            }
+        }
+        /* 换键编辑时先恢复该下标原来占用的键位，避免旧键继续指向它。 */
+        if (_adv_map_clear_slot_layer(layer, ty, idx)) {
+            map_changed = true;
+        }
+    }
+
+    ok = _adv_wire_to_item(ty, idx, wire);
+    keyadv_cfg_end();
+    if (!ok) {
+        _reply_status(msg, rotsta_fail);
+        return;
+    }
+
+    if (ty != ADV_COMBO) {
+        if (keymap_set_kc(layer, ki0, _adv_make_code(ty, idx, 0U)) != rotsta_success) {
+            _reply_status(msg, rotsta_invalid_argument);
+            return;
+        }
+        map_changed = true;
+        if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+            if (keymap_set_kc(layer, ki1, _adv_make_code(ty, idx, 1U)) != rotsta_success) {
+                _reply_status(msg, rotsta_invalid_argument);
+                return;
+            }
+        }
+    }
+
+    /* 宏步骤随后由 STEP_SET 写入；写满声明步数后再做整表校验。 */
+    if ((ty != ADV_MACRO) && !keyadv_table_valid()) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    if ((ty == ADV_MACRO) && keyadv_slot_read(ty, idx, &pay) && (pay.macro.n == 0U)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    keynom_update_trg();
     state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    if ((state == rotsta_success) && map_changed) {
+        state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
+    }
+    if (state == rotsta_success) {
+        keyadv_reload();
+    }
+
+    rotutil_put_le16(&rsp[0], idx);
+    rsp[2] = ty;
+    rsp[3] = ki0;
+    rsp[4] = ki1;
+    if (state != rotsta_success) {
+        _reply_status(msg, state);
+        return;
+    }
+    (void)rotcc_proto_reply(msg, rsp, sizeof(rsp));
+}
+
+/* 0x07/0B：按物理键读取绑定。未绑定返回 ty=0xFF 的 8B 头。 */
+static void _handle_adv_get_key(const rotcc_msg_t *msg)
+{
+    uint8_t layer;
+    uint8_t ki;
+    uint8_t ty = ROTCC_ADV_KEY_NONE;
+    uint8_t side = 0U;
+    uint16_t idx = 0U;
+    uint16_t combo_idx = 0U;
+    uint16_t wire_len = 0U;
+    uint8_t out[ROTCC_ADV_GET_KEY_HDR + ROTCC_ADV_DKS_WIRE_LEN];
+    const rotkc_t *pkc;
+
+    if (msg->payload_len != 2U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    layer = msg->payload[0];
+    ki = msg->payload[1];
+    if ((layer >= KBD_MAP_MAX) || !_adv_key_ok(ki)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    memset(out, 0, sizeof(out));
+    pkc = (const rotkc_t *)&_keymap_get_lkc(&g_obm, layer, ki);
+    if ((pkc->ty == KCT_ADV) && (pkc->adv.sy < ADV_MAX)) {
+        ty = (uint8_t)pkc->adv.sy;
+        idx = _adv_slot_from_map(ty, pkc->adv.idx);
+        if ((ty == ADV_SOCD) || (ty == ADV_RS)) {
+            side = (uint8_t)(pkc->adv.idx & 1U);
+        }
+    }
+    else if (_adv_combo_owns_key(ki, &combo_idx)) {
+        ty = ADV_COMBO;
+        idx = combo_idx;
+    }
+
+    out[0] = ty;
+    out[1] = side;
+    rotutil_put_le16(&out[2], idx);
+    out[4] = ki;
+    out[5] = layer;
+    if (ty != ROTCC_ADV_KEY_NONE) {
+        wire_len = _adv_wire_len(ty);
+        _adv_slot_to_wire(ty, idx, &out[ROTCC_ADV_GET_KEY_HDR]);
+    }
+    (void)rotcc_proto_reply(msg, out, (uint16_t)(ROTCC_ADV_GET_KEY_HDR + wire_len));
+}
+
+/* 0x07/0C：解除物理键上的高级键，恢复默认映射；定义无人引用时一并删除。 */
+static void _handle_adv_unbind(const rotcc_msg_t *msg)
+{
+    uint8_t layer;
+    uint8_t ki;
+    rotsta_t state = rotsta_success;
+    bool changed;
+
+    if (msg->payload_len != 2U) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+    layer = msg->payload[0];
+    ki = msg->payload[1];
+    if ((layer >= KBD_MAP_MAX) || !_adv_key_ok(ki)) {
+        _reply_status(msg, rotsta_invalid_argument);
+        return;
+    }
+
+    keyadv_cfg_begin();
+    changed = _adv_unbind_key(layer, ki);
+    keyadv_cfg_end();
+    if (!changed) {
+        _reply_status(msg, rotsta_success);
+        return;
+    }
+
+    keynom_update_trg();
+    state = db_update(DB_ITEM_OBA, DB_SAVE_TY_NOW);
+    if (state == rotsta_success) {
+        state = db_update(DB_ITEM_OBM, DB_SAVE_TY_NOW);
+    }
     if (state == rotsta_success) {
         state = db_update(DB_ITEM_OBMA, DB_SAVE_TY_NOW);
     }
-    if (state == rotsta_success) {
-        keyadv_reload();
-    }
-    _reply_status(msg, state);
-}
-
-/* 0x07/06：全部高级键恢复默认。按类型恢复走系统 0x00/0x04 的 adv 位。 */
-static void _handle_adv_reset(const rotcc_msg_t *msg)
-{
-    rotsta_t state;
-
-    if (msg->payload_len != 0U) {
-        _reply_status(msg, rotsta_invalid_argument);
-        return;
-    }
-
-    state = _adv_factory_reset();
+    keyadv_reset_request();
+    keyadv_reload();
     _reply_status(msg, state);
 }
 
@@ -1880,14 +2132,11 @@ static const rotcc_cmd_entry_t cmd_table[] = {
     { ROTCC_CMD_GP,      ROTCC_GP_MODE_SET,         _handle_gp_mode_set          },
 
     { ROTCC_CMD_ADV,     ROTCC_ADV_INFO,            _handle_adv_info             },
-    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_GET,         _handle_adv_def_get          },
-    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_LIST,        _handle_adv_def_list         },
-    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_SET,         _handle_adv_def_set          },
-    { ROTCC_CMD_ADV,     ROTCC_ADV_DEF_DEL,         _handle_adv_def_del          },
     { ROTCC_CMD_ADV,     ROTCC_ADV_STEP_GET,        _handle_adv_step_get         },
     { ROTCC_CMD_ADV,     ROTCC_ADV_STEP_SET,        _handle_adv_step_set         },
-    { ROTCC_CMD_ADV,     ROTCC_ADV_COMMIT,          _handle_adv_commit           },
-    { ROTCC_CMD_ADV,     ROTCC_ADV_RESET,           _handle_adv_reset            },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_BIND,            _handle_adv_bind             },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_GET_KEY,         _handle_adv_get_key          },
+    { ROTCC_CMD_ADV,     ROTCC_ADV_UNBIND,          _handle_adv_unbind           },
 
     { ROTCC_CMD_UPGRADE, ROTCC_UPGRADE_INFO,        _handle_upgrade_info         },
     { ROTCC_CMD_UPGRADE, ROTCC_UPGRADE_REQUEST,     _handle_upgrade_request      },

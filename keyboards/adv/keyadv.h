@@ -263,6 +263,7 @@ void keyadv_reset_request(void);
 
 bool keyadv_slot_used(uint8_t ty, uint16_t idx);
 bool keyadv_slot_read(uint8_t ty, uint16_t idx, void *out);
+bool keyadv_combo_owner(uint8_t ki, uint16_t *p_idx);
 /*
  * 运行时枚举某类型的定义（按记录区顺序）：cursor 初次置 0，每次返回一个定义并推进；
  * 返回 false 表示结束。p_idx 可为 NULL。

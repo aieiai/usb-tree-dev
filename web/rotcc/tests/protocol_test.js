@@ -610,7 +610,9 @@ async function main() {
       'ROTCC_AXIS_LIST', 'ROTCC_AXIS_GET', 'ROTCC_AXIS_SET',
       'ROTCC_CALIB_STATUS_GET', 'ROTCC_CALIB_STATUS_SET',
       'ROTCC_CALIB_AUTO_GET', 'ROTCC_CALIB_AUTO_SET',
-      'ROTCC_CALIB_SENSOR_RPT_SET', 'ROTCC_CALIB_SENSOR_FREQ_SET'
+      'ROTCC_CALIB_SENSOR_RPT_SET', 'ROTCC_CALIB_SENSOR_FREQ_SET',
+      'ROTCC_ADV_INFO', 'ROTCC_ADV_STEP_GET', 'ROTCC_ADV_STEP_SET',
+      'ROTCC_ADV_BIND', 'ROTCC_ADV_GET_KEY', 'ROTCC_ADV_UNBIND'
     ];
     for (const name of handlers) {
       const inTable = new RegExp(`\\{[^\\n]*\\b${name}\\b`).test(source);

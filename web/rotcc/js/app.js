@@ -10,8 +10,8 @@ renderAxisTabs();
 ccSetNotificationHandler(handleCcNotification);
 if (globalThis.ResizeObserver) {
   const keyboardObserver = new ResizeObserver(syncKeycapSize);
-  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard, $gamepadKeyboard]) {
-    keyboardObserver.observe(keyboard.closest('.keyboard-card'));
+  for (const keyboard of [$keyboard, $paramKeyboard, $axisKeyboard, $calibKeyboard, $gamepadKeyboard, $advKeyboard]) {
+    if (keyboard) keyboardObserver.observe(keyboard.closest('.keyboard-card'));
   }
   new ResizeObserver(syncBoardSize).observe($pickerGroups);
 }
@@ -24,7 +24,9 @@ function autoReadView(name) {
   if (!device?.opened || links.length === 0 || sysBusy || kcBusy || isFirmwareActive()) {
     return;
   }
-  if (name === 'gamepad') {
+  if (name === 'remap') {
+    autoReadKeymap();
+  } else if (name === 'gamepad') {
     refreshGamepadSettings();
   } else if (name === 'system') {
     refreshSystemSettings();
@@ -63,6 +65,7 @@ function selectView(name) {
     });
   }
   if (changed) autoReadView(name);
+  requestAnimationFrame(syncKeycapSize);
 }
 for (const btn of navButtons) {
   btn.addEventListener('click', () => selectView(btn.dataset.view));

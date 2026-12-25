@@ -381,6 +381,35 @@ bool keyadv_slot_next_ge(uint8_t ty, uint16_t start, uint16_t *p_idx, void *out)
     return false;
 }
 
+bool keyadv_combo_owner(uint8_t ki, uint16_t *p_idx)
+{
+    uint32_t off = 0U;
+    uint32_t used = g_oba.used;
+
+    while ((off + (uint32_t)sizeof(kadv_rec_t)) <= used) {
+        kadv_rec_t *p_rec = _rec_at(off);
+        uint32_t size = (uint32_t)sizeof(kadv_rec_t) + p_rec->len;
+
+        if (((size & 3U) != 0U) || ((off + size) > used)) {
+            break;
+        }
+        if (p_rec->sty == ADV_COMBO) {
+            const kadv_combo_t *p_combo = (const kadv_combo_t *)_payload_of(p_rec);
+
+            for (uint8_t i = 0U; (i < p_combo->n) && (i < ADV_COMBO_KEY_MAX); i++) {
+                if (p_combo->keys[i] == ki) {
+                    if (p_idx != NULL) {
+                        *p_idx = p_rec->idx;
+                    }
+                    return true;
+                }
+            }
+        }
+        off += size;
+    }
+    return false;
+}
+
 void keyadv_slot_counts(uint16_t counts[ADV_MAX])
 {
     uint32_t off = 0U;

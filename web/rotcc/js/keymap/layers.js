@@ -11,6 +11,7 @@ function renderLayers() {
     btn.addEventListener('click', () => selectLayer(layer));
     $kcLayers.appendChild(btn);
   }
+  if (typeof advRenderLayers === 'function') advRenderLayers();
 }
 
 /* 读取设备的映射层数与当前活动层。 */
@@ -86,6 +87,7 @@ async function selectLayer(layer) {
     for (const [index, btn] of [...$kcLayers.children].entries()) {
       btn.classList.toggle('active', index === layer);
     }
+    if (typeof advRenderLayers === 'function') advRenderLayers();
     kcSelected.clear();
     appendLine(`[KC] 活动层已切换为 Fn${layer}`);
     switched = true;
@@ -98,5 +100,12 @@ async function selectLayer(layer) {
   }
 
   /* 等 kcBusy 释放后再读，否则 readKeycodeLayer() 会直接返回。 */
-  if (switched) autoReadKeymap();
+  if (switched) {
+    if ((typeof currentView !== 'undefined') && (currentView === 'adv') &&
+        (typeof advRefreshAll === 'function')) {
+      advRefreshAll();
+    } else {
+      autoReadKeymap();
+    }
+  }
 }

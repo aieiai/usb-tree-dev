@@ -37,7 +37,7 @@ function renderPicker() {
     wrap.className = 'picker-keys';
 
     if (type === 'ADV') {
-      /* 高级键列表由 adv.js 根据设备里已创建的定义动态渲染。 */
+      /* 高级键在“高级键”页一次绑定到物理键，映射页不再二次分配槽位。 */
       renderAdvPicker(wrap);
     } else {
       for (const [name, value] of keys) {
